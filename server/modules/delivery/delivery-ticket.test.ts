@@ -823,6 +823,34 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     await expect(assertTenantModule("tenant-serv", "rastreamento", pool)).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
+
+    const poolCustom = createFakeDeliveryPool([
+      {
+        client_id: "tenant-pers-full",
+        niche_profile: "personalizado",
+        enabled_modules: JSON.stringify(["atendimento", "delivery", "motoboy", "rastreamento", "crm.pipeline", "erp.vendas"]),
+      },
+      {
+        client_id: "tenant-pers-no-del",
+        niche_profile: "personalizado",
+        enabled_modules: JSON.stringify(["atendimento", "crm.clientes", "erp.financeiro"]),
+      },
+      {
+        client_id: "tenant-serv-override",
+        niche_profile: "prestacao_servicos",
+        enabled_modules: JSON.stringify(["atendimento", "delivery"]),
+      },
+    ]);
+
+    const okPers = await assertTenantNiche("tenant-pers-full", ["restaurante"], poolCustom);
+    expect(okPers.nicheProfile).toBe("personalizado");
+
+    const okOverride = await assertTenantNiche("tenant-serv-override", ["restaurante"], poolCustom);
+    expect(okOverride.nicheProfile).toBe("prestacao_servicos");
+
+    await expect(assertTenantNiche("tenant-pers-no-del", ["restaurante"], poolCustom)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
   it("criação de pedido restaurante gera os 5 status automáticos, ticket, código de 4 dígitos e tracking_token", async () => {

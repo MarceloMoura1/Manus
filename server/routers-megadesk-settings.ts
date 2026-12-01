@@ -816,9 +816,9 @@ export const megadeskSettingsRouter = router({
       // Para nicho restaurante, garante que os 5 status de delivery estejam cadastrados
       // em megadesk_ticket_statuses para personalização e sincronização na página de Tickets.
       try {
-        const { getTenantNicheContext } = await import("./modules/niche-guard");
+        const { getTenantNicheContext, hasTenantDeliveryAccess } = await import("./modules/niche-guard");
         const nicheCtx = await getTenantNicheContext(targetClientId, pool);
-        if (nicheCtx?.nicheProfile === "restaurante") {
+        if (hasTenantDeliveryAccess(nicheCtx)) {
           const { ensureRestaurantTicketStatuses } = await import("./modules/delivery/delivery.service");
           await ensureRestaurantTicketStatuses(targetClientId, pool);
         }

@@ -5,7 +5,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "./db";
 import { randomUUID } from "crypto";
 import { megadeskTicketStatuses } from "../drizzle/schema";
-import { getTenantNicheContext } from "./modules/niche-guard";
+import { getTenantNicheContext, hasTenantDeliveryAccess } from "./modules/niche-guard";
 import { RESTAURANT_TICKET_STATUSES } from "./modules/delivery/delivery.service";
 
 export interface TicketStatus {
@@ -96,7 +96,7 @@ export async function getOrCreateDefaultStatuses(clientId: string): Promise<Tick
   let isRestaurant = false;
   try {
     const nicheCtx = await getTenantNicheContext(clientId);
-    isRestaurant = nicheCtx?.nicheProfile === "restaurante";
+    isRestaurant = hasTenantDeliveryAccess(nicheCtx);
   } catch {
     isRestaurant = false;
   }

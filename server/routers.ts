@@ -8,7 +8,7 @@ import { decodeConversationMediaDataUrl, removeConversationMedia } from "./conve
 import { TRPCError } from "@trpc/server";
 import { router, publicProcedure, adminProcedure, megadeskProcedure } from "./_core/trpc";
 import { CONFIGURABLE_MODULES as CANONICAL_CONFIGURABLE_MODULES, COOKIE_NAME, normalizeModuleNamesToBackend, normalizeModuleNamesToAdmin } from "@shared/const";
-import { resolveTenantEnabledModules } from "../shared/tenant-modules";
+import { resolveTenantEnabledModules, syncLegacyClientModules } from "../shared/tenant-modules";
 import { loadMegaDeskStructuredState, saveMegaDeskStructuredState, persistMegaDeskClientUser, MegaDeskClientUserPersistenceError, recordMegaDeskMetric, readMegaDeskTenantObservability, type MegaDeskStructuredState, getDb, getPool, createMegaDeskBackup, listMegaDeskBackups, getMegaDeskBackupInfo, applyMegaDeskBackup } from "./db";
 import bcrypt from "bcryptjs";
 import { megaadminCredentials, megadeskDomainClientUsers } from "../drizzle/schema";
@@ -789,7 +789,10 @@ export const appRouter = router({
       if (input.maxUsers !== undefined) client.maxUsers = input.maxUsers;
       if (input.statusType) client.statusType = input.statusType;
       if (input.nicheProfile !== undefined) client.nicheProfile = input.nicheProfile;
-      if (input.enabledModules !== undefined) client.enabledModules = input.enabledModules;
+      if (input.enabledModules !== undefined) {
+        client.enabledModules = input.enabledModules;
+        client.modules = syncLegacyClientModules(input.enabledModules, client.modules);
+      }
       audit("MegaAdmin", `Informações do cliente atualizadas: ${client.company}`, client.clientId);
       await persistSyncState();
       return { ok: true, client: sanitizeClient(client) };

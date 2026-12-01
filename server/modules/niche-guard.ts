@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import type mysql from "mysql2/promise";
 import { getPool } from "../db";
 import {
+  hasDeliveryFeature,
   isModuleEnabled,
   resolveTenantEnabledModules,
   type TenantModuleKey,
@@ -51,9 +52,19 @@ export async function getTenantNicheContext(
 }
 
 /**
+ * Indica se o tenant possui os recursos completos de Delivery & Motoboy liberados
+ * (nicho restaurante nativo, personalizado ou ativação explícita de Delivery/Motoboy no MegaAdmin).
+ */
+export function hasTenantDeliveryAccess(ctx: TenantNicheContext | null | undefined): boolean {
+  if (!ctx) return false;
+  return hasDeliveryFeature(ctx.nicheProfile, ctx.enabledModules);
+}
+
+/**
  * Garante isolamento estrito de nicho no backend.
- * Lança TRPCError FORBIDDEN caso o tenant não exista ou não pertença
- * a um dos nichos explicitamente permitidos.
+ * Quando o recurso exige o fluxo de `restaurante` (Delivery/Motoboy), permite também
+ * tenants em `personalizado` (ou outro nicho) que possuam Delivery/Rastreamento liberado no MegaAdmin.
+ * Lança TRPCError FORBIDDEN caso o tenant não exista ou não tenha acesso permitido.
  */
 export async function assertTenantNiche(
   clientId: string,
@@ -68,14 +79,27 @@ export async function assertTenantNiche(
     });
   }
 
-  if (!allowedNiches.includes(ctx.nicheProfile)) {
+  const allowsRestaurantDelivery =
+    allowedNiches.includes("restaurante") && hasTenantDeliveryAccess(ctx);
+
+  if (!allowedNiches.includes(ctx.nicheProfile) && !allowsRestaurantDelivery) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Recurso exclusivo para o nicho ${allowedNiches.join(", ")}. Acesso bloqueado para o perfil "${ctx.nicheProfile}".`,
+      message: `Recurso exclusivo para o nicho ${allowedNiches.join(", ")} (ou módulo Delivery habilitado). Acesso bloqueado para o perfil "${ctx.nicheProfile}".`,
     });
   }
 
   return ctx;
+}
+
+/**
+ * Garante explicitamente que o tenant tem acesso aos recursos de Delivery / Motoboy / Rastreamento ao Vivo.
+ */
+export async function assertDeliveryAccess(
+  clientId: string,
+  pool: NicheQueryExecutor = getPool()
+): Promise<TenantNicheContext> {
+  return assertTenantNiche(clientId, ["restaurante"], pool);
 }
 
 /**

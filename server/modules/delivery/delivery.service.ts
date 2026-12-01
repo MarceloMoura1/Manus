@@ -8,7 +8,7 @@ import { evoSendText } from "../../evolution/client";
 import { instanceNameFor } from "../../evolution/session-store";
 import { emitOperationalTenantEvent } from "../whatsapp/socket/whatsapp.socket";
 import { isTenantAdminRole } from "../ai-memory/tenant-ai-memory";
-import { assertTenantNiche, getTenantNicheContext, type NicheQueryExecutor } from "../niche-guard";
+import { assertTenantNiche, getTenantNicheContext, hasTenantDeliveryAccess, type NicheQueryExecutor } from "../niche-guard";
 
 export type DeliveryOrderSource = "site" | "whatsapp" | "manual";
 export type DeliveryAddressType = "casa" | "apartamento" | "comercial" | "outro";
@@ -2576,7 +2576,7 @@ export async function getPublicDeliveryTrackByToken(
 
   const clientId = String(row.client_id);
   const nicheCtx = await getTenantNicheContext(clientId, pool);
-  if (!nicheCtx || nicheCtx.nicheProfile !== "restaurante") {
+  if (!hasTenantDeliveryAccess(nicheCtx)) {
     return { state: "not_found", restaurant: null, order: null };
   }
 

@@ -19,7 +19,7 @@ import { queryErpProducts, queryTicketsByPhone, saveLead } from "./bot.router";
 import { checkBotEligibility, deliverBotMessage, transferConversationToHuman } from "./bot-runtime";
 import { recordAiUsageLog } from "../ai-usage/ai-usage.service";
 import { formatTenantMemoryForPrompt, getTenantAiMemory, getTenantCompanyName } from "../ai-memory/tenant-ai-memory";
-import { getTenantNicheContext } from "../niche-guard";
+import { getTenantNicheContext, hasTenantDeliveryAccess } from "../niche-guard";
 import { getRestaurantMenuCatalog, ingestExternalDeliveryOrder } from "../delivery/delivery.service";
 
 export interface ProcessBotMessageInput {
@@ -71,7 +71,7 @@ export async function processCognitiveBotMessage(
     const tenantMemory = await getTenantAiMemory(tenantId, pool).catch(() => null);
     const tenantMemoryBlock = formatTenantMemoryForPrompt(companyName, tenantMemory);
     const nicheCtx = await getTenantNicheContext(tenantId, pool).catch(() => null);
-    const isRestaurantNiche = nicheCtx?.nicheProfile === "restaurante";
+    const isRestaurantNiche = hasTenantDeliveryAccess(nicheCtx);
     const restaurantMenu = isRestaurantNiche
       ? await getRestaurantMenuCatalog(tenantId, undefined, pool).catch(() => [])
       : [];

@@ -23,7 +23,7 @@ import { CRMWorkspace, getCrmTopbarItems, type CrmSection } from "./crm/CRMWorks
 import { Users } from "lucide-react";
 import { buildSalesPath, readSalesRoute } from "./erp/sales-navigation";
 import { NotificationsModernPage } from "./NotificationsModernPage";
-import { isModuleEnabled, hasAnyCrmEnabled, hasAnyErpEnabled, hasUserPermission, isCrmSectionEnabled, isErpSectionEnabled, getFirstEnabledCrmSection, getFirstEnabledErpSection, type TenantNicheProfile, type TenantModuleKey } from "@shared/tenant-modules";
+import { hasDeliveryFeature, isModuleEnabled, hasAnyCrmEnabled, hasAnyErpEnabled, hasUserPermission, isCrmSectionEnabled, isErpSectionEnabled, getFirstEnabledCrmSection, getFirstEnabledErpSection, type TenantNicheProfile, type TenantModuleKey } from "@shared/tenant-modules";
 import type { CrmWhatsAppIntent } from "../../../shared/crm";
 import { normalizeContactPhone } from "../../../shared/contact-phone";
 import { ConversationMedia } from "@/components/ConversationMedia";
@@ -206,6 +206,9 @@ type MegaDeskSession = {
 };
 
 export function canAccessCrmClients(session: MegaDeskSession): boolean {
+  if ((session.role === "admin" || session.userRole === "admin") && isModuleEnabled(session.enabledModules, "crm.clientes")) {
+    return true;
+  }
   if (session.permissions.includes("crm")) {
     return true;
   }
@@ -224,7 +227,7 @@ const REFRESH_THRESHOLD = 5 * 60 * 1000; // Renovar 5 minutos antes de expirar
 const REFRESH_INTERVAL = 10 * 60 * 1000; // Verificar renovação a cada 10 minutos
 
 export function isRestaurantMotoboySession(session: MegaDeskSession | null | undefined): boolean {
-  if (!session || session.nicheProfile !== "restaurante") return false;
+  if (!session || !hasDeliveryFeature(session.nicheProfile, session.enabledModules)) return false;
   const isAdmin = session.role === "admin" || session.userRole === "admin";
   if (isAdmin) return false;
   const perms = Array.isArray(session.permissions) ? session.permissions : [];
@@ -1823,7 +1826,7 @@ function DashboardPage({
       {/* Aba 2: Administração (Restrito a Perfil Admin) */}
       {homeTab === "admin" && isAdmin && (
         <div className="space-y-6 animate-fade-in">
-          <AdminUnifiedHub tenantKey={tenantKey} userName={userName} nicheProfile={session?.nicheProfile} initialSubTab={homeNavigationIntent?.subTab} intentToken={homeNavigationIntent?.token} />
+          <AdminUnifiedHub tenantKey={tenantKey} userName={userName} nicheProfile={session?.nicheProfile} enabledModules={session?.enabledModules} initialSubTab={homeNavigationIntent?.subTab} intentToken={homeNavigationIntent?.token} />
         </div>
       )}
     </div>
@@ -3412,14 +3415,15 @@ type TicketActivity = {
 
 // Tipo Ticket já definido acima
 
-export function TicketsPage({ onOpenMobileMenu, nicheProfile }: { onOpenMobileMenu?: () => void; nicheProfile?: string }) {
+export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: { onOpenMobileMenu?: () => void; nicheProfile?: string; enabledModules?: unknown }) {
   // Sessão MegaDesk para obter clientId
   const sessionData = React.useMemo(() => {
     try { return JSON.parse(localStorage.getItem(MEGADESK_SESSION_KEY) || 'null'); } catch { return null; }
   }, []);
   const clientId: string = sessionData?.clientId ?? '';
   const resolvedNiche = nicheProfile ?? sessionData?.nicheProfile ?? 'personalizado';
-  const isRestaurantNiche = resolvedNiche === 'restaurante';
+  const resolvedModules = enabledModules ?? sessionData?.enabledModules;
+  const isRestaurantNiche = hasDeliveryFeature(resolvedNiche, resolvedModules);
   const isAdminUser = sessionData?.role === 'admin' || sessionData?.userRole === 'admin';
   const [searchTerm, setSearchTerm] = React.useState('');
   const [selectedFilter, setSelectedFilter] = React.useState<string>('total');
@@ -6370,7 +6374,8 @@ export function AuthenticatedShell({
   }, [active, navigateToRoute, session]);
 
   useEffect(() => {
-    if (session && active.startsWith("crm-") && !session.permissions.includes("crm")) {
+    const isAdminUser = session?.role === "admin" || session?.userRole === "admin";
+    if (session && active.startsWith("crm-") && !(isAdminUser && hasAnyCrmEnabled(session.enabledModules)) && !session.permissions.includes("crm")) {
       navigateToRoute("home", { replace: true });
     }
   }, [active, navigateToRoute, session]);
@@ -6433,7 +6438,7 @@ export function AuthenticatedShell({
   React.useEffect(() => {
     if (!session || !enabledModules) return;
 
-    if (active === "tracking" && session.nicheProfile !== "restaurante" && !isModuleEnabled(enabledModules, "rastreamento")) {
+    if (active === "tracking" && !hasDeliveryFeature(session.nicheProfile, enabledModules) && !isModuleEnabled(enabledModules, "rastreamento")) {
       navigateToRoute("home", { replace: true });
       return;
     }
@@ -6515,25 +6520,25 @@ export function AuthenticatedShell({
 
     // Granular module checks
     if (item.id === "conversations") {
-      return isModuleEnabled(enabledModules, "atendimento") && (hasUserPermission(session.permissions, "conversations") || hasUserPermission(session.permissions, "active-attendance"));
+      return isModuleEnabled(enabledModules, "atendimento") && (isAdmin || hasUserPermission(session.permissions, "conversations") || hasUserPermission(session.permissions, "active-attendance"));
     }
     if (item.id === "tickets") {
-      return isModuleEnabled(enabledModules, "chamados") && hasUserPermission(session.permissions, "tickets");
+      return isModuleEnabled(enabledModules, "chamados") && (isAdmin || hasUserPermission(session.permissions, "tickets"));
     }
     if (item.id === "tracking") {
-      if (session.nicheProfile === "restaurante") {
+      if (hasDeliveryFeature(session.nicheProfile, enabledModules)) {
         return isAdmin || hasUserPermission(session.permissions, "tracking") || hasUserPermission(session.permissions, "tickets");
       }
-      return isModuleEnabled(enabledModules, "rastreamento") && hasUserPermission(session.permissions, "tracking");
+      return isModuleEnabled(enabledModules, "rastreamento") && (isAdmin || hasUserPermission(session.permissions, "tracking"));
     }
     if (item.id === "ai-assistant") {
-      return isModuleEnabled(enabledModules, "assistente_ia") && hasUserPermission(session.permissions, "ai-assistant");
+      return isModuleEnabled(enabledModules, "assistente_ia") && (isAdmin || hasUserPermission(session.permissions, "ai-assistant"));
     }
     if (item.id.startsWith("crm-")) {
-      return hasAnyCrmEnabled(enabledModules) && session.permissions.includes("crm");
+      return hasAnyCrmEnabled(enabledModules) && (isAdmin || session.permissions.includes("crm"));
     }
     if (item.id.startsWith("erp-")) {
-      return hasAnyErpEnabled(enabledModules) && session.permissions.includes("erp");
+      return hasAnyErpEnabled(enabledModules) && (isAdmin || session.permissions.includes("erp"));
     }
 
     return session.permissions.includes(item.id);
@@ -6547,7 +6552,7 @@ export function AuthenticatedShell({
     ? []
     : filteredNavItems.filter(item => ["settings", "admin-settings", "help", "notifications", "whatsapp-config"].includes(item.id));
   const canAccessClients = canAccessErpClients(session);
-  const canAccessSales = session.permissions.includes("erp");
+  const canAccessSales = isAdmin || session.permissions.includes("erp");
   const erpSection = (active === "erp-clients" ? "clients" : active === "erp-products" ? "products" : active === "erp-services" ? "services" : active === "erp-stock" ? "stock" : active === "erp-suppliers" ? "suppliers" : active === "erp-purchases" ? "purchases" : active === "erp-sales" ? "sales" : active === "erp-finance" ? "finance" : active === "erp-fiscal" ? "fiscal" : active === "erp-reports" ? "reports" : "summary") as ErpSection;
   const navigateToErpSection = (section: ErpSection) => navigateToRoute(section === "clients" ? "erp-clients" : section === "products" ? "erp-products" : section === "services" ? "erp-services" : section === "stock" ? "erp-stock" : section === "suppliers" ? "erp-suppliers" : section === "purchases" ? "erp-purchases" : section === "sales" ? "erp-sales" : section === "finance" ? "erp-finance" : section === "fiscal" ? "erp-fiscal" : section === "reports" ? "erp-reports" : "erp-summary");
   const erpTopbarItems = getErpTopbarItems({
@@ -6640,7 +6645,7 @@ export function AuthenticatedShell({
         )}>
           {mainNavItems.map((item) => {
             const Icon = item.icon;
-            const isActive = active === item.id;
+            const isActive = item.id === "crm-summary" ? active.startsWith("crm-") : active === item.id;
             if (item.id === "erp-summary") {
               const openErpWorkspace = () => {
                 navigateToRoute("erp-summary");
@@ -6835,8 +6840,8 @@ export function AuthenticatedShell({
                 setAttendanceIntent(current => consumeAttendanceLaunchIntent(current, launch));
               }}
             />}
-            {active === "tickets" && <TicketsPage nicheProfile={session.nicheProfile} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
-            {active === "tracking" && (session.nicheProfile === "restaurante" ? <RestaurantTrackingWorkspace /> : <TrackingPage />)}
+            {active === "tickets" && <TicketsPage nicheProfile={session.nicheProfile} enabledModules={enabledModules} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
+            {active === "tracking" && (hasDeliveryFeature(session.nicheProfile, enabledModules) ? <RestaurantTrackingWorkspace /> : <TrackingPage />)}
             {active.startsWith("crm-") && <CRMWorkspace section={crmSection} onNavigate={navigateToCrmSection} canAccessClients={canAccessCrmClients(session)} initialCrmClientId={activeCrmClientId ?? undefined} initialSalePublicId={activeSalePublicId ?? undefined} onClientNavigate={handleClientNavigate} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onNavigateToSale={salePublicId => navigateToRoute("crm-proposals", { salePublicId })} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} canPermanentlyDeleteClients={session.userRole === "admin"} enabledModules={enabledModules} />}
             {active.startsWith("erp-") && <ERPWorkspace section={erpSection} onNavigate={navigateToErpSection} canAccessClients={canAccessClients} canAccessSales={canAccessSales} canAccessFinance={session.userRole !== "agent"} canAccessFiscal={session.userRole !== "agent"} canAccessReports={session.userRole !== "agent"} canPermanentlyDeleteClients={session.userRole === "admin"} initialCrmClientId={activeCrmClientId ?? undefined} initialSalePublicId={activeSalePublicId ?? undefined} onClientNavigate={handleClientNavigate} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onNavigateToSale={salePublicId => navigateToRoute("erp-sales", { salePublicId })} onNavigateToProposals={() => navigateToRoute("crm-proposals")} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} enabledModules={enabledModules} />}
             {active === "settings" && <SettingsPageComponent layout={shellLayout.settingsPageLayout} />}

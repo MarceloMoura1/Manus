@@ -27,6 +27,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AITokenUsagePage } from "@/pages/AITokenUsagePage";
 import { cn } from "@/lib/utils";
+import { hasDeliveryFeature } from "@shared/tenant-modules";
 
 export type AdminHubSubTab = "equipe" | "fluxos" | "whatsapp" | "ia_knowledge" | "ia_audit";
 
@@ -34,12 +35,13 @@ interface AdminUnifiedHubProps {
   tenantKey: string;
   userName: string;
   nicheProfile?: string | null;
+  enabledModules?: unknown;
   initialSubTab?: AdminHubSubTab;
   intentToken?: number;
 }
 
-export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, initialSubTab, intentToken }: AdminUnifiedHubProps) {
-  const isRestaurantNiche = nicheProfile === "restaurante";
+export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModules, initialSubTab, intentToken }: AdminUnifiedHubProps) {
+  const isRestaurantNiche = hasDeliveryFeature(nicheProfile, enabledModules);
   const [subTab, setSubTab] = useState<AdminHubSubTab>(initialSubTab || "equipe");
 
   React.useEffect(() => {

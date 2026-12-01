@@ -7,6 +7,8 @@ import {
   isModuleEnabled,
   hasAnyCrmEnabled,
   hasAnyErpEnabled,
+  hasDeliveryFeature,
+  syncLegacyClientModules,
   MODULE_CATALOG,
   CRM_SECTION_MODULES,
   ERP_SECTION_MODULES,
@@ -20,9 +22,11 @@ describe('shared/tenant-modules', () => {
   it('deve ter presets corretos para restaurante', () => {
     const modules = NICHE_PRESETS.restaurante;
     expect(modules).toContain('atendimento');
+    expect(modules).toContain('delivery');
+    expect(modules).toContain('rastreamento');
+    expect(modules).toContain('motoboy');
     expect(modules).toContain('erp.produtos');
     expect(modules).toContain('erp.vendas');
-    expect(modules).not.toContain('rastreamento');
     expect(modules).not.toContain('erp.servicos');
     expect(modules).not.toContain('erp.estoque');
     expect(modules).not.toContain('erp.compras');
@@ -35,14 +39,43 @@ describe('shared/tenant-modules', () => {
     expect(modules).toContain('crm.pipeline');
     expect(modules).toContain('erp.servicos');
     expect(modules).not.toContain('rastreamento');
+    expect(modules).not.toContain('delivery');
+    expect(modules).not.toContain('motoboy');
     expect(modules).not.toContain('erp.produtos');
     expect(modules).not.toContain('erp.estoque');
     expect(modules).not.toContain('erp.compras');
     expect(modules).not.toContain('erp.fornecedores');
   });
 
-  it('deve ter todos os modulos para ecommerce', () => {
-    expect(NICHE_PRESETS.ecommerce).toEqual(ALL_MODULE_KEYS);
+  it('deve liberar rastreamento padrão + CRM/ERP para ecommerce e 100% para personalizado', () => {
+    expect(NICHE_PRESETS.ecommerce).toContain('rastreamento');
+    expect(NICHE_PRESETS.ecommerce).not.toContain('delivery');
+    expect(NICHE_PRESETS.ecommerce).not.toContain('motoboy');
+    expect(NICHE_PRESETS.personalizado).toEqual(ALL_MODULE_KEYS);
+    expect(NICHE_PRESETS.personalizado).toContain('delivery');
+    expect(NICHE_PRESETS.personalizado).toContain('motoboy');
+  });
+
+  it('hasDeliveryFeature respeita restaurante, personalizado e ativação explícita em outros nichos', () => {
+    expect(hasDeliveryFeature('restaurante', null)).toBe(true);
+    expect(hasDeliveryFeature('prestacao_servicos', null)).toBe(false);
+    expect(hasDeliveryFeature('prestacao_servicos', ['atendimento', 'delivery'])).toBe(true);
+    expect(hasDeliveryFeature('prestacao_servicos', ['atendimento', 'rastreamento'])).toBe(true);
+    expect(hasDeliveryFeature('ecommerce', null)).toBe(false);
+    expect(hasDeliveryFeature('ecommerce', ['atendimento', 'rastreamento'])).toBe(false);
+    expect(hasDeliveryFeature('ecommerce', ['atendimento', 'rastreamento', 'delivery'])).toBe(true);
+    expect(hasDeliveryFeature('personalizado', ALL_MODULE_KEYS)).toBe(true);
+    expect(hasDeliveryFeature('personalizado', ['atendimento', 'crm.clientes'])).toBe(false);
+  });
+
+  it('syncLegacyClientModules sincroniza CRM, ERP, Delivery e preserva flags extras', () => {
+    const synced = syncLegacyClientModules(
+      ['atendimento', 'chamados', 'delivery', 'crm.leads', 'erp.vendas'],
+      ['whatsapp-config', 'erp']
+    );
+    expect(synced).toEqual(
+      expect.arrayContaining(['whatsapp-config', 'conversations', 'active-attendance', 'tickets', 'tracking', 'crm', 'erp', 'clients'])
+    );
   });
 
   it('deve resolver para todos os módulos quando customModules for null/undefined e perfil personalizado (retrocompatibilidade)', () => {

@@ -1,7 +1,8 @@
 import { normalizeModuleNameToAdmin, normalizeModuleNameToBackend } from './const';
 export type TenantNicheProfile = 'restaurante' | 'prestacao_servicos' | 'ecommerce' | 'personalizado';
 
-export type OperationModuleKey = 'atendimento' | 'chamados' | 'rastreamento' | 'assistente_ia';
+export type OperationModuleKey = 'atendimento' | 'chamados' | 'assistente_ia';
+export type DeliveryModuleKey = 'delivery' | 'rastreamento' | 'motoboy';
 export type CrmModuleKey =
   | 'crm.resumo'
   | 'crm.clientes'
@@ -23,21 +24,25 @@ export type ErpModuleKey =
   | 'erp.relatorios'
   | 'erp.fornecedores';
 
-export type TenantModuleKey = OperationModuleKey | CrmModuleKey | ErpModuleKey;
+export type TenantModuleKey = OperationModuleKey | DeliveryModuleKey | CrmModuleKey | ErpModuleKey;
 
 export interface ModuleDefinition {
   key: TenantModuleKey;
   label: string;
   description: string;
-  group: 'operacao' | 'crm' | 'erp';
+  group: 'operacao' | 'delivery' | 'crm' | 'erp';
 }
 
 export const MODULE_CATALOG: ModuleDefinition[] = [
-  // Operação & Atendimento
+  // Geral & Atendimento
   { key: 'atendimento', label: 'Atendimento Omnichannel', description: 'Painel de conversas e chat WhatsApp', group: 'operacao' },
   { key: 'chamados', label: 'Gestão de Tickets', description: 'Tickets e suporte interno/externo', group: 'operacao' },
-  { key: 'rastreamento', label: 'Rastreamento de Pedidos', description: 'Acompanhamento logístico de entregas', group: 'operacao' },
   { key: 'assistente_ia', label: 'Assistente & Bot de IA', description: 'Roteamento e automação inteligente', group: 'operacao' },
+
+  // Delivery, Rastreamento & Motoboy
+  { key: 'delivery', label: 'Delivery & Pedidos', description: 'Fluxo de pedidos delivery, cardápio e código 4D', group: 'delivery' },
+  { key: 'rastreamento', label: 'Rastreamento Ao Vivo / Pedidos', description: 'Torre de controle logística e link público /r/:token', group: 'delivery' },
+  { key: 'motoboy', label: 'Portal Mobile do Motoboy', description: 'Tela mobile de entregas, GPS ao vivo e extrato', group: 'delivery' },
 
   // CRM
   { key: 'crm.resumo', label: 'Resumo do CRM', description: 'Painel com indicadores e atalhos do CRM', group: 'crm' },
@@ -68,8 +73,10 @@ export const NICHE_PRESETS: Record<TenantNicheProfile, TenantModuleKey[]> = {
   restaurante: [
     'atendimento',
     'chamados',
-    'rastreamento',
     'assistente_ia',
+    'delivery',
+    'rastreamento',
+    'motoboy',
     'crm.resumo',
     'crm.clientes',
     'crm.propostas',
@@ -100,7 +107,7 @@ export const NICHE_PRESETS: Record<TenantNicheProfile, TenantModuleKey[]> = {
     'erp.fiscal',
     'erp.relatorios',
   ],
-  ecommerce: [...ALL_MODULE_KEYS],
+  ecommerce: ALL_MODULE_KEYS.filter((k) => k !== 'delivery' && k !== 'motoboy'),
   personalizado: [...ALL_MODULE_KEYS],
 };
 
@@ -208,8 +215,11 @@ export function resolveTenantEnabledModules(
   const normalized = normalizeTenantModules(customModules);
   if (normalized && normalized.length > 0) {
     const expanded = expandLegacyCrmModules(normalized);
-    if (normalizedProfile === 'restaurante' && !expanded.includes('rastreamento')) {
-      return [...expanded, 'rastreamento'];
+    if (normalizedProfile === 'restaurante') {
+      const missingRestaurantKeys: TenantModuleKey[] = (['delivery', 'rastreamento', 'motoboy'] as const).filter(
+        (key) => !expanded.includes(key)
+      );
+      return missingRestaurantKeys.length > 0 ? [...expanded, ...missingRestaurantKeys] : expanded;
     }
     return expanded;
   }
@@ -220,6 +230,36 @@ export function resolveTenantEnabledModules(
 
   // Padrão para clientes legados sem configuração granular explícita: todos liberados
   return [...ALL_MODULE_KEYS];
+}
+
+/**
+ * Fonte única da verdade (frontend + backend) para verificar se os recursos completos
+ * de Delivery & Motoboy (pedidos delivery, código 4D, Torre de Controle e portal mobile)
+ * estão ativos para o tenant.
+ */
+export function hasDeliveryFeature(
+  nicheProfile?: TenantNicheProfile | string | null,
+  enabledModules?: unknown
+): boolean {
+  const profile = (nicheProfile || 'personalizado') as TenantNicheProfile;
+  if (profile === 'restaurante') return true;
+  const normalized = normalizeTenantModules(enabledModules);
+  const resolved =
+    normalized !== null
+      ? expandLegacyCrmModules(normalized)
+      : resolveTenantEnabledModules(profile, null);
+
+  if (profile === 'ecommerce') {
+    // No e-commerce padrão, 'rastreamento' representa rastreio de encomendas;
+    // Delivery/Motoboy exigem ativação explícita no MegaAdmin.
+    return resolved.includes('delivery') || resolved.includes('motoboy');
+  }
+
+  return (
+    resolved.includes('delivery') ||
+    resolved.includes('motoboy') ||
+    resolved.includes('rastreamento')
+  );
 }
 
 /**
@@ -317,7 +357,11 @@ export function isUserPermissionAllowedByTenant(permission: string, enabledModul
     case 'tickets':
       return isModuleEnabled(enabledModules, 'chamados');
     case 'tracking':
-      return isModuleEnabled(enabledModules, 'rastreamento');
+      return (
+        isModuleEnabled(enabledModules, 'rastreamento') ||
+        isModuleEnabled(enabledModules, 'delivery') ||
+        isModuleEnabled(enabledModules, 'motoboy')
+      );
     case 'ai-assistant':
       return isModuleEnabled(enabledModules, 'assistente_ia');
     case 'crm':
@@ -327,4 +371,64 @@ export function isUserPermissionAllowedByTenant(permission: string, enabledModul
     default:
       return true;
   }
+}
+
+/**
+ * Sincroniza as permissões legadas em `client.modules` a partir da matriz granular
+ * `enabledModules` salva no MegaAdmin, preservando flags extras não mapeadas (ex: whatsapp-config).
+ */
+export function syncLegacyClientModules(
+  enabledModules: readonly TenantModuleKey[] | unknown,
+  currentLegacyModules?: readonly string[] | null
+): string[] {
+  const resolved = normalizeTenantModules(enabledModules);
+  if (!resolved) {
+    return Array.isArray(currentLegacyModules) ? [...currentLegacyModules] : [];
+  }
+
+  const mappedLegacyKeys = new Set([
+    'conversations',
+    'active-attendance',
+    'tickets',
+    'tracking',
+    'ai-assistant',
+    'crm',
+    'erp',
+    'clients',
+  ]);
+
+  const preserved = (currentLegacyModules ?? [])
+    .map((m) => normalizeModuleNameToBackend(m))
+    .filter((m) => !mappedLegacyKeys.has(m));
+
+  const next = new Set<string>(preserved);
+  if (resolved.includes('atendimento')) {
+    next.add('conversations');
+    next.add('active-attendance');
+  }
+  if (resolved.includes('chamados')) {
+    next.add('tickets');
+  }
+  if (
+    resolved.includes('rastreamento') ||
+    resolved.includes('delivery') ||
+    resolved.includes('motoboy')
+  ) {
+    next.add('tracking');
+  }
+  if (resolved.includes('assistente_ia')) {
+    next.add('ai-assistant');
+  }
+  if (hasAnyCrmEnabled(resolved)) {
+    next.add('crm');
+  }
+  if (hasAnyErpEnabled(resolved)) {
+    next.add('erp');
+    next.add('clients');
+  }
+  if (resolved.includes('crm.clientes')) {
+    next.add('clients');
+  }
+
+  return Array.from(next);
 }
