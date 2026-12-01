@@ -408,7 +408,14 @@ export async function executeAutomationRule(
                   content: `Critérios de Qualificação:\n${criteria}\n\nDados do Lead:\nNome/Empresa: ${leadName}\nNotas/Mensagem: ${leadNotes}\n\nRetorne em 2 a 3 linhas: Score estimado (0-100), Perfil e Ação sugerida ao vendedor.`,
                 },
               ],
-              customPrompt
+              customPrompt,
+              {
+                clientId,
+                userId: null,
+                activityType: "automacoes",
+                conversationId: crmClientId,
+                model: aiCfg.model_name || undefined,
+              }
             );
           } catch (aiErr: any) {
             aiAnalysis = `Qualificação básica preliminar: Lead recebido com interesse comercial ativo. (IA offline: ${aiErr.message})`;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, isStepCount } from "ai";
 import { createHermesTools } from "../../hermes-tools";
@@ -7,7 +8,7 @@ import {
 } from "./assistant-threads.router";
 import { AssistantThreadsRepository, assistantThreadsRepository } from "./repository";
 import { AssistantRoutinesRepository, assistantRoutinesRepository } from "./routines-repository";
-import { recordAiUsageLog } from "../ai-usage/ai-usage.service";
+import { recordGeminiUsage } from "../ai-usage/ai-usage.service";
 import { getDb } from "../../db";
 import { megadeskNotifications, type MegadeskAiRoutine } from "../../../drizzle/schema";
 
@@ -87,12 +88,15 @@ Não gere mensagens de confirmação de aprovação nem faça perguntas ao usuá
         `Rotina "${routine.title}" executada com sucesso. Nenhuma ação pendente ou anomalia detectada.`;
 
       try {
-        await recordAiUsageLog({
-          tenantId: routine.tenantId,
-          userId: routine.userId,
-          featureSource: "automation",
+        await recordGeminiUsage({
+          requestId: randomUUID(),
+          clientId: routine.tenantId,
+          userId: routine.userId || null,
+          activityType: "automacoes",
+          model: targetModel,
           conversationId: routine.id,
           usage: aiResult.usage,
+          functionCallsCount: Array.isArray((aiResult as any).toolResults) ? (aiResult as any).toolResults.length : 0,
           promptText,
           completionText: outputSummary,
         });

@@ -473,7 +473,14 @@ export const automationsRouter = router({
       try {
         const suggestion = await generateAIResponse(
           [{ role: "user", content: prompt }],
-          "Você é o copiloto comercial de alta performance do MegaDesk CRM."
+          "Você é o copiloto comercial de alta performance do MegaDesk CRM.",
+          {
+            clientId: tenantId,
+            userId: ctx.operationalUserId ?? null,
+            userEmail: ctx.userEmail ?? null,
+            activityType: "automacoes",
+            conversationId: input.opportunityPublicId || input.crmClientId || null,
+          }
         );
         return { suggestion };
       } catch (err: any) {

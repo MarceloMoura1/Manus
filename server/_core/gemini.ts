@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { recordGeminiUsage, type AiActivityType } from "../modules/ai-usage/ai-usage.service";
 
 let genAI: GoogleGenerativeAI | null = null;
 
@@ -18,12 +20,22 @@ export interface GeminiMessage {
   content: string;
 }
 
+export interface GeminiTelemetryContext {
+  clientId?: string | null;
+  userId?: string | null;
+  userEmail?: string | null;
+  activityType?: AiActivityType;
+  conversationId?: string | null;
+  model?: string | null;
+}
+
 export async function generateAIResponse(
   messages: GeminiMessage[],
-  systemPrompt?: string
+  systemPrompt?: string,
+  telemetry?: GeminiTelemetryContext
 ): Promise<string> {
   const client = getGeminiClient();
-  const defaultModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const defaultModel = telemetry?.model || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const model = client.getGenerativeModel({ model: defaultModel });
 
   // Construir histórico de conversa
@@ -52,7 +64,28 @@ export async function generateAIResponse(
 
   const result = await chat.sendMessage(lastMessage.content);
   const response = result.response;
-  return response.text();
+  const text = response.text();
+
+  if (telemetry?.clientId) {
+    try {
+      await recordGeminiUsage({
+        requestId: randomUUID(),
+        clientId: String(telemetry.clientId),
+        userId: telemetry.userId ?? null,
+        userEmail: telemetry.userEmail ?? null,
+        activityType: telemetry.activityType ?? "automacoes",
+        model: defaultModel,
+        conversationId: telemetry.conversationId ?? null,
+        usage: { usageMetadata: (response as any)?.usageMetadata },
+        promptText: messages.map((m) => m.content).join("\n"),
+        completionText: text,
+      });
+    } catch (usageErr) {
+      console.error("[ai-usage] failed to record in _core/gemini:", usageErr);
+    }
+  }
+
+  return text;
 }
 
 export async function detectPlatformFromContext(url: string): Promise<"megaadmin" | "megadesk"> {

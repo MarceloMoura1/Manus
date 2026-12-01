@@ -5,6 +5,7 @@
  * Suporta function calling para consultar dados do ERP/conversas/chamados.
  */
 import dns from "node:dns";
+import { randomUUID } from "node:crypto";
 try {
   dns.setDefaultResultOrder("ipv4first");
 } catch {}
@@ -24,7 +25,7 @@ import { dropEmptyArgs } from "./hermes-sanitize";
 import { evoGetStatus } from "./evolution/client";
 import { instanceNameFor } from "./evolution/session-store";
 import { createHermesTools, resolveClientInCRM } from "./hermes-tools";
-import { recordAiUsageLog } from "./modules/ai-usage/ai-usage.service";
+import { getAiTokenUsageSummary, recordGeminiUsage } from "./modules/ai-usage/ai-usage.service";
 
 async function safeAiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const res: any = await (globalThis.fetch as any)(input, init);
@@ -1979,11 +1980,12 @@ export async function readMonthlyTokenUsage(execute: SqlExecutor, clientId: stri
   return Math.floor(total);
 }
 
-/** Busca o total de tokens usados no mês atual pelo cliente, falhando fechada. */
+/** Busca o total de tokens usados no ciclo/mês atual pelo cliente a partir da fonte única, falhando fechada. */
 export async function getClientTokensUsedThisMonth(clientId: string): Promise<number> {
   const pool = getPool();
   try {
-    return await readMonthlyTokenUsage((sql, values) => pool.execute(sql, values as any), clientId);
+    const usage = await getAiTokenUsageSummary(clientId, pool);
+    return Math.max(0, Math.floor(Number(usage?.summary?.total_used ?? 0)));
   } catch {
     throw new Error("Não foi possível validar a quota de IA no momento. Tente novamente mais tarde.");
   }
@@ -4107,33 +4109,22 @@ async function chatWithClientGeminiInternal(
     clientId, userId, userMessage, finalResponse, tokensUsed
   );
 
+  const geminiRequestId = randomUUID();
   try {
-    await recordAiUsageLog({
-      tenantId: clientId,
+    await recordGeminiUsage({
+      requestId: geminiRequestId,
+      clientId,
       userId: userId || undefined,
-      featureSource: "assistant_chat",
+      activityType: "assistente_ia",
+      model: targetModel,
       conversationId: String(conversationId || ""),
       usage: aiResult?.usage,
+      functionCallsCount: functionCallsMade.length,
       promptText: userMessage,
       completionText: finalResponse,
     });
   } catch (usageErr) {
     console.error("[ai-usage] failed to record in gemini-client:", usageErr);
-  }
-
-  if (tokensUsed > 0) {
-    try {
-      await recordTokenUsage({
-        clientId,
-        userEmail: userId,
-        conversationId,
-        promptTokens: aiResult.usage?.promptTokens ?? 0,
-        completionTokens: aiResult.usage?.completionTokens ?? 0,
-        totalTokens: tokensUsed,
-        model: GEMINI_MODEL,
-        functionCallsCount: functionCallsMade.length,
-      });
-    } catch {}
   }
 
   return {

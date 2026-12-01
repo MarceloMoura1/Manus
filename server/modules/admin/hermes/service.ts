@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, tool } from "ai";
 import { z } from "zod";
 import { HermesRepository, hermesRepository } from "./repository";
+import { recordGeminiUsage } from "../../ai-usage/ai-usage.service";
 import type {
   HermesMessageItem,
   HermesQuickStats,
@@ -495,6 +497,22 @@ Responda de forma direta e estruturada com base nos dados obtidos pelas ferramen
 
       const responseContent = result.text?.trim() || "Operação concluída sem resposta textual adicional.";
       const toolNames = result.toolCalls?.map((tc) => tc.toolName) ?? [];
+
+      try {
+        await recordGeminiUsage({
+          requestId: randomUUID(),
+          clientId: "megaadmin",
+          userId: adminUserId,
+          activityType: "assistente_ia",
+          model: targetModel,
+          usage: result.usage,
+          functionCallsCount: toolNames.length,
+          promptText: trimmed,
+          completionText: responseContent,
+        });
+      } catch (usageErr) {
+        console.error("[ai-usage] failed to record in HermesService:", usageErr);
+      }
 
       const savedAssistantMsg = await this.repository.saveMessage(
         adminUserId,

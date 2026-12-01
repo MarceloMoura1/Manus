@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, isStepCount } from "ai";
@@ -13,7 +14,7 @@ import {
   resolveGeminiApiKey,
   stripAudioDataUrlPrefix,
 } from "../modules/assistant/assistant-threads.router";
-import { recordAiUsageLog } from "../modules/ai-usage/ai-usage.service";
+import { recordGeminiUsage } from "../modules/ai-usage/ai-usage.service";
 
 export const DAILY_OPERATIONS_THREAD_TITLE = "Operações do Dia";
 
@@ -191,12 +192,15 @@ Execute imediatamente as ferramentas necessárias do tenant (consultar CRM, vend
     });
 
     try {
-      await recordAiUsageLog({
-        tenantId,
+      await recordGeminiUsage({
+        requestId: randomUUID(),
+        clientId: tenantId,
         userId,
-        featureSource: "voice_shortcut",
+        activityType: "atalho_voz",
+        model: targetModel,
         conversationId: dailyThread.id,
         usage: aiResult.usage,
+        functionCallsCount: Array.isArray((aiResult as any).toolResults) ? (aiResult as any).toolResults.length : 0,
         promptText: rawText,
         completionText: aiResult.text || "",
       });

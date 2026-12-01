@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, isStepCount, tool } from "ai";
@@ -12,7 +13,7 @@ import {
   isTenantAdminRole,
   upsertLearnedRoutine,
 } from "../ai-memory/tenant-ai-memory";
-import { recordAiUsageLog } from "../ai-usage/ai-usage.service";
+import { recordGeminiUsage } from "../ai-usage/ai-usage.service";
 import {
   createThreadSchema,
   deleteThreadSchema,
@@ -355,13 +356,18 @@ ${memoryBlock}`;
             stopWhen: isStepCount(5),
           });
 
+          const toolMetadata = extractToolMetadata(aiResult);
           try {
-            await recordAiUsageLog({
-              tenantId,
+            await recordGeminiUsage({
+              requestId: randomUUID(),
+              clientId: tenantId,
               userId,
-              featureSource: "assistant_chat",
+              userEmail: identity.userEmail,
+              activityType: "assistente_ia",
+              model: targetModel,
               conversationId: input.threadId,
               usage: aiResult.usage,
+              functionCallsCount: Array.isArray((aiResult as any).toolResults) ? (aiResult as any).toolResults.length : 0,
               promptText: input.content,
               completionText: aiResult.text || "",
             });
@@ -369,7 +375,6 @@ ${memoryBlock}`;
             console.error("[ai-usage] failed to record in assistant-threads text:", usageErr);
           }
 
-          const toolMetadata = extractToolMetadata(aiResult);
           const pendingReq = toolMetadata?.pendingActionRequest as any;
 
           let directMessage = "";
@@ -529,12 +534,16 @@ ${memoryBlock}`;
           });
 
           try {
-            await recordAiUsageLog({
-              tenantId,
+            await recordGeminiUsage({
+              requestId: randomUUID(),
+              clientId: tenantId,
               userId,
-              featureSource: "assistant_chat",
+              userEmail: identity.userEmail,
+              activityType: "atalho_voz",
+              model: targetModel,
               conversationId: input.threadId,
               usage: aiResult.usage,
+              functionCallsCount: Array.isArray((aiResult as any).toolResults) ? (aiResult as any).toolResults.length : 0,
               fallbackPromptChars: 200,
               completionText: aiResult.text || "",
             });

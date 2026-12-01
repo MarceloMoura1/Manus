@@ -11,13 +11,14 @@
  * - Elimina qualquer loop de saudação estática ("Olá! Como posso ajudar...").
  */
 
+import { randomUUID } from "node:crypto";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, tool, isStepCount } from "ai";
 import { z } from "zod";
 import { getPool } from "../../db";
 import { queryErpProducts, queryTicketsByPhone, saveLead } from "./bot.router";
 import { checkBotEligibility, deliverBotMessage, transferConversationToHuman } from "./bot-runtime";
-import { recordAiUsageLog } from "../ai-usage/ai-usage.service";
+import { recordGeminiUsage } from "../ai-usage/ai-usage.service";
 import { formatTenantMemoryForPrompt, getTenantAiMemory, getTenantCompanyName } from "../ai-memory/tenant-ai-memory";
 import { getTenantNicheContext, hasTenantDeliveryAccess } from "../niche-guard";
 import { getRestaurantMenuCatalog, ingestExternalDeliveryOrder } from "../delivery/delivery.service";
@@ -355,11 +356,16 @@ ${tenantMemoryBlock}${restaurantMenuBlock}`;
     let replyText = (aiResult.text || "").trim();
 
     try {
-      await recordAiUsageLog({
-        tenantId,
-        featureSource: "whatsapp_bot",
+      await recordGeminiUsage({
+        requestId: randomUUID(),
+        clientId: tenantId,
+        userId: null,
+        userEmail: null,
+        activityType: "bot_whatsapp",
+        model: targetModel,
         conversationId,
         usage: aiResult.usage,
+        functionCallsCount: Array.isArray((aiResult as any).toolResults) ? (aiResult as any).toolResults.length : 0,
         promptText: text,
         completionText: replyText,
       });

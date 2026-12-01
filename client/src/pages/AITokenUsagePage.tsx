@@ -29,6 +29,15 @@ function formatTokens(val: number): string {
   return val.toLocaleString("pt-BR");
 }
 
+function formatBRL(v: number): string {
+  return v.toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  });
+}
+
 function formatDate(isoStr?: string): string {
   if (!isoStr) return "-";
   try {
@@ -228,6 +237,14 @@ export function AITokenUsagePage({ embedded = false, isDrawer = false }: AIToken
                   style={{ width: `${Math.min(100, percentUsed)}%` }}
                 />
               </div>
+              {!isLoading && summary && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[10px] text-muted-foreground font-mono">
+                  <span>In: {formatTokens(summary.prompt_tokens)} • Th: {formatTokens(summary.thinking_tokens)} • Out: {formatTokens(summary.candidates_tokens)}</span>
+                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                    {formatBRL(summary.total_cost_brl)} (${summary.total_cost_usd.toFixed(4)})
+                  </span>
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -310,6 +327,9 @@ export function AITokenUsagePage({ embedded = false, isDrawer = false }: AIToken
                         <div className="text-right">
                           <span className="font-semibold text-foreground">{formatTokens(item.tokens)}</span>
                           <span className="text-[11px] text-muted-foreground ml-1.5 font-mono">({item.percentage}%)</span>
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400 ml-2 font-medium">
+                            {formatBRL(item.costBrl ?? 0)}
+                          </span>
                         </div>
                       </div>
                       <div className="w-full bg-muted h-2 rounded-full overflow-hidden">
@@ -323,8 +343,10 @@ export function AITokenUsagePage({ embedded = false, isDrawer = false }: AIToken
                 </div>
               )}
               <div className="mt-4 pt-3 border-t border-border text-[11px] text-muted-foreground flex items-center justify-between">
-                <span>Total faturado no ciclo</span>
-                <span className="font-semibold text-foreground">{formatTokens(summary?.total_used ?? 0)}</span>
+                <span>Total faturado no ciclo ({summary?.total_calls ?? 0} chamadas)</span>
+                <span className="font-semibold text-foreground">
+                  {formatTokens(summary?.total_used ?? 0)} • {formatBRL(summary?.total_cost_brl ?? 0)}
+                </span>
               </div>
             </CardContent>
           </Card>
@@ -364,7 +386,9 @@ export function AITokenUsagePage({ embedded = false, isDrawer = false }: AIToken
                         </div>
                         <div className="text-right shrink-0">
                           <p className="text-xs font-bold text-foreground">{formatTokens(op.tokens)}</p>
-                          <span className="text-[10px] text-muted-foreground font-mono">{op.percentage}%</span>
+                          <span className="text-[10px] text-muted-foreground font-mono">
+                            {op.percentage}% • {formatBRL(op.costBrl ?? 0)}
+                          </span>
                         </div>
                       </div>
                     ))}
@@ -415,10 +439,11 @@ export function AITokenUsagePage({ embedded = false, isDrawer = false }: AIToken
                             {log.totalTokens.toLocaleString("pt-BR")} tokens
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 mt-1 text-[10px] text-muted-foreground font-mono">
-                          <span>Prompt: {log.promptTokens}</span>
-                          <span>•</span>
-                          <span>Resposta: {log.completionTokens}</span>
+                        <div className="flex items-center justify-between gap-2 mt-1 text-[10px] text-muted-foreground font-mono">
+                          <span>In: {log.promptTokens} • Th: {log.thinkingTokens ?? 0} • Out: {log.candidatesTokens ?? log.completionTokens}</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                            {formatBRL(log.costBrl ?? 0)}
+                          </span>
                         </div>
                       </div>
                     ))}
