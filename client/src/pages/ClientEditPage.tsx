@@ -728,7 +728,7 @@ function PermissoesTab({ client, onRefresh }: { client: any; onRefresh: () => vo
 // ─── Aba: APIs / Integrações ──────────────────────────────────────────────────
 // ─── Painel de Uso de Tokens Gemini ─────────────────────────────────────────
 function GeminiTokenUsagePanel({ clientId }: { clientId: string }) {
-  return <AdminTokenUsagePanel fixedClientId={clientId} />;
+  return <AdminTokenUsagePanel clientId={clientId} />;
 }
 
 function ApisTab({ client, onRefresh }: { client: any; onRefresh: () => void }) {

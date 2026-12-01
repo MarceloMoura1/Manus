@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { RefreshCw, TrendingUp, Cpu, Building2, Users, Activity, Clock } from "lucide-react";
+import { RefreshCw, TrendingUp, Cpu, Users, Activity, Clock } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { formatDateTime } from "@/lib/conversationDateTime";
 
 export interface AdminTokenUsagePanelProps {
-  fixedClientId?: string;
-  clients?: Array<{ clientId: string; company: string }>;
+  clientId: string;
 }
 
 type PeriodOption = "today" | "week" | "month" | "current_cycle" | "all";
@@ -28,20 +27,17 @@ function formatUSD(v: number): string {
   return `$${v.toFixed(4)} USD`;
 }
 
-export function AdminTokenUsagePanel({ fixedClientId, clients = [] }: AdminTokenUsagePanelProps) {
-  const [selectedClientId, setSelectedClientId] = useState<string>(fixedClientId || "all");
+export function AdminTokenUsagePanel({ clientId }: AdminTokenUsagePanelProps) {
   const [period, setPeriod] = useState<PeriodOption>("current_cycle");
 
-  const activeClientId = fixedClientId || selectedClientId;
-
   const { data, isLoading, isFetching, refetch } = trpc.tokenUsage.getSummary.useQuery(
-    { clientId: activeClientId, period },
-    { refetchOnWindowFocus: false }
+    { clientId, period },
+    { enabled: Boolean(clientId), refetchOnWindowFocus: false }
   );
 
   const { data: history, refetch: refetchHistory } = trpc.tokenUsage.getHistory.useQuery(
-    { clientId: activeClientId, limit: 20, offset: 0 },
-    { refetchOnWindowFocus: false }
+    { clientId, limit: 20, offset: 0 },
+    { enabled: Boolean(clientId), refetchOnWindowFocus: false }
   );
 
   const periods: Array<{ key: PeriodOption; label: string }> = [
@@ -59,7 +55,7 @@ export function AdminTokenUsagePanel({ fixedClientId, clients = [] }: AdminToken
 
   return (
     <div className="rounded-2xl border border-purple-400/20 bg-purple-400/5 p-5 space-y-5">
-      {/* Cabeçalho + Filtros */}
+      {/* Cabeçalho + Ação Atualizar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <TrendingUp className="h-5 w-5 text-purple-400" />
@@ -79,44 +75,22 @@ export function AdminTokenUsagePanel({ fixedClientId, clients = [] }: AdminToken
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Seletor de período */}
-        <div className="flex flex-wrap gap-1.5">
-          {periods.map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              onClick={() => setPeriod(p.key)}
-              className={`rounded-lg px-3 py-1.5 text-xs transition ${
-                period === p.key
-                  ? "bg-purple-500 text-white font-medium"
-                  : "border border-white/10 text-slate-400 hover:text-white"
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Filtro por Cliente / Tenant (visão global do MegaAdmin) */}
-        {!fixedClientId && (
-          <div className="flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-slate-400" />
-            <select
-              value={selectedClientId}
-              onChange={(e) => setSelectedClientId(e.target.value)}
-              className="rounded-xl border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white outline-none focus:border-purple-400"
-            >
-              <option value="all">Todos os Clientes</option>
-              <option value="megaadmin">Plataforma / Hermes (MegaAdmin)</option>
-              {clients.map((c) => (
-                <option key={c.clientId} value={c.clientId}>
-                  {c.company}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+      {/* Filtro por período */}
+      <div className="flex flex-wrap gap-1.5">
+        {periods.map((p) => (
+          <button
+            key={p.key}
+            type="button"
+            onClick={() => setPeriod(p.key)}
+            className={`rounded-lg px-3 py-1.5 text-xs transition ${
+              period === p.key
+                ? "bg-purple-500 text-white font-medium"
+                : "border border-white/10 text-slate-400 hover:text-white"
+            }`}
+          >
+            {p.label}
+          </button>
+        ))}
       </div>
 
       {isLoading ? (
@@ -196,36 +170,7 @@ export function AdminTokenUsagePanel({ fixedClientId, clients = [] }: AdminToken
             </div>
           </div>
 
-          {/* Ranking por Cliente (quando em modo global) */}
-          {activeClientId === "all" && data.byClient.length > 0 && (
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300 mb-2">
-                <Building2 className="h-3.5 w-3.5 text-cyan-400" />
-                Ranking por Cliente
-              </div>
-              <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                {data.byClient.map((cli) => (
-                  <button
-                    key={cli.clientId}
-                    type="button"
-                    onClick={() => !fixedClientId && setSelectedClientId(cli.clientId)}
-                    className="w-full text-left flex items-center justify-between rounded-lg bg-white/[.02] hover:bg-white/[.05] px-3 py-2 transition"
-                  >
-                    <div className="min-w-0 pr-3">
-                      <span className="text-xs font-medium text-white truncate block">{cli.companyName}</span>
-                      <span className="text-[11px] text-slate-500">{cli.calls} chamadas • {cli.percentage}% do volume</span>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <span className="text-xs font-semibold text-purple-300 block">{formatTokens(cli.tokens)}</span>
-                      <span className="text-[11px] text-emerald-300">{formatBRL(cli.costBrl)} ({formatUSD(cli.costUsd)})</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Ranking por Usuário / Operador */}
+          {/* Consumo por Usuário / Operador */}
           {data.topUsers.length > 0 && (
             <div>
               <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300 mb-2">
@@ -300,4 +245,3 @@ export function AdminTokenUsagePanel({ fixedClientId, clients = [] }: AdminToken
     </div>
   );
 }
-

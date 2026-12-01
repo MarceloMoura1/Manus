@@ -45,7 +45,6 @@ import { AdminsSection } from "./AdminsSection";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { ClientEditPage } from "./ClientEditPage";
 import { HermesOfficePage } from "./HermesOfficePage";
-import { AdminTokenUsagePanel } from "@/components/AdminTokenUsagePanel";
 
 function cn(...classes: Array<string | false | undefined | null>) {
   return classes.filter(Boolean).join(" ");
@@ -68,7 +67,7 @@ type ModuleName = (typeof ALL_MODULES)[number];
 
 // MODULE_LABELS importado de @shared/const
 
-type Section = "dashboard" | "hermes" | "clients" | "ai_tokens" | "users" | "admins" | "backups" | "settings";
+type Section = "dashboard" | "hermes" | "clients" | "users" | "admins" | "backups" | "settings";
 
 export type AdminAuditLog = {
   action: string;
@@ -440,7 +439,6 @@ const NAV_ITEMS = [
   { key: "dashboard" as Section, label: "Dashboard", icon: LayoutDashboard },
   { key: "hermes" as Section, label: "Escritório do Assistente", icon: Bot },
   { key: "clients" as Section, label: "Clientes", icon: Building2 },
-  { key: "ai_tokens" as Section, label: "Uso de Tokens de IA", icon: Sparkles },
   { key: "users" as Section, label: "Usuários", icon: Users },
   { key: "admins" as Section, label: "Administradores", icon: ShieldCheck },
   { key: "settings" as Section, label: "Configurações", icon: Settings },
@@ -1242,7 +1240,7 @@ export default function AdminPanel() {
                   <div>
                     <p className="text-sm text-emerald-300">MegaAdmin</p>
                     <h2 className="mt-1 text-3xl font-semibold text-white">
-                      {active === "dashboard" ? "Dashboard administrativo" : active === "clients" ? "Clientes" : active === "ai_tokens" ? "Uso de Tokens de IA" : active === "users" ? "Usuários" : active === "admins" ? "Administradores" : active === "settings" ? "Configurações" : "Backups"}
+                      {active === "dashboard" ? "Dashboard administrativo" : active === "clients" ? "Clientes" : active === "users" ? "Usuários" : active === "admins" ? "Administradores" : active === "settings" ? "Configurações" : "Backups"}
                     </h2>
                     <p className="mt-2 text-sm text-slate-400">
                       Controle clientes, usuários e módulos com acesso sincronizado à MegaDesk.
@@ -1507,15 +1505,6 @@ export default function AdminPanel() {
             {/* Hermes Office */}
             {active === "hermes" && (
               <HermesOfficePage adminUser={user} />
-            )}
-
-            {/* Uso de Tokens de IA (Global + Filtro por Cliente) */}
-            {active === "ai_tokens" && (
-              <section className="rounded-[2rem] border border-white/10 bg-slate-950/70 p-6">
-                <AdminTokenUsagePanel
-                  clients={clients.map((c: any) => ({ clientId: c.clientId, company: c.company }))}
-                />
-              </section>
             )}
 
             {/* Backups */}
