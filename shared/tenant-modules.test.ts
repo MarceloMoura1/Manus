@@ -16,6 +16,7 @@ import {
   getFirstEnabledErpSection,
   hasUserPermission,
   isUserPermissionAllowedByTenant,
+  ENABLE_VEHICLE_QUOTE_FIELDS,
 } from './tenant-modules';
 
 describe('shared/tenant-modules', () => {
@@ -86,12 +87,19 @@ describe('shared/tenant-modules', () => {
     expect(legacyResolved).toEqual(ALL_MODULE_KEYS);
   });
 
-  it('deve resolver para o preset do nicho quando customModules for omitido', () => {
+  it('deve resolver para o preset do nicho quando customModules for omitido (null) e respeitar [] como vazio (zero vazamento)', () => {
     const resolvedRestaurante = resolveTenantEnabledModules('restaurante', null);
     expect(resolvedRestaurante).toEqual(NICHE_PRESETS.restaurante);
 
-    const resolvedServicos = resolveTenantEnabledModules('prestacao_servicos', []);
+    const resolvedServicos = resolveTenantEnabledModules('prestacao_servicos', undefined);
     expect(resolvedServicos).toEqual(NICHE_PRESETS.prestacao_servicos);
+
+    // Array vazio [] e JSON inválido nunca devem liberar todos os módulos
+    expect(resolveTenantEnabledModules('personalizado', [])).toEqual([]);
+    expect(resolveTenantEnabledModules('prestacao_servicos', [])).toEqual([]);
+    expect(resolveTenantEnabledModules('personalizado', '[]')).toEqual([]);
+    expect(resolveTenantEnabledModules('personalizado', 'texto-invalido')).toEqual([]);
+    expect(ENABLE_VEHICLE_QUOTE_FIELDS).toBe(false);
   });
 
   it('deve respeitar a seleção personalizada de módulos quando fornecida', () => {
@@ -197,10 +205,13 @@ describe('shared/tenant-modules', () => {
       expect(hasAnyErpEnabled('["atendimento", "erp.fiscal"]')).toBe(true);
       expect(hasAnyErpEnabled('["atendimento", "crm.propostas"]')).toBe(false);
 
-      // Testes com tipos inválidos (fallback seguro para true)
-      expect(isModuleEnabled('texto-invalido-nao-json', 'atendimento')).toBe(true);
-      expect(hasAnyCrmEnabled('texto-invalido-nao-json')).toBe(true);
-      expect(hasAnyErpEnabled({ invalid: true })).toBe(true);
+      // Testes com tipos inválidos (fail-closed: não libera módulos em payload corrompido)
+      expect(isModuleEnabled('texto-invalido-nao-json', 'atendimento')).toBe(false);
+      expect(hasAnyCrmEnabled('texto-invalido-nao-json')).toBe(false);
+      expect(hasAnyErpEnabled({ invalid: true })).toBe(false);
+      expect(isModuleEnabled([], 'atendimento')).toBe(false);
+      expect(hasAnyCrmEnabled([])).toBe(false);
+      expect(hasAnyErpEnabled([])).toBe(false);
     });
   });
 });

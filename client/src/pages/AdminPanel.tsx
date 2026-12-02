@@ -166,19 +166,42 @@ function DeleteTestClientButton({ client, onSuccess }: { client: any; onSuccess:
       toast.error(err.message || "Erro ao excluir cliente de teste");
     },
   });
+  const purgeMutation = trpc.megaadmin.purgeClient.useMutation({
+    onSuccess(data) {
+      toast.success(data?.message || `Cliente ${client.company} excluído definitivamente.`);
+      onSuccess();
+    },
+    onError(err: any) {
+      toast.error(err.message || "Erro ao excluir cliente definitivamente");
+    },
+  });
+
+  const isTest = client.statusType === "test" || String(client.company || "").startsWith("Synthetic Gate 02B");
+  const isPending = deleteTestMutation.isPending || purgeMutation.isPending;
 
   return (
     <button
       type="button"
       onClick={() => {
-        if (window.confirm(`Excluir definitivamente o cliente de teste "${client.company}" e todos os seus registros vinculados? Esta ação é irreversível.`)) {
-          deleteTestMutation.mutate({ clientId: client.clientId });
+        if (isTest) {
+          if (window.confirm(`Excluir definitivamente o cliente de teste "${client.company}" e todos os seus registros vinculados? Esta ação é irreversível.`)) {
+            deleteTestMutation.mutate({ clientId: client.clientId });
+          }
+          return;
+        }
+        const typed = window.prompt(
+          `EXCLUSÃO DEFINITIVA: todos os usuários, conversas, tickets, CRM, ERP, templates e arquivos de "${client.company}" serão apagados.\n\nDigite exatamente o nome da empresa (${client.company}) para confirmar:`
+        );
+        if (typed && typed.trim().toLowerCase() === String(client.company || "").trim().toLowerCase()) {
+          purgeMutation.mutate({ clientId: client.clientId, confirmCompanyName: typed.trim() });
+        } else if (typed !== null) {
+          toast.error("Nome da empresa incorreto. Exclusão cancelada.");
         }
       }}
-      disabled={deleteTestMutation.isPending}
+      disabled={isPending}
       className="rounded-xl border border-rose-500/50 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 hover:border-rose-400 hover:bg-rose-500/20 transition disabled:opacity-50 disabled:cursor-not-allowed"
     >
-      {deleteTestMutation.isPending ? "Excluindo..." : "Excluir"}
+      {isPending ? "Excluindo..." : "Excluir"}
     </button>
   );
 }
@@ -1413,9 +1436,7 @@ export default function AdminPanel() {
                                     Editar
                                   </button>
                                   <DeleteClientButton client={client} onSuccess={() => { summaryQuery.refetch(); setSelectedClient(null); }} />
-                                  {(client.statusType === "test" || String(client.company || "").startsWith("Synthetic Gate 02B")) && (
-                                    <DeleteTestClientButton client={client} onSuccess={() => { summaryQuery.refetch(); setSelectedClient(null); }} />
-                                  )}
+                                  <DeleteTestClientButton client={client} onSuccess={() => { summaryQuery.refetch(); setSelectedClient(null); }} />
                                 </div>
                               </td>
                             </tr>

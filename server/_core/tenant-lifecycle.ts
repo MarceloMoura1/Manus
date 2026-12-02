@@ -1,5 +1,8 @@
+import { rm } from "node:fs/promises";
+import path from "node:path";
 import { nanoid } from "nanoid";
 import { getPool } from "../db";
+import { productMediaRoot } from "../product-media";
 
 export const TENANT_QUARANTINE_REASONS = ["non_payment", "customer_request", "policy_violation", "contract_termination", "security", "controlled_other"] as const;
 export type TenantQuarantineReason = typeof TENANT_QUARANTINE_REASONS[number];
@@ -56,11 +59,12 @@ export async function validateOperationalAccess(input: { clientId: string; userE
 
 export async function deleteTenant(): Promise<never> { throw new Error("Exclusão de tenant indisponível: use o lifecycle explícito."); }
 
-export async function deleteTestTenant(
-  input: { clientId: string; operatorId: string },
+export async function purgeTenantData(
+  input: { clientId: string; operatorId: string; requireTestTenant?: boolean },
   dependencies: LifecycleDependencies = defaultDependencies
 ) {
   const tx = await dependencies.begin();
+  let companyName = "";
   try {
     const tenant = rowsOf(
       await tx.execute(
@@ -68,13 +72,20 @@ export async function deleteTestTenant(
         [input.clientId]
       )
     )[0];
-    if (!tenant) throw new Error("Tenant não encontrado.");
 
-    const isTestTenant =
-      tenant.status_type === "test" ||
-      String(tenant.company || "").startsWith("Synthetic Gate 02B");
-    if (!isTestTenant) {
-      throw new Error("Exclusão definitiva permitida apenas para clientes de teste ou sintéticos.");
+    if (!tenant && input.requireTestTenant !== false) {
+      throw new Error("Tenant não encontrado.");
+    }
+
+    companyName = String(tenant?.company || input.clientId);
+
+    if (input.requireTestTenant !== false && tenant) {
+      const isTestTenant =
+        tenant.status_type === "test" ||
+        companyName.startsWith("Synthetic Gate 02B");
+      if (!isTestTenant) {
+        throw new Error("Exclusão definitiva permitida apenas para clientes de teste ou sintéticos.");
+      }
     }
 
     const colRows = rowsOf(
@@ -82,31 +93,72 @@ export async function deleteTestTenant(
         `SELECT TABLE_NAME, COLUMN_NAME
          FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE()
-           AND COLUMN_NAME IN ('client_id', 'clientId')
+           AND COLUMN_NAME IN ('client_id', 'clientId', 'tenant_id', 'tenantId')
          ORDER BY TABLE_NAME ASC`
       )
     );
 
+    const existingTables = new Set(colRows.map((r) => String(r.TABLE_NAME || "")));
     const childTables = colRows.filter((r) => r.TABLE_NAME !== "megadesk_domain_clients");
+
     await tx.execute("SET FOREIGN_KEY_CHECKS = 0");
     try {
+      // Tabelas filhas indiretas (ex.: mensagens de threads vinculadas por thread_id)
+      if (existingTables.has("megadesk_ai_threads")) {
+        try {
+          await tx.execute(
+            `DELETE m FROM \`megadesk_ai_thread_messages\` m
+             INNER JOIN \`megadesk_ai_threads\` t ON t.id = m.thread_id
+             WHERE t.tenant_id = ?`,
+            [input.clientId]
+          );
+        } catch {
+          // Tabela opcional pode não existir ou ter FK direta
+        }
+      }
+
+      // Remove todas as tabelas que referenciam client_id / tenant_id
       for (const row of childTables) {
         const tableName = String(row.TABLE_NAME || "");
         const colName = String(row.COLUMN_NAME || "");
         if (!/^[A-Za-z0-9_]+$/.test(tableName) || !/^[A-Za-z0-9_]+$/.test(colName)) continue;
         await tx.execute(`DELETE FROM \`${tableName}\` WHERE \`${colName}\` = ?`, [input.clientId]);
       }
+
       await tx.execute("DELETE FROM megadesk_domain_clients WHERE client_id = ?", [input.clientId]);
     } finally {
       await tx.execute("SET FOREIGN_KEY_CHECKS = 1");
     }
 
     await tx.commit();
-    return { clientId: input.clientId, company: String(tenant.company || ""), deleted: true as const };
   } catch (error) {
     await tx.rollback();
     throw error;
   } finally {
     tx.release();
   }
+
+  // Limpeza física de arquivos isolados do tenant fora da transação SQL (melhor esforço)
+  const sanitizedId = String(input.clientId || "").trim();
+  if (sanitizedId && !sanitizedId.includes("..") && !sanitizedId.includes("/") && !sanitizedId.includes("\\")) {
+    try {
+      const mediaTenantDir = path.resolve(productMediaRoot(), "tenants", sanitizedId);
+      await rm(mediaTenantDir, { recursive: true, force: true });
+    } catch {
+      // Root de mídia pode não estar configurado em testes unitários
+    }
+    try {
+      const uploadsTenantDir = path.resolve(process.cwd(), "uploads", "tenants", sanitizedId);
+      await rm(uploadsTenantDir, { recursive: true, force: true });
+    } catch {}
+  }
+
+  return { clientId: input.clientId, company: companyName, deleted: true as const };
+}
+
+export async function deleteTestTenant(
+  input: { clientId: string; operatorId: string },
+  dependencies: LifecycleDependencies = defaultDependencies
+) {
+  return purgeTenantData({ ...input, requireTestTenant: true }, dependencies);
 }

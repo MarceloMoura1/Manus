@@ -7382,6 +7382,18 @@ export function Home() {
     validateAndRefreshSession();
   }, []);
 
+  React.useEffect(() => {
+    const handleInvalidated = () => {
+      clearSession();
+      localStorage.removeItem(MEGADESK_ACTIVE_PAGE_KEY);
+      localStorage.removeItem("megadesk-session-token");
+      localStorage.removeItem("manus-runtime-user-info");
+      setSession(null);
+    };
+    window.addEventListener("megadesk-session-invalidated", handleInvalidated);
+    return () => window.removeEventListener("megadesk-session-invalidated", handleInvalidated);
+  }, []);
+
   useSessionRefresh(session, setSession);
 
   if (isValidating) {

@@ -8,6 +8,8 @@ const dbMocks = vi.hoisted(() => ({
   getCompanySettings: vi.fn(),
   writeCrmClientFileAtomic: vi.fn(),
   readCrmClientFile: vi.fn(),
+  writeQuoteTemplateFileAtomic: vi.fn(),
+  readQuoteTemplateFile: vi.fn(),
   evoSendAttachment: vi.fn(),
   instanceNameFor: vi.fn((clientId: string) => `megadesk-${clientId}`),
 }));
@@ -31,6 +33,9 @@ vi.mock("../client-files/files-storage", () => ({
   readCrmClientFile: dbMocks.readCrmClientFile,
   deleteCrmClientFilePhysical: vi.fn(),
   removeCrmClientFilePhysical: vi.fn().mockResolvedValue(undefined),
+  writeQuoteTemplateFileAtomic: dbMocks.writeQuoteTemplateFileAtomic,
+  readQuoteTemplateFile: dbMocks.readQuoteTemplateFile,
+  removeQuoteTemplateFilePhysical: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../evolution/client", () => ({
@@ -117,7 +122,7 @@ describe("QuoteTemplatesService", () => {
         isDefault: true,
       });
 
-      expect(dbMocks.writeCrmClientFileAtomic).toHaveBeenCalledWith(
+      expect(dbMocks.writeQuoteTemplateFileAtomic).toHaveBeenCalledWith(
         identity.clientId,
         expect.any(String),
         expect.any(Buffer)
@@ -653,6 +658,59 @@ describe("QuoteTemplatesService", () => {
       expect(messagesJson[0].from).toBe("agent");
       expect(messagesJson[0].sender).toBe("operator");
       expect(messagesJson[0].direction).toBe("outbound");
+    });
+  });
+
+  describe("Blindagem estrita de Modelo Visual entre tenants (clientA vs clientB)", () => {
+    it("impede clientB de visualizar, excluir ou referenciar template pertencente a clientA", async () => {
+      const clientBIdentity: Identity = {
+        clientId: "tenant-beta",
+        userId: "user-beta",
+        userName: "Operador Beta",
+        role: "admin",
+      };
+
+      // 1. previewQuoteHtml com templatePublicId de clientA lança FORBIDDEN para clientB
+      mockSaleService.detail.mockResolvedValueOnce({
+        publicId: "sale-beta-1",
+        documentType: "quote",
+        orderNumber: "ORC-B1",
+        customerName: "Cliente Beta",
+        commercialDate: "2026-12-01",
+        commercialStatus: "draft",
+        subtotalCents: 10000,
+        discountCents: 0,
+        freightCents: 0,
+        chargesCents: 0,
+        totalCents: 10000,
+        items: [],
+      });
+      dbMocks.getCompanySettings.mockResolvedValueOnce({ companyName: "Empresa Beta" });
+      dbMocks.execute.mockResolvedValueOnce([[]]); // não existe para clientB
+
+      await expect(
+        service.previewQuoteHtml(clientBIdentity, {
+          salePublicId: "sale-beta-1",
+          templatePublicId: "tpl-owned-by-alpha",
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // 2. deleteTemplate de template pertencente a clientA lança FORBIDDEN para clientB
+      dbMocks.execute
+        .mockResolvedValueOnce([{ affectedRows: 0 }])
+        .mockResolvedValueOnce([[{ client_id: "tenant-alpha" }]]);
+
+      await expect(
+        service.deleteTemplate(clientBIdentity, "tpl-owned-by-alpha")
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      // 3. createTemplate não aceita referência cruzada via backgroundImageUrl
+      await expect(
+        service.createTemplate(clientBIdentity, {
+          name: "Tentativa Cross-Tenant",
+          backgroundImageUrl: "/api/crm/proposals/templates/tpl-owned-by-alpha/image",
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
   });
 });

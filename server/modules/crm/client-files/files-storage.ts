@@ -95,3 +95,74 @@ export async function deleteCrmClientFilePhysical(clientId: string, storageKey: 
   assertSafeDirectoryChain(canonicalRoot, filePath);
   await rm(filePath, { force: true });
 }
+
+export function getTenantQuoteTemplatesDirectory(clientId: string, root = productMediaRoot()): string {
+  validateClientId(clientId);
+  const canonicalRoot = path.resolve(root);
+  const tenantDir = path.resolve(canonicalRoot, "tenants", clientId, "quote-templates");
+  if (!tenantDir.startsWith(canonicalRoot + path.sep)) {
+    throw new ErpDomainError("VALIDATION", "Caminho de armazenamento inválido.");
+  }
+  return tenantDir;
+}
+
+export function resolveQuoteTemplateFilePath(clientId: string, storageKey: string, root = productMediaRoot()): string {
+  validateUuid(storageKey, "Template key");
+  const baseDir = getTenantQuoteTemplatesDirectory(clientId, root);
+  const partition = storageKey.slice(0, 2).toLowerCase();
+  const filePath = path.resolve(baseDir, partition, `${storageKey}.bin`);
+  if (!filePath.startsWith(baseDir + path.sep)) {
+    throw new ErpDomainError("VALIDATION", "Tentativa de violação de caminho de arquivo.");
+  }
+  return filePath;
+}
+
+export async function writeQuoteTemplateFileAtomic(clientId: string, storageKey: string, bytes: Buffer, root = productMediaRoot()): Promise<string> {
+  const canonicalRoot = path.resolve(root);
+  const filePath = resolveQuoteTemplateFilePath(clientId, storageKey, root);
+  const dir = path.dirname(filePath);
+  await mkdir(dir, { recursive: true });
+  assertSafeDirectoryChain(canonicalRoot, filePath);
+  const tempPath = `${filePath}.${randomUUID()}.tmp`;
+  const handle = await open(tempPath, "wx", 0o600);
+  try {
+    await handle.writeFile(bytes);
+    await handle.sync();
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+  try {
+    await rename(tempPath, filePath);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  return filePath;
+}
+
+export async function readQuoteTemplateFile(clientId: string, storageKey: string, root = productMediaRoot()): Promise<Buffer> {
+  const canonicalRoot = path.resolve(root);
+  const isolatedPath = resolveQuoteTemplateFilePath(clientId, storageKey, root);
+  try {
+    assertSafeDirectoryChain(canonicalRoot, isolatedPath);
+    const info = lstatSync(isolatedPath);
+    if (!info.isFile() || info.isSymbolicLink()) {
+      throw new ErpDomainError("FORBIDDEN", "Arquivo protegido ou inválido.");
+    }
+    return await readFile(isolatedPath);
+  } catch (err) {
+    if (err instanceof ErpDomainError && err.code === "FORBIDDEN") throw err;
+    // Retrocompatibilidade com templates gravados anteriormente em tenants/<clientId>/crm-client-files
+    return readCrmClientFile(clientId, storageKey, root);
+  }
+}
+
+export async function removeQuoteTemplateFilePhysical(clientId: string, storageKey: string, root = productMediaRoot()): Promise<void> {
+  try {
+    const canonicalRoot = path.resolve(root);
+    const isolatedPath = resolveQuoteTemplateFilePath(clientId, storageKey, root);
+    assertSafeDirectoryChain(canonicalRoot, isolatedPath);
+    await rm(isolatedPath, { force: true });
+  } catch {}
+  await removeCrmClientFilePhysical(clientId, storageKey, root);
+}

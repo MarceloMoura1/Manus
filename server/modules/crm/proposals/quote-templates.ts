@@ -4,7 +4,12 @@ import { TRPCError } from "@trpc/server";
 import { getPool } from "../../../db";
 import { getCompanySettings } from "../../../db-company";
 import { addCrmTimeline } from "../../../db-crm";
-import { writeCrmClientFileAtomic, readCrmClientFile, removeCrmClientFilePhysical } from "../client-files/files-storage";
+import {
+  readCrmClientFile,
+  writeQuoteTemplateFileAtomic,
+  readQuoteTemplateFile,
+  removeQuoteTemplateFilePhysical,
+} from "../client-files/files-storage";
 import { normalizeContactPhone, formatContactPhone } from "../../../../shared/contact-phone";
 import { SaleService } from "../../erp/sales/service";
 import { QuotePdfService } from "../../erp/sales/quote-pdf-service";
@@ -129,6 +134,17 @@ export class QuoteTemplatesService {
     let backgroundImageUrl = input.backgroundImageUrl?.trim() || null;
     let layoutConfig = input.layoutConfig ? { ...input.layoutConfig } : {};
 
+    if (
+      backgroundImageUrl &&
+      !input.fileBase64 &&
+      (/\/api\/crm\/proposals\/templates\//i.test(backgroundImageUrl) || /\/?tenants\//i.test(backgroundImageUrl))
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Não é permitido referenciar arquivos internos ou de outros clientes diretamente.",
+      });
+    }
+
     if (input.fileBase64) {
       const match = input.fileBase64.match(/^data:([^;]+);base64,/i);
       const detectedMime = match ? match[1].toLowerCase() : null;
@@ -156,8 +172,8 @@ export class QuoteTemplatesService {
         });
       }
 
-      // Physical storage partition scoped to tenant
-      await writeCrmClientFileAtomic(identity.clientId, publicId, bytes);
+      // Physical storage partition scoped strictly to tenant: tenants/<client_id>/quote-templates/...
+      await writeQuoteTemplateFileAtomic(identity.clientId, publicId, bytes);
       // Clean path to store in MySQL TEXT column (prevents data truncation errors)
       backgroundImageUrl = `/api/crm/proposals/templates/${publicId}/image`;
       layoutConfig = {
@@ -204,11 +220,26 @@ export class QuoteTemplatesService {
     );
 
     if (res.affectedRows === 0) {
+      try {
+        const check = await pool.execute<RowDataPacket[]>(
+          `SELECT client_id FROM megadesk_crm_quote_templates WHERE public_id = ? LIMIT 1`,
+          [publicId]
+        );
+        const ownerRow = check?.[0]?.[0];
+        if (ownerRow && String(ownerRow.client_id) !== identity.clientId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Acesso negado: modelo visual pertence a outro cliente.",
+          });
+        }
+      } catch (err) {
+        if (err instanceof TRPCError) throw err;
+      }
       throw new TRPCError({ code: "NOT_FOUND", message: "Template não encontrado." });
     }
 
     // Clean up physical file if it exists
-    await Promise.resolve(removeCrmClientFilePhysical(identity.clientId, publicId)).catch(() => undefined);
+    await Promise.resolve(removeQuoteTemplateFilePhysical(identity.clientId, publicId)).catch(() => undefined);
 
     return { success: true };
   }
@@ -276,18 +307,22 @@ export class QuoteTemplatesService {
          WHERE client_id = ? AND public_id = ? LIMIT 1`,
         [identity.clientId, input.templatePublicId]
       );
-      if (rows[0]) {
-        template = {
-          publicId: String(rows[0].public_id),
-          name: String(rows[0].name),
-          niche: (rows[0].niche || "automotive") as any,
-          backgroundImageUrl: rows[0].background_image_url ? String(rows[0].background_image_url) : null,
-          layoutConfig: typeof rows[0].layout_config === "string" ? JSON.parse(rows[0].layout_config) : (rows[0].layout_config ?? null),
-          isDefault: Boolean(rows[0].is_default),
-          createdAt: String(rows[0].created_at),
-          updatedAt: String(rows[0].updated_at),
-        };
+      if (!rows[0]) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Modelo visual não encontrado ou não pertence a este cliente.",
+        });
       }
+      template = {
+        publicId: String(rows[0].public_id),
+        name: String(rows[0].name),
+        niche: (rows[0].niche || "automotive") as any,
+        backgroundImageUrl: rows[0].background_image_url ? String(rows[0].background_image_url) : null,
+        layoutConfig: typeof rows[0].layout_config === "string" ? JSON.parse(rows[0].layout_config) : (rows[0].layout_config ?? null),
+        isDefault: Boolean(rows[0].is_default),
+        createdAt: String(rows[0].created_at),
+        updatedAt: String(rows[0].updated_at),
+      };
     }
 
     if (!template) {
@@ -382,7 +417,7 @@ export class QuoteTemplatesService {
     let bgUrl = template?.backgroundImageUrl || null;
     if (template) {
       try {
-        const fileBytes = await readCrmClientFile(identity.clientId, template.publicId);
+        const fileBytes = await readQuoteTemplateFile(identity.clientId, template.publicId);
         const mime = (template.layoutConfig as any)?.mimeType || "image/png";
         bgUrl = `data:${mime};base64,${fileBytes.toString("base64")}`;
       } catch {

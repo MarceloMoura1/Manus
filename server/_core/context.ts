@@ -2,7 +2,7 @@ import type { CreateExpressContextOptions } from "@trpc/server/adapters/express"
 import type { User } from "./types";
 import { sdk } from "./sdk";
 import { jwtVerify } from "jose";
-import { resolveOperationalSessionReadOnly, type OperationalIdentity } from "./megadesk-session";
+import { clearOperationalSessionCookie, readOperationalSessionToken, resolveOperationalSessionReadOnly, type OperationalIdentity } from "./megadesk-session";
 import { getWriteFreezeCoordinator } from "../write-freeze";
 
 export const MEGAADMIN_COOKIE = "megaadmin_session";
@@ -19,6 +19,7 @@ export type TrpcContext = {
   operationalSessionId?: string;
   operationalPermissions?: string[];
   userName?: string;
+  operationalSessionRejected?: boolean;
 };
 
 async function tryMegaAdminSession(req: CreateExpressContextOptions["req"]): Promise<User | null> {
@@ -98,8 +99,14 @@ export async function createContext(
   }
 
   // 4. MegaDesk operational identity comes only from its opaque server session.
+  const hadOperationalCookie = Boolean(readOperationalSessionToken(opts.req));
+  let operationalSessionRejected = false;
   try {
     operationalSession = await resolveOperationalSessionReadOnly(opts.req);
+    if (hadOperationalCookie && !operationalSession) {
+      operationalSessionRejected = true;
+      try { clearOperationalSessionCookie(opts.res, opts.req); } catch {}
+    }
   } catch {
     operationalSession = null;
   }
@@ -116,5 +123,6 @@ export async function createContext(
     operationalSessionId: operationalSession?.sessionId,
     operationalPermissions: operationalSession?.permissions,
     userName: operationalSession?.userName,
+    operationalSessionRejected,
   };
 }

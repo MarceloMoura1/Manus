@@ -59,15 +59,35 @@ function isWhatsAppBaileysRoute() {
 }
 
 export default function App() {
-  const [queryClient] = useState(() => new QueryClient());
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            retry: (failureCount, error: any) => {
+              const code = error?.data?.code || error?.shape?.data?.code;
+              if (code === "UNAUTHORIZED" || code === "FORBIDDEN") return false;
+              return failureCount < 2;
+            },
+          },
+          mutations: {
+            retry: false,
+          },
+        },
+      }),
+  );
   const [trpcClient] = useState(() =>
     trpc.createClient({
       links: [
         httpBatchLink({
           url: TRPC_URL,
           transformer: superjson,
-          fetch(url, options) {
-            return fetch(url, { ...options, credentials: "include" });
+          async fetch(url, options) {
+            const response = await fetch(url, { ...options, credentials: "include" });
+            if (response.status === 401 && typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("megadesk-session-invalidated"));
+            }
+            return response;
           },
           headers() {
             // Forward local session token for megaadmin procedures if present

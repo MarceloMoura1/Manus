@@ -1,6 +1,13 @@
 import { normalizeModuleNameToAdmin, normalizeModuleNameToBackend } from './const';
 export type TenantNicheProfile = 'restaurante' | 'prestacao_servicos' | 'ecommerce' | 'personalizado';
 
+/**
+ * Flag global de feature em standby: controla a exibição do bloco
+ * "Dados do Veículo / Objeto (Nicho Automotivo & Serviços)" em Propostas/Orçamentos.
+ * Mantido desativado (false) por padrão até reativação futura do nicho automotivo.
+ */
+export const ENABLE_VEHICLE_QUOTE_FIELDS = false;
+
 export type OperationModuleKey = 'atendimento' | 'chamados' | 'assistente_ia';
 export type DeliveryModuleKey = 'delivery' | 'rastreamento' | 'motoboy';
 export type CrmModuleKey =
@@ -200,36 +207,49 @@ export function expandLegacyCrmModules(modules: TenantModuleKey[]): TenantModule
   if (modules.includes('assistente_ia')) extra.push('crm.automacoes');
   return [...modules, ...extra];
 }
+function isUnconfiguredModulesInput(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return !trimmed || trimmed === 'null' || trimmed === 'undefined';
+  }
+  return false;
+}
+
 /**
  * Resolve os módulos habilitados para um tenant.
- * Se customModules for informado (array não nulo/vazio ou string JSON válida com itens), usa-o diretamente.
- * Se não for informado ou for nulo:
- * - Se nicheProfile for fornecido e diferente de 'personalizado', usa o preset do nicho.
- * - Caso contrário (retrocompatibilidade com tenants legados), retorna TODOS os módulos habilitados.
+ * - Se customModules for null/undefined/vazio literal:
+ *   - Nichos com preset fixo usam NICHE_PRESETS[nicheProfile].
+ *   - Nicho 'personalizado' legado (nunca salvo) retorna ALL_MODULE_KEYS.
+ * - Se customModules for [] (array vazio) ou inválido/corrompido:
+ *   - Fail-closed: respeita exatamente [] sem nunca liberar todos os módulos.
  */
 export function resolveTenantEnabledModules(
   nicheProfile?: TenantNicheProfile | string | null,
   customModules?: unknown
 ): TenantModuleKey[] {
   const normalizedProfile = (nicheProfile || 'personalizado') as TenantNicheProfile;
-  const normalized = normalizeTenantModules(customModules);
-  if (normalized && normalized.length > 0) {
-    const expanded = expandLegacyCrmModules(normalized);
-    if (normalizedProfile === 'restaurante') {
-      const missingRestaurantKeys: TenantModuleKey[] = (['delivery', 'rastreamento', 'motoboy'] as const).filter(
-        (key) => !expanded.includes(key)
-      );
-      return missingRestaurantKeys.length > 0 ? [...expanded, ...missingRestaurantKeys] : expanded;
+
+  if (isUnconfiguredModulesInput(customModules)) {
+    if (normalizedProfile in NICHE_PRESETS && normalizedProfile !== 'personalizado') {
+      return [...NICHE_PRESETS[normalizedProfile]];
     }
-    return expanded;
+    return [...ALL_MODULE_KEYS];
   }
 
-  if (normalizedProfile in NICHE_PRESETS && normalizedProfile !== 'personalizado') {
-    return [...NICHE_PRESETS[normalizedProfile]];
+  const normalized = normalizeTenantModules(customModules);
+  if (normalized === null || normalized.length === 0) {
+    return [];
   }
 
-  // Padrão para clientes legados sem configuração granular explícita: todos liberados
-  return [...ALL_MODULE_KEYS];
+  const expanded = expandLegacyCrmModules(normalized);
+  if (normalizedProfile === 'restaurante') {
+    const missingRestaurantKeys: TenantModuleKey[] = (['delivery', 'rastreamento', 'motoboy'] as const).filter(
+      (key) => !expanded.includes(key)
+    );
+    return missingRestaurantKeys.length > 0 ? [...expanded, ...missingRestaurantKeys] : expanded;
+  }
+  return expanded;
 }
 
 /**
@@ -243,11 +263,12 @@ export function hasDeliveryFeature(
 ): boolean {
   const profile = (nicheProfile || 'personalizado') as TenantNicheProfile;
   if (profile === 'restaurante') return true;
-  const normalized = normalizeTenantModules(enabledModules);
-  const resolved =
-    normalized !== null
-      ? expandLegacyCrmModules(normalized)
-      : resolveTenantEnabledModules(profile, null);
+  const resolved = isUnconfiguredModulesInput(enabledModules)
+    ? resolveTenantEnabledModules(profile, null)
+    : (() => {
+        const normalized = normalizeTenantModules(enabledModules);
+        return normalized !== null ? expandLegacyCrmModules(normalized) : [];
+      })();
 
   if (profile === 'ecommerce') {
     // No e-commerce padrão, 'rastreamento' representa rastreio de encomendas;
@@ -264,8 +285,8 @@ export function hasDeliveryFeature(
 
 /**
  * Verifica se um módulo específico está habilitado na lista do tenant.
- * Se enabledModules for undefined/null ou inválido,
- * assume true para não quebrar a experiência do usuário.
+ * - undefined / null (prop omitida): assume true para não quebrar callers sem filtro.
+ * - [] ou payload inválido/corrompido: fail-closed (false).
  */
 export function isModuleEnabled(
   enabledModules: unknown,
@@ -273,21 +294,21 @@ export function isModuleEnabled(
 ): boolean {
   if (enabledModules == null) return true;
   const normalized = normalizeTenantModules(enabledModules);
-  if (normalized == null) return true;
+  if (normalized == null) return false;
   return expandLegacyCrmModules(normalized).includes(key);
 }
 
 export function hasAnyCrmEnabled(enabledModules: unknown): boolean {
   if (enabledModules == null) return true;
   const normalized = normalizeTenantModules(enabledModules);
-  if (normalized == null) return true;
+  if (normalized == null) return false;
   return normalized.some((k) => k.startsWith('crm.'));
 }
 
 export function hasAnyErpEnabled(enabledModules: unknown): boolean {
   if (enabledModules == null) return true;
   const normalized = normalizeTenantModules(enabledModules);
-  if (normalized == null) return true;
+  if (normalized == null) return false;
   return normalized.some((k) => k.startsWith('erp.'));
 }
 

@@ -68,6 +68,7 @@ import { Progress } from "@/components/ui/progress";
 import { ErpPageHeader } from "@/components/erp/ErpPageHeader";
 import { MoneyInput } from "@/components/erp/MoneyInput";
 import { useDebounce } from "@/hooks/useDebounce";
+import { ENABLE_VEHICLE_QUOTE_FIELDS } from "@shared/tenant-modules";
 import {
   Dialog,
   DialogContent,
@@ -2683,30 +2684,38 @@ function SaleFormDialog({
                   </div>
                   {form.documentType === "quote" && (
                     <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-800/40">
-                      <p className="text-xs font-semibold text-blue-700 dark:text-blue-400">Nicho Automotivo & Serviços</p>
-                      <h4 className="mt-0.5 text-sm font-bold text-slate-950 dark:text-slate-100">Dados do Veículo / Objeto (Opcional)</h4>
-                      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Marca / Modelo
-                          <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: Toyota Corolla XEi" value={(form.serviceMetadata as any)?.brandModel ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), brandModel: e.target.value } } : c)} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Placa
-                          <Input className="mt-1 text-xs uppercase dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: ABC-1234" value={(form.serviceMetadata as any)?.plate ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), plate: e.target.value.toUpperCase() } } : c)} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Ano
-                          <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: 2022" value={(form.serviceMetadata as any)?.year ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), year: e.target.value } } : c)} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Cor
-                          <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: Prata" value={(form.serviceMetadata as any)?.color ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), color: e.target.value } } : c)} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">KM
-                          <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: 45.000" value={(form.serviceMetadata as any)?.km ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), km: e.target.value } } : c)} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Data de Entrada
-                          <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" type="date" value={(form.serviceMetadata as any)?.entryDate ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), entryDate: e.target.value } } : c)} />
-                        </label>
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Previsão de Saída
-                          <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" type="date" value={(form.serviceMetadata as any)?.exitDate ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), exitDate: e.target.value } } : c)} />
-                        </label>
+                      {ENABLE_VEHICLE_QUOTE_FIELDS && (
+                        <>
+                          <p className="text-xs font-semibold text-blue-700 dark:text-blue-400">Nicho Automotivo & Serviços</p>
+                          <h4 className="mt-0.5 text-sm font-bold text-slate-950 dark:text-slate-100">Dados do Veículo / Objeto (Opcional)</h4>
+                        </>
+                      )}
+                      <div className={`${ENABLE_VEHICLE_QUOTE_FIELDS ? "mt-3 " : ""}grid gap-3 sm:grid-cols-2 lg:grid-cols-4`}>
+                        {ENABLE_VEHICLE_QUOTE_FIELDS && (
+                          <>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Marca / Modelo
+                              <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: Toyota Corolla XEi" value={(form.serviceMetadata as any)?.brandModel ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), brandModel: e.target.value } } : c)} />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Placa
+                              <Input className="mt-1 text-xs uppercase dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: ABC-1234" value={(form.serviceMetadata as any)?.plate ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), plate: e.target.value.toUpperCase() } } : c)} />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Ano
+                              <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: 2022" value={(form.serviceMetadata as any)?.year ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), year: e.target.value } } : c)} />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Cor
+                              <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: Prata" value={(form.serviceMetadata as any)?.color ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), color: e.target.value } } : c)} />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">KM
+                              <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: 45.000" value={(form.serviceMetadata as any)?.km ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), km: e.target.value } } : c)} />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Data de Entrada
+                              <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" type="date" value={(form.serviceMetadata as any)?.entryDate ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), entryDate: e.target.value } } : c)} />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Previsão de Saída
+                              <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" type="date" value={(form.serviceMetadata as any)?.exitDate ?? ""} onChange={e => setForm(c => c ? { ...c, serviceMetadata: { ...(c.serviceMetadata || {}), exitDate: e.target.value } } : c)} />
+                            </label>
+                          </>
+                        )}
                         <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Nome do Arquivo PDF
                           <Input className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" placeholder="Ex: Orçamento - Cliente - Data" value={form.documentCustomName ?? ""} onChange={e => setForm(c => c ? { ...c, documentCustomName: e.target.value } : c)} />
                         </label>

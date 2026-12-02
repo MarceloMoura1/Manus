@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { normalizeContactPhone, formatContactPhone } from "../../../../shared/contact-phone";
+import { ENABLE_VEHICLE_QUOTE_FIELDS } from "@shared/tenant-modules";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -289,7 +290,8 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
 
   return (
     <div className="space-y-3" data-testid="crm-quote-action-center">
-      {/* ─── BLOCO 4: DADOS DO VEÍCULO / OBJETO (Nicho Automotivo & Serviços) ─── */}
+      {/* ─── BLOCO 4 (STANDBY): DADOS DO VEÍCULO / OBJETO (Nicho Automotivo & Serviços) ─── */}
+      {ENABLE_VEHICLE_QUOTE_FIELDS && (
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900" data-testid="quote-vehicle-block">
         <button
           type="button"
@@ -423,6 +425,7 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
           </div>
         )}
       </div>
+      )}
 
       {/* ─── BLOCO 5: CONFIGURAÇÃO DO DOCUMENTO (Nome & Modelo Visual) ─────────────────── */}
       <div

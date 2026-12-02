@@ -5,7 +5,8 @@ import { TRPCError } from "@trpc/server";
 import { router, megadeskProcedure } from "../../../_core/trpc";
 import { resolveOperationalSessionReadOnly } from "../../../_core/megadesk-session";
 import { requireCrmOpportunityAccess } from "../../../crm-access";
-import { readCrmClientFile } from "../client-files/files-storage";
+import { readQuoteTemplateFile } from "../client-files/files-storage";
+import { getPool } from "../../../db";
 import { SaleService } from "../../erp/sales/service";
 import { QuotePdfService } from "../../erp/sales/quote-pdf-service";
 import { SaleDocumentService } from "../../erp/sales/documents-service";
@@ -421,7 +422,20 @@ export function createTemplateImageDownloadHandler(
       return;
     }
     try {
-      const bytes = await readCrmClientFile(session.tenantId, publicId);
+      // Verifica propriedade no banco antes de ler o disco
+      try {
+        const [rows] = await getPool().execute<any[]>(
+          `SELECT client_id FROM megadesk_crm_quote_templates WHERE public_id = ? LIMIT 1`,
+          [publicId]
+        );
+        if (rows?.[0] && String(rows[0].client_id) !== session.tenantId) {
+          res.status(403).end();
+          return;
+        }
+      } catch {
+        // Fallback para ambientes sem pool; readQuoteTemplateFile ainda isola estritamente por session.tenantId
+      }
+      const bytes = await readQuoteTemplateFile(session.tenantId, publicId);
       const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8;
       const mime = isJpeg ? "image/jpeg" : "image/png";
       res.setHeader("Content-Type", mime);

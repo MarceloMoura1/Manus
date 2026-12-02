@@ -2,7 +2,7 @@ import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
-import { assertOperationalCsrf } from "./megadesk-session";
+import { assertOperationalCsrf, clearOperationalSessionCookie } from "./megadesk-session";
 import { getWriteFreezeCoordinator, WriteFreezeError } from "../write-freeze";
 
 const t = initTRPC.context<TrpcContext>().create({
@@ -54,7 +54,15 @@ const requireTenant = t.middleware(async opts => {
     && !ctx.operationalSessionId
     && Boolean(ctx.operationalUserId || tenantId);
   if (!tenantId || tenantId.trim() === '' || (!ctx.operationalSessionId && !trustedTestContext)) {
-    throw new TRPCError({ code: "UNAUTHORIZED", message: "Sessão MegaDesk inválida. Faça login novamente." });
+    if (ctx.res && ctx.req) {
+      try { clearOperationalSessionCookie(ctx.res, ctx.req); } catch {}
+    }
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: ctx.operationalSessionRejected
+        ? "Empresa encerrada, inativa ou sessão inválida. Faça login novamente."
+        : "Sessão MegaDesk inválida. Faça login novamente.",
+    });
   }
   const headers = ctx.req?.headers ?? {};
   const legacyTenant = headers["x-tenant-id"];

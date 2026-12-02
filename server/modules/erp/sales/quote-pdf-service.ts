@@ -69,12 +69,15 @@ export class QuotePdfService {
          WHERE client_id = ? ${input.templatePublicId ? "AND public_id = ?" : "ORDER BY is_default DESC, created_at DESC"} LIMIT 1`,
         input.templatePublicId ? [identity.clientId, input.templatePublicId] : [identity.clientId]
       );
+      if (input.templatePublicId && (!tplRows || !tplRows[0])) {
+        throw new ErpDomainError("FORBIDDEN", "Modelo visual não encontrado ou não pertence a este cliente.");
+      }
       if (tplRows && tplRows[0]) {
         const templatePublicId = String(tplRows[0].public_id);
         let backgroundBytes: Buffer | null = null;
         try {
-          const { readCrmClientFile } = await import("../../crm/client-files/files-storage");
-          backgroundBytes = await readCrmClientFile(identity.clientId, templatePublicId);
+          const { readQuoteTemplateFile } = await import("../../crm/client-files/files-storage");
+          backgroundBytes = await readQuoteTemplateFile(identity.clientId, templatePublicId);
         } catch {
           // file not on disk or template has no file
         }
@@ -85,7 +88,8 @@ export class QuotePdfService {
           hasBackground: Boolean(backgroundBytes),
         };
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ErpDomainError) throw err;
       // In mock/test environments without CRM quote templates table, fallback cleanly
     }
 

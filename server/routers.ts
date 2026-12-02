@@ -17,7 +17,7 @@ import { SignJWT } from "jose";
 import { MEGAADMIN_COOKIE } from "./_core/context";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { createNewTenant, getTenantInfo, listAllTenants } from "./_core/tenant-operations";
-import { deleteTestTenant, quarantineTenant, reactivateTenant, releaseTenantOperationalAccess, TENANT_QUARANTINE_REASONS } from "./_core/tenant-lifecycle";
+import { deleteTestTenant, purgeTenantData, quarantineTenant, reactivateTenant, releaseTenantOperationalAccess, TENANT_QUARANTINE_REASONS } from "./_core/tenant-lifecycle";
 import { chamadosRouter } from "./routers-chamados";
 import { crmRouter } from "./routers-crm";
 import { whatsappRouter as whatsappModuleRouter } from "./modules/whatsapp/whatsapp.router";
@@ -581,7 +581,12 @@ export const appRouter = router({
     hermes: hermesRouter,
   }),
   auth: router({
-    me: publicProcedure.query(({ ctx }) => ({ user: ctx.user })),
+    me: publicProcedure.query(({ ctx }) => {
+      if (ctx.operationalSessionRejected && ctx.res && ctx.req) {
+        try { clearOperationalSessionCookie(ctx.res, ctx.req); } catch {}
+      }
+      return { user: ctx.user, sessionRejected: Boolean(ctx.operationalSessionRejected) };
+    }),
     logout: publicProcedure.mutation(({ ctx }) => {
       // Limpar o cookie de sessão para encerrar a sessão administrativa
       ctx.res.clearCookie(COOKIE_NAME, {
@@ -1131,6 +1136,52 @@ export const appRouter = router({
       audit("MegaAdmin", `Backup ${input.backupId} restaurado`, undefined);
       return { ok: true, message: "Backup restaurado com sucesso" };
     }),
+    purgeClient: adminProcedure
+      .input(z.object({
+        clientId: z.string().min(1),
+        confirmCompanyName: z.string().trim().min(1),
+      }))
+      .mutation(async ({ input, ctx }) => {
+        await hydrateSyncState();
+        const clientIndex = clients.findIndex((c) => c.clientId === input.clientId);
+        let companyName = clientIndex >= 0 ? clients[clientIndex].company : "";
+        if (!companyName) {
+          const [rows] = (await getPool().execute(
+            "SELECT company FROM megadesk_domain_clients WHERE client_id = ? LIMIT 1",
+            [input.clientId]
+          )) as any[];
+          companyName = rows?.[0]?.company ? String(rows[0].company) : "";
+        }
+        if (companyName && input.confirmCompanyName.trim().toLowerCase() !== companyName.trim().toLowerCase()) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Nome da empresa não confere para confirmação de exclusão definitiva.",
+          });
+        }
+
+        const operator = `admin:${ctx.user.id}`;
+        const result = await purgeTenantData({
+          clientId: input.clientId,
+          operatorId: operator,
+          requireTestTenant: false,
+        });
+
+        if (clientIndex >= 0) {
+          clients.splice(clientIndex, 1);
+        }
+        for (const list of [conversations, tickets, botScripts, operationalRecords, auditLogs] as Array<Array<{ clientId?: string }>>) {
+          for (let i = list.length - 1; i >= 0; i--) {
+            if (list[i]?.clientId === input.clientId) list.splice(i, 1);
+          }
+        }
+        audit("MegaAdmin", `Cliente excluído definitivamente (${result.company || input.clientId})`, undefined);
+        return {
+          ok: true,
+          action: "purge" as const,
+          clientId: input.clientId,
+          message: `Cliente ${result.company || input.clientId} excluído definitivamente e todos os dados vinculados foram removidos.`,
+        };
+      }),
   }),
   megadesk: router({
     overview: megadeskProcedure.input(z.object({ clientId: z.string().optional(), userEmail: z.string().email() })).query(async ({ input, ctx }) => {

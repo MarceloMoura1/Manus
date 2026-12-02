@@ -1011,7 +1011,7 @@ function ApisTab({ client, onRefresh }: { client: any; onRefresh: () => void }) 
 }
 
 // ─── Aba: Acesso ──────────────────────────────────────────────────────────────
-function AcessoTab({ client, onRefresh }: { client: any; onRefresh: () => void }) {
+function AcessoTab({ client, onRefresh, onBack }: { client: any; onRefresh: () => void; onBack: () => void }) {
   const isActive = client.status === "active" && client.accessReleased;
 
   const reactivate = trpc.megaadmin.reactivateClient.useMutation({
@@ -1024,6 +1024,14 @@ function AcessoTab({ client, onRefresh }: { client: any; onRefresh: () => void }
   });
   const quarantine = trpc.megaadmin.deleteClient.useMutation({
     onSuccess() { toast.success("Tenant colocado em quarentena."); onRefresh(); },
+    onError(err) { toast.error(err.message); },
+  });
+  const purge = trpc.megaadmin.purgeClient.useMutation({
+    onSuccess(data) {
+      toast.success(data?.message || "Cliente excluído definitivamente.");
+      onRefresh();
+      onBack();
+    },
     onError(err) { toast.error(err.message); },
   });
   const rotateToken = trpc.megaadmin.rotateToken.useMutation({
@@ -1082,6 +1090,23 @@ function AcessoTab({ client, onRefresh }: { client: any; onRefresh: () => void }
             className="w-full rounded-2xl border border-red-400/30 bg-red-400/10 px-4 py-2.5 text-sm font-semibold text-red-300 disabled:opacity-50"
           >
             {quarantine.isPending ? "Atualizando..." : "Colocar em quarentena"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const typed = window.prompt(
+                `EXCLUSÃO DEFINITIVA: todos os usuários, conversas, tickets, CRM, ERP, templates e arquivos de "${client.company}" serão apagados.\n\nDigite exatamente o nome da empresa (${client.company}) para confirmar:`
+              );
+              if (typed && typed.trim().toLowerCase() === String(client.company || "").trim().toLowerCase()) {
+                purge.mutate({ clientId: client.clientId, confirmCompanyName: typed.trim() });
+              } else if (typed !== null) {
+                toast.error("Nome da empresa incorreto. Exclusão cancelada.");
+              }
+            }}
+            disabled={purge.isPending}
+            className="mt-2 w-full rounded-2xl border border-rose-500/50 bg-rose-500/15 px-4 py-2.5 text-sm font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+          >
+            {purge.isPending ? "Excluindo definitivamente..." : "Excluir cliente definitivamente"}
           </button>
         </div>
       </div>
@@ -1192,7 +1217,7 @@ export function ClientEditPage({
         {activeTab === "usuarios" && <UsuariosTab client={client} onRefresh={refresh} />}
         {activeTab === "permissoes" && <PermissoesTab client={client} onRefresh={refresh} />}
         {activeTab === "apis" && <ApisTab client={client} onRefresh={refresh} />}
-        {activeTab === "acesso" && <AcessoTab client={client} onRefresh={refresh} />}
+        {activeTab === "acesso" && <AcessoTab client={client} onRefresh={refresh} onBack={onBack} />}
       </div>
     </div>
   );
