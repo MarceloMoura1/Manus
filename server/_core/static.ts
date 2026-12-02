@@ -15,9 +15,11 @@ export function serveStatic(app: Express) {
 
   app.use(express.static(distPath, {
     setHeaders(res, filePath) {
-      // Revalidate the SPA shell while keeping Vite's hashed assets cacheable.
+      // Never cache the SPA shell so deploys take effect immediately, while keeping Vite's hashed assets cacheable.
       if (path.basename(filePath) === "index.html") {
-        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        res.setHeader("Pragma", "no-cache");
+        res.setHeader("Expires", "0");
       }
     },
   }));
@@ -28,7 +30,9 @@ export function serveStatic(app: Express) {
     if (url.startsWith("/typebot-builder") || url.startsWith("/api/")) {
       return res.status(404).json({ error: "Recurso não encontrado." });
     }
-    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
     res.sendFile(path.resolve(distPath, "index.html"));
   });
 }

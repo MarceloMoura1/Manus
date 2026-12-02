@@ -17,7 +17,7 @@ describe("SPA static cache policy", () => {
     };
     const res = { setHeader: vi.fn() };
     options.setHeaders(res, "/release/public/index.html");
-    expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-cache");
+    expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-cache, no-store, must-revalidate");
     res.setHeader.mockClear();
     options.setHeaders(res, "/release/public/assets/index-abc123.js");
     expect(res.setHeader).not.toHaveBeenCalled();
@@ -30,7 +30,7 @@ describe("SPA static cache policy", () => {
     expect(fallback).toBeTypeOf("function");
     const res = { setHeader: vi.fn(), sendFile: vi.fn() };
     fallback({}, res);
-    expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-cache");
+    expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-cache, no-store, must-revalidate");
     expect(res.sendFile).toHaveBeenCalledWith(expect.stringMatching(/index\.html$/));
   });
 

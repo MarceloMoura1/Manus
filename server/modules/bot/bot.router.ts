@@ -385,6 +385,12 @@ export function registerBotRoutes(app: { use: (path: string, router: Router) => 
   app.use("/api/bot", createBotRouter());
 }
 
+function hasBotAdminAccess(ctx: any): boolean {
+  const opRole = String(ctx?.operationalUserRole || "").trim().toLowerCase();
+  const sysRole = String(ctx?.user?.role || "").trim().toLowerCase();
+  return ["admin", "manager", "owner", "superadmin"].includes(opRole) || ["admin", "superadmin"].includes(sysRole);
+}
+
 // ─── tRPC ROUTER PARA PROVISIONAMENTO E RESOLUÇÃO DE WORKSPACE ────────────────
 export const botTrpcRouter = router({
   getClientWorkspaceUrl: megadeskProcedure
@@ -397,8 +403,8 @@ export const botTrpcRouter = router({
         .optional()
     )
     .query(async ({ input, ctx }) => {
-      // Validação de permissão: apenas admin operacional do tenant ou admin master
-      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+      // Validação de permissão: admin/gerente operacional do tenant ou admin master
+      if (!hasBotAdminAccess(ctx)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Apenas administradores podem acessar a configuração do bot.",
@@ -485,7 +491,7 @@ export const botTrpcRouter = router({
   syncTypebotFlows: megadeskProcedure
     .input(z.object({ clientId: z.string().optional() }).optional())
     .mutation(async ({ input, ctx }) => {
-      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+      if (!hasBotAdminAccess(ctx)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Apenas administradores podem sincronizar fluxos do Typebot.",
@@ -528,7 +534,7 @@ export const botTrpcRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+      if (!hasBotAdminAccess(ctx)) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Apenas administradores podem alterar as configurações do bot.",
@@ -575,7 +581,7 @@ export const botTrpcRouter = router({
       })
     )
     .mutation(async ({ input, ctx }) => {
-      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+      if (!hasBotAdminAccess(ctx)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Apenas administradores podem gerenciar roteiros do bot." });
       }
       const clientId = input.clientId || ctx.tenantId;
@@ -594,7 +600,7 @@ export const botTrpcRouter = router({
   toggleKeywordScript: megadeskProcedure
     .input(z.object({ clientId: z.string().optional(), scriptId: z.string().min(1), active: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
-      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+      if (!hasBotAdminAccess(ctx)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Apenas administradores podem gerenciar roteiros do bot." });
       }
       const clientId = input.clientId || ctx.tenantId;
@@ -606,7 +612,7 @@ export const botTrpcRouter = router({
   deleteKeywordScript: megadeskProcedure
     .input(z.object({ clientId: z.string().optional(), scriptId: z.string().min(1) }))
     .mutation(async ({ input, ctx }) => {
-      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+      if (!hasBotAdminAccess(ctx)) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Apenas administradores podem gerenciar roteiros do bot." });
       }
       const clientId = input.clientId || ctx.tenantId;
