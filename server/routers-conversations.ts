@@ -295,14 +295,22 @@ export const conversationsRouter = router({
         await connection.beginTransaction();
         const [result] = await connection.execute(
           `UPDATE megadesk_domain_conversations SET status = 'closed', closed_at = NOW(),
-           closed_by_user_id = ?, active_key = NULL, updated_at = NOW()
+           closed_by_user_id = ?, assigned_user_id = NULL, assigned_user_name = NULL,
+           bot_suspended_at = NULL, ia_active = 1, active_key = NULL, updated_at = NOW()
            WHERE conversation_id = ? AND client_id = ? AND status IN ('open','bot')`,
           [ctx.operationalUserId, input.conversationId, ctx.tenantId],
         ) as any[];
         if (!result.affectedRows) throw new TRPCError({ code: "CONFLICT", message: "O atendimento já foi atualizado." });
         await attendanceEvent(connection, ctx.tenantId, input.conversationId, "closed", ctx.operationalUserId,
           input.reason ? { reason: input.reason } : {});
-        await connection.commit(); return { ok: true };
+        await connection.commit();
+        try {
+          const { clearTypebotSession } = await import("./modules/bot/typebot-runtime.service");
+          const { clearConversationCognitiveMode } = await import("./modules/bot/bot-runtime");
+          clearTypebotSession(ctx.tenantId, input.conversationId);
+          clearConversationCognitiveMode(ctx.tenantId, input.conversationId);
+        } catch {}
+        return { ok: true };
       } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
     }),
 

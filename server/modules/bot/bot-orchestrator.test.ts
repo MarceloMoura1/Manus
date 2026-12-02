@@ -873,5 +873,136 @@ describe("Bot Orchestrator & Typebot Runtime", () => {
       expect(JSON.parse(updateCall![1][1])).toEqual([]); // self-loop edge removido
       expect(JSON.parse(updateCall![1][0])[0].blocks[0].outgoingEdgeId).toBeUndefined();
     });
+
+    it("ativa pausa/transbordo humano ao concluir fluxo Typebot (flowEnded=true), bloqueia 'ok obrigado' e libera após encerramento", async () => {
+      mockBotSettingsOverride = {
+        bot_response_delay_seconds: 0,
+        bot_strict_literal_mode: 1,
+        bot_keep_typebot_priority: 1,
+        bot_enabled: 1,
+        bot_fallback_to_ai: 0,
+        bot_operation_mode: "typebot_only",
+        active_typebot_id: "tb-handoff",
+        bot_human_pause_hours: 24,
+      };
+
+      const convState: {
+        status: string;
+        assigned_user_id: string | null;
+        bot_suspended_at: Date | null;
+      } = {
+        status: "bot",
+        assigned_user_id: "bot_system",
+        bot_suspended_at: null,
+      };
+
+      mockPoolExecute.mockImplementation(async (sql: string) => {
+        const q = String(sql).replace(/\s+/g, " ").trim();
+        if (q.startsWith("SELECT status, assigned_user_id, bot_suspended_at FROM megadesk_domain_conversations")) {
+          return [[{ ...convState }], []];
+        }
+        if (q.startsWith("UPDATE megadesk_domain_conversations SET status = 'bot', assigned_user_id = NULL")) {
+          convState.status = "bot";
+          convState.assigned_user_id = null;
+          convState.bot_suspended_at = new Date(Date.now() + 24 * 3_600_000);
+          return [{ affectedRows: 1 }, []];
+        }
+        if (q.startsWith("UPDATE megadesk_domain_conversations SET assigned_user_id = 'bot_system'")) {
+          convState.assigned_user_id = "bot_system";
+          convState.bot_suspended_at = null;
+          return [{ affectedRows: 1 }, []];
+        }
+        return [[{ affectedRows: 1 }], []];
+      });
+
+      try {
+        const { dispatchBotConversationMessage } = await import("./bot-orchestrator");
+        const { hasActiveTypebotSession } = await import("./typebot-runtime.service");
+        __resetTypebotSessions();
+
+        // 1) Turno final do Typebot (flowEnded = true após resumo de entrega)
+        mockPgQuery.mockResolvedValue({
+          rows: [{ typebotId: "tb-handoff", publicId: "pub-handoff", name: "Atendimento Padrão" }],
+        });
+        const fetchMock = vi.fn().mockResolvedValueOnce({
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              sessionId: "sess-final",
+              messages: [
+                {
+                  id: "m-final",
+                  type: "text",
+                  content: { type: "markdown", markdown: "Obrigado pelas informações! Resumindo o seu pedido." },
+                },
+              ],
+            }),
+        });
+        vi.stubGlobal("fetch", fetchMock);
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-handoff",
+          conversationId: "conv-handoff",
+          phone: "5541999990005",
+          text: "Amanhã às 10h",
+        });
+
+        expect(mockEvoSendText).toHaveBeenCalledTimes(1);
+        expect(convState.assigned_user_id).toBeNull();
+        expect(convState.bot_suspended_at).toBeInstanceOf(Date);
+        expect(hasActiveTypebotSession("tenant-handoff", "conv-handoff")).toBe(false);
+
+        // 2) Mensagem subsequente "ok obrigado" NÃO pode reiniciar o Typebot nem chamar Gemini
+        mockEvoSendText.mockClear();
+        fetchMock.mockClear();
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-handoff",
+          conversationId: "conv-handoff",
+          phone: "5541999990005",
+          text: "ok obrigado",
+        });
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(mockEvoSendText).not.toHaveBeenCalled();
+        expect(mockGenerateText).not.toHaveBeenCalled();
+
+        // 3) Encerramento no painel limpa bot_suspended_at e sessão; nova mensagem volta a rodar Typebot do Grupo 1
+        convState.status = "bot";
+        convState.assigned_user_id = "bot_system";
+        convState.bot_suspended_at = null;
+        fetchMock.mockResolvedValueOnce({
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              sessionId: "sess-new",
+              input: { type: "text input" },
+              messages: [
+                {
+                  id: "m-g1",
+                  type: "text",
+                  content: { type: "markdown", markdown: "Olá! Bem-vindo novamente." },
+                },
+              ],
+            }),
+        });
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-handoff",
+          conversationId: "conv-handoff",
+          phone: "5541999990005",
+          text: "Oi, outro frete",
+        });
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(mockEvoSendText).toHaveBeenCalledWith(
+          "megadesk-tenant-handoff",
+          "5541999990005",
+          "Olá! Bem-vindo novamente."
+        );
+        vi.unstubAllGlobals();
+      } finally {
+        mockBotSettingsOverride = null;
+      }
+    });
   });
 });

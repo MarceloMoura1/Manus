@@ -18,6 +18,7 @@ import {
   isConversationInCognitiveMode,
   setConversationCognitiveMode,
   clearConversationCognitiveMode,
+  resumeBotFromExplicitRestart,
   sendBotComposing,
   __resetCognitiveConversations,
 } from "./bot-runtime";
@@ -77,12 +78,25 @@ async function deliverTurnItems(
   return { transferred };
 }
 
+const isExplicitRestartKeyword = (text: string): boolean =>
+  /^(#reiniciar|\/reiniciar|menu)$/i.test(String(text || "").trim());
+
 export async function dispatchBotConversationMessage(input: BotDispatchInput): Promise<void> {
   const { tenantId, conversationId, phone, text, customerName } = input;
   console.log(`[BotWebhook] Recebido gatilho para bot: tenant=${tenantId} conv=${conversationId} phone=${phone} text="${text.slice(0, 60)}"`);
 
   // 1. Verifica elegibilidade da conversa
-  const eligibility = await checkBotEligibility(tenantId, conversationId);
+  let eligibility = await checkBotEligibility(tenantId, conversationId);
+  if (
+    !eligibility.eligible &&
+    isExplicitRestartKeyword(text) &&
+    (eligibility.reason.includes("bot suspenso") || eligibility.reason.includes("assigned_user_id=NULL"))
+  ) {
+    const restarted = await resumeBotFromExplicitRestart(tenantId, conversationId);
+    if (restarted) {
+      eligibility = await checkBotEligibility(tenantId, conversationId);
+    }
+  }
   if (!eligibility.eligible) {
     console.log(`[BotWebhook] Conversa ${conversationId} ignorada pelo bot: ${eligibility.reason}`);
     return;
@@ -164,14 +178,19 @@ export async function dispatchBotConversationMessage(input: BotDispatchInput): P
       }
 
       const { transferred } = await deliverTurnItems(input, turn);
+      const explicitHumanRequest = /falar com atendente|quero atendente|atendimento humano|falar com humano/i.test(text);
 
-      // Se o fluxo ou o texto indicar transferência humana explícita
-      if (transferred || /falar com atendente|quero atendente|atendimento humano|falar com humano/i.test(text)) {
+      // Se o fluxo concluiu naturalmente (flowEnded=true após enviar balões) ou pediu atendente humano:
+      // limpa a sessão do Typebot e suspende o bot (transbordo humano) para não reiniciar no "ok obrigado".
+      if (transferred || explicitHumanRequest || (turn.flowEnded && turn.items.length > 0)) {
         await transferConversationToHuman({
           tenantId,
           conversationId,
           phone,
-          reason: "Transferência automática indicada pelo fluxo do Typebot",
+          reason:
+            transferred || explicitHumanRequest
+              ? "Transferência automática indicada pelo fluxo do Typebot"
+              : "Fluxo do Typebot concluído — aguardando atendimento humano",
         });
         clearConversationCognitiveMode(tenantId, conversationId);
         clearTypebotSession(tenantId, conversationId);

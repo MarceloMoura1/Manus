@@ -251,3 +251,24 @@ export async function transferConversationToHuman(input: {
     conversation: { id: conversationId, status: "pending", assignedUserId: null, iaActive: 0 },
   });
 }
+
+/**
+ * Reativa o robô quando o cliente envia um comando explícito (#reiniciar / menu)
+ * enquanto a conversa ainda está em fila de transbordo humano (status='bot').
+ */
+export async function resumeBotFromExplicitRestart(tenantId: string, conversationId: string): Promise<boolean> {
+  const pool = getPool();
+  const [result] = (await pool.execute(
+    `UPDATE megadesk_domain_conversations
+     SET assigned_user_id = 'bot_system',
+         assigned_user_name = NULL,
+         ia_active = 1,
+         bot_suspended_at = NULL,
+         updated_at = NOW()
+     WHERE conversation_id = ? AND client_id = ? AND status = 'bot'`,
+    [conversationId, tenantId]
+  )) as any[];
+  clearTypebotSession(tenantId, conversationId);
+  clearConversationCognitiveMode(tenantId, conversationId);
+  return Boolean(result?.affectedRows);
+}

@@ -1955,6 +1955,18 @@ export const appRouter = router({
             .limit(1);
           if (!rows.length) throw new TRPCError({ code: "NOT_FOUND", message: "Conversa não encontrada." });
           await updateConversationStatus(ctx.tenantId, input.conversationId, "closed");
+          await getPool().execute(
+            `UPDATE megadesk_domain_conversations
+             SET bot_suspended_at = NULL, ia_active = 1, active_key = NULL, updated_at = NOW()
+             WHERE conversation_id = ? AND client_id = ?`,
+            [input.conversationId, ctx.tenantId]
+          ).catch(() => {});
+          try {
+            const { clearTypebotSession } = await import("./modules/bot/typebot-runtime.service");
+            const { clearConversationCognitiveMode } = await import("./modules/bot/bot-runtime");
+            clearTypebotSession(ctx.tenantId, input.conversationId);
+            clearConversationCognitiveMode(ctx.tenantId, input.conversationId);
+          } catch {}
           // Atualizar array em memória se existir
           const memConv = conversations.find(c => c.id === input.conversationId && c.clientId === ctx.tenantId);
           if (memConv) memConv.status = "closed";
