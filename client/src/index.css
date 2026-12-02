@@ -553,3 +553,13 @@ html.dark .skeleton {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* Interpolação suave de posição do marcador de motoboy em mapas Leaflet */
+.leaflet-marker-icon.live-smooth-marker {
+  transition: transform 0.8s linear;
+  will-change: transform;
+}
+
+.leaflet-zoom-anim .leaflet-marker-icon.live-smooth-marker {
+  transition: none !important;
+}

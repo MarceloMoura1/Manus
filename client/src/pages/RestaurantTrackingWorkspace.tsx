@@ -11,6 +11,7 @@ import {
   Filter,
   Map as MapIcon,
   MapPin,
+  Navigation,
   Package,
   Radio,
   RefreshCw,
@@ -126,8 +127,11 @@ function LiveDeliveryMap({
 }: LiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const layerGroupRef = useRef<L.LayerGroup | null>(null);
+  const destMarkersRef = useRef<Map<string, { marker: L.Marker; isInRoute: boolean }>>(new Map());
+  const motoboyMarkersRef = useRef<Map<string, { marker: L.Marker; visualKey: string }>>(new Map());
+  const routeLinesRef = useRef<Map<string, L.Polyline>>(new Map());
   const hasAutoFittedRef = useRef(false);
+  const [followMotoboy, setFollowMotoboy] = useState(false);
 
   const visibleMotoboys = useMemo(
     () =>
@@ -169,13 +173,18 @@ function LiveDeliveryMap({
       }).addTo(map);
     });
 
-    layerGroupRef.current = L.layerGroup().addTo(map);
+    map.on("dragstart", () => {
+      setFollowMotoboy(false);
+    });
+
     mapRef.current = map;
 
     return () => {
       map.remove();
       mapRef.current = null;
-      layerGroupRef.current = null;
+      destMarkersRef.current.clear();
+      motoboyMarkersRef.current.clear();
+      routeLinesRef.current.clear();
       hasAutoFittedRef.current = false;
     };
   }, []);
@@ -193,20 +202,15 @@ function LiveDeliveryMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    const group = layerGroupRef.current;
-    if (!map || !group) return;
+    if (!map) return;
 
-    group.clearLayers();
     const boundsPoints: L.LatLngExpression[] = [];
+    const activeOrderIds = new Set<string>();
+    const activeMotoboyIds = new Set<string>();
+    const activeRouteIds = new Set<string>();
 
-    // 1. Destinos ativos
-    for (const order of visibleOrders) {
-      if (order.destinationLat == null || order.destinationLng == null) continue;
-      const pt: L.LatLngExpression = [order.destinationLat, order.destinationLng];
-      boundsPoints.push(pt);
-
-      const isInRoute = order.deliveryStatus === "in_route";
-      const pinIcon = L.divIcon({
+    const buildDestIcon = (isInRoute: boolean) =>
+      L.divIcon({
         className: "megadesk-delivery-pin",
         html: `<div style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:9999px;background:${
           isInRoute ? "#0284c7" : "#7c3aed"
@@ -216,48 +220,75 @@ function LiveDeliveryMap({
         popupAnchor: [0, -32],
       });
 
-      const ticketTag = order.ticketNumber ? `#${String(order.ticketNumber).padStart(4, "0")}` : "Pedido";
-      L.marker(pt, { icon: pinIcon })
-        .bindPopup(
-          `<div style="min-width:190px;font-family:system-ui,sans-serif;font-size:12px;line-height:1.45;">
-            <strong style="font-size:13px;">${ticketTag} · ${order.customerName}</strong><br/>
-            <span>${order.deliveryAddress}</span><br/>
-            <span style="color:#475569;">Entregador: <b>${order.motoboyName || "Aguardando"}</b> (Fila #${order.routeSequence})</span>
-          </div>`
-        )
-        .addTo(group);
-    }
-
-    // 2. Motoboys com anel pulsante quando em rota + trajeto tracejado
-    for (const mb of visibleMotoboys) {
-      if (!mb.location) continue;
-      const pt: L.LatLngExpression = [mb.location.lat, mb.location.lng];
-      boundsPoints.push(pt);
-
-      const inRoute = mb.status === "in_route";
-      const bg = inRoute ? "#059669" : mb.isOnline ? "#0f172a" : "#64748b";
+    const buildMotoboyIcon = (inRoute: boolean, isOnline: boolean) => {
+      const bg = inRoute ? "#059669" : isOnline ? "#0f172a" : "#64748b";
       const ring = inRoute
         ? "0 0 0 6px rgba(16,185,129,0.35), 0 0 0 12px rgba(16,185,129,0.14)"
-        : mb.isOnline
+        : isOnline
           ? "0 0 0 4px rgba(16,185,129,0.28)"
           : "none";
-
-      const mbIcon = L.divIcon({
-        className: "megadesk-motoboy-pin",
+      return L.divIcon({
+        className: "megadesk-motoboy-pin live-smooth-marker",
         html: `<div style="display:flex;align-items:center;justify-content:center;width:42px;height:42px;border-radius:9999px;background:${bg};color:#fff;border:3px solid #fff;box-shadow:0 8px 18px rgba(0,0,0,0.35),${ring};font-size:19px;">🛵</div>`,
         iconSize: [42, 42],
         iconAnchor: [21, 21],
         popupAnchor: [0, -22],
       });
+    };
 
+    // 1. Destinos ativos (marcadores persistentes)
+    for (const order of visibleOrders) {
+      if (order.destinationLat == null || order.destinationLng == null) continue;
+      const pt: L.LatLngExpression = [order.destinationLat, order.destinationLng];
+      boundsPoints.push(pt);
+      activeOrderIds.add(order.id);
+
+      const isInRoute = order.deliveryStatus === "in_route";
+      const ticketTag = order.ticketNumber ? `#${String(order.ticketNumber).padStart(4, "0")}` : "Pedido";
+      const popupHtml = `<div style="min-width:190px;font-family:system-ui,sans-serif;font-size:12px;line-height:1.45;">
+            <strong style="font-size:13px;">${ticketTag} · ${order.customerName}</strong><br/>
+            <span>${order.deliveryAddress}</span><br/>
+            <span style="color:#475569;">Entregador: <b>${order.motoboyName || "Aguardando"}</b> (Fila #${order.routeSequence})</span>
+          </div>`;
+
+      const existing = destMarkersRef.current.get(order.id);
+      if (!existing) {
+        const marker = L.marker(pt, { icon: buildDestIcon(isInRoute) })
+          .bindPopup(popupHtml)
+          .addTo(map);
+        destMarkersRef.current.set(order.id, { marker, isInRoute });
+      } else {
+        existing.marker.setLatLng(pt);
+        existing.marker.setPopupContent(popupHtml);
+        if (existing.isInRoute !== isInRoute) {
+          existing.marker.setIcon(buildDestIcon(isInRoute));
+          existing.isInRoute = isInRoute;
+        }
+      }
+    }
+
+    for (const [id, entry] of destMarkersRef.current.entries()) {
+      if (!activeOrderIds.has(id)) {
+        entry.marker.remove();
+        destMarkersRef.current.delete(id);
+      }
+    }
+
+    // 2. Motoboys com movimento suave via setLatLng + trajeto tracejado persistente
+    for (const mb of visibleMotoboys) {
+      if (!mb.location) continue;
+      const pt: L.LatLngExpression = [mb.location.lat, mb.location.lng];
+      boundsPoints.push(pt);
+      activeMotoboyIds.add(mb.userId);
+
+      const inRoute = mb.status === "in_route";
+      const visualKey = `${inRoute}|${mb.isOnline}`;
       const speedKmh =
         mb.location.speed != null && Number.isFinite(mb.location.speed)
           ? `${Math.round(mb.location.speed * 3.6)} km/h`
           : "—";
 
-      L.marker(pt, { icon: mbIcon })
-        .bindPopup(
-          `<div style="min-width:205px;font-family:system-ui,sans-serif;font-size:12px;line-height:1.45;">
+      const popupHtml = `<div style="min-width:205px;font-family:system-ui,sans-serif;font-size:12px;line-height:1.45;">
             <strong style="font-size:13px;">🛵 ${mb.name}</strong><br/>
             <span>Status: <b>${inRoute ? "Em Rota" : "Disponível"}</b> (${mb.isOnline ? "GPS Online" : "Offline"})</span><br/>
             <span>Velocidade: ${speedKmh} • GPS ${formatRelativeAgo(mb.location.updatedAt)}</span>
@@ -266,24 +297,59 @@ function LiveDeliveryMap({
                 ? `<br/><span style="color:#0369a1;font-weight:600;">Indo para: ${mb.activeOrder.customerName}</span><br/><span style="color:#64748b;">${mb.activeOrder.deliveryAddress}</span>`
                 : ""
             }
-          </div>`
-        )
-        .addTo(group);
+          </div>`;
+
+      const existingMb = motoboyMarkersRef.current.get(mb.userId);
+      if (!existingMb) {
+        const marker = L.marker(pt, { icon: buildMotoboyIcon(inRoute, mb.isOnline), zIndexOffset: 500 })
+          .bindPopup(popupHtml)
+          .addTo(map);
+        motoboyMarkersRef.current.set(mb.userId, { marker, visualKey });
+      } else {
+        existingMb.marker.setLatLng(pt);
+        existingMb.marker.setPopupContent(popupHtml);
+        if (existingMb.visualKey !== visualKey) {
+          existingMb.marker.setIcon(buildMotoboyIcon(inRoute, mb.isOnline));
+          existingMb.visualKey = visualKey;
+        }
+      }
 
       if (
         mb.activeOrder &&
         mb.activeOrder.destinationLat != null &&
         mb.activeOrder.destinationLng != null
       ) {
-        L.polyline(
-          [pt, [mb.activeOrder.destinationLat, mb.activeOrder.destinationLng]],
-          {
+        activeRouteIds.add(mb.userId);
+        const linePts: L.LatLngExpression[] = [
+          pt,
+          [mb.activeOrder.destinationLat, mb.activeOrder.destinationLng],
+        ];
+        const existingLine = routeLinesRef.current.get(mb.userId);
+        if (!existingLine) {
+          const line = L.polyline(linePts, {
             color: "#10b981",
             weight: 4,
             opacity: 0.9,
             dashArray: "8 6",
-          }
-        ).addTo(group);
+          }).addTo(map);
+          routeLinesRef.current.set(mb.userId, line);
+        } else {
+          existingLine.setLatLngs(linePts);
+        }
+      }
+    }
+
+    for (const [id, entry] of motoboyMarkersRef.current.entries()) {
+      if (!activeMotoboyIds.has(id)) {
+        entry.marker.remove();
+        motoboyMarkersRef.current.delete(id);
+      }
+    }
+
+    for (const [id, line] of routeLinesRef.current.entries()) {
+      if (!activeRouteIds.has(id)) {
+        line.remove();
+        routeLinesRef.current.delete(id);
       }
     }
 
@@ -294,8 +360,15 @@ function LiveDeliveryMap({
         map.fitBounds(L.latLngBounds(boundsPoints), { padding: [50, 50], maxZoom: 16 });
       }
       hasAutoFittedRef.current = true;
+    } else if (followMotoboy) {
+      const targetMb =
+        visibleMotoboys.find((m) => m.status === "in_route" && m.location) ??
+        visibleMotoboys.find((m) => Boolean(m.location));
+      if (targetMb?.location) {
+        map.panTo([targetMb.location.lat, targetMb.location.lng], { animate: true });
+      }
     }
-  }, [visibleMotoboys, visibleOrders]);
+  }, [visibleMotoboys, visibleOrders, followMotoboy]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -326,9 +399,9 @@ function LiveDeliveryMap({
     <div className="relative h-[540px] lg:h-[650px] w-full overflow-hidden rounded-3xl border border-border bg-card shadow-sm">
       <div ref={containerRef} data-testid="restaurant-live-map" className="h-full w-full z-0" />
 
-      {/* Barra Flutuante Superior: Filtro Rápido por Motoboy + Centralizar */}
+      {/* Barra Flutuante Superior: Filtro Rápido por Motoboy + Seguir + Centralizar */}
       <div className="pointer-events-none absolute top-3 left-14 right-3 z-[400] flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto max-w-[75%] rounded-2xl border border-border bg-card/95 backdrop-blur px-2 py-1.5 shadow-md">
+        <div className="pointer-events-auto flex items-center gap-1.5 overflow-x-auto max-w-[68%] rounded-2xl border border-border bg-card/95 backdrop-blur px-2 py-1.5 shadow-md">
           <Filter className="h-3.5 w-3.5 text-muted-foreground shrink-0 ml-1" />
           <button
             type="button"
@@ -371,16 +444,44 @@ function LiveDeliveryMap({
           ))}
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={handleRecenter}
-          className="pointer-events-auto h-9 rounded-2xl bg-card/95 backdrop-blur border-border text-foreground text-xs font-bold shadow-md cursor-pointer"
-        >
-          <Crosshair className="w-3.5 h-3.5 mr-1.5" />
-          Centralizar
-        </Button>
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={followMotoboy ? "default" : "outline"}
+            data-testid="live-follow-motoboy-btn"
+            onClick={() => {
+              const next = !followMotoboy;
+              setFollowMotoboy(next);
+              if (next && mapRef.current) {
+                const targetMb =
+                  visibleMotoboys.find((m) => m.status === "in_route" && m.location) ??
+                  visibleMotoboys.find((m) => Boolean(m.location));
+                if (targetMb?.location) {
+                  mapRef.current.panTo([targetMb.location.lat, targetMb.location.lng], { animate: true });
+                }
+              }
+            }}
+            className={`h-9 rounded-2xl text-xs font-bold shadow-md cursor-pointer ${
+              followMotoboy
+                ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500"
+                : "bg-card/95 backdrop-blur border-border text-foreground"
+            }`}
+          >
+            <Navigation className="w-3.5 h-3.5 mr-1.5" />
+            Seguir Motoboy
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={handleRecenter}
+            className="h-9 rounded-2xl bg-card/95 backdrop-blur border-border text-foreground text-xs font-bold shadow-md cursor-pointer"
+          >
+            <Crosshair className="w-3.5 h-3.5 mr-1.5" />
+            Centralizar
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -405,7 +506,10 @@ export function RestaurantTrackingWorkspace() {
   const [customEnd, setCustomEnd] = useState<string>(todayIso);
 
   const liveQuery = trpc.delivery.liveOverview.useQuery(undefined, {
-    refetchInterval: activeTab === "live" ? 5_000 : false,
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: activeTab === "live" ? 4_000 : false,
+    refetchIntervalInBackground: true,
     refetchOnWindowFocus: true,
   });
 

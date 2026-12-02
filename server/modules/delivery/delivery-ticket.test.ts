@@ -1926,4 +1926,117 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     }
     expect(onlineOrder.deliveryOrder.erpSalePublicId).toBeTruthy();
   });
+
+  it("atualizações sequenciais de updateMotoboyLocation refletem imediatamente em liveOverview e publicTrackByToken escolhendo a coordenada mais recente", async () => {
+    const pool = createFakeDeliveryPool(
+      [{ client_id: "tenant-rest", niche_profile: "restaurante", enabled_modules: null }],
+      [
+        {
+          client_id: "tenant-rest",
+          user_id: "mb-gps",
+          name: "Rafael GPS",
+          email: "rafael@rest.com",
+          role: "agent",
+          status: "active",
+          permissions_json: JSON.stringify(["motoboy"]),
+        },
+      ]
+    );
+
+    const createTicketMock = vi.fn().mockResolvedValue({ id: "t-gps-1", number: 901 });
+    const created = await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-rest",
+        customerId: "cust-gps",
+        customerName: "Juliana",
+        customerPhone: "5541999998888",
+        actor: { userId: "admin", userName: "Admin" },
+        orderSource: "site",
+        itemsSummary: "1x Combo Sushi",
+        orderTotal: 95,
+        deliveryFee: 10,
+        paymentMethod: "Pago online",
+        deliveryAddress: "Rua das Flores, 500",
+        destinationLat: -25.435,
+        destinationLng: -49.265,
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+
+    await assignMotoboyToOrder(
+      { clientId: "tenant-rest", ticketId: created.ticket.id, motoboyUserId: "mb-gps" },
+      pool
+    );
+    await startDeliveryRoute(
+      {
+        clientId: "tenant-rest",
+        ticketId: created.ticket.id,
+        actorUserId: "mb-gps",
+        actorUserName: "Rafael GPS",
+      },
+      { pool, sendWhatsApp: vi.fn().mockResolvedValue({ key: { id: "msg-gps-1" } }) }
+    );
+
+    const waypoints = [
+      { lat: -25.4281, lng: -49.2712, speed: 6.5, heading: 90 },
+      { lat: -25.4298, lng: -49.2695, speed: 8.2, heading: 110 },
+      { lat: -25.4322, lng: -49.2671, speed: 7.4, heading: 120 },
+    ];
+
+    for (const wp of waypoints) {
+      await updateMotoboyLocation(
+        {
+          clientId: "tenant-rest",
+          motoboyUserId: "mb-gps",
+          lat: wp.lat,
+          lng: wp.lng,
+          speed: wp.speed,
+          heading: wp.heading,
+          activeOrderId: created.deliveryOrder.id,
+        },
+        pool
+      );
+
+      const live = await getDeliveryLiveOverview("tenant-rest", pool);
+      const mbSnap = live.motoboys.find((m) => m.userId === "mb-gps");
+      expect(mbSnap?.location?.lat).toBeCloseTo(wp.lat, 5);
+      expect(mbSnap?.location?.lng).toBeCloseTo(wp.lng, 5);
+
+      const pub = await getPublicDeliveryTrackByToken(created.deliveryOrder.trackingToken, pool);
+      expect(pub.state).toBe("active");
+      if (pub.state === "active") {
+        expect(pub.order.motoboyLocation?.lat).toBeCloseTo(wp.lat, 5);
+        expect(pub.order.motoboyLocation?.lng).toBeCloseTo(wp.lng, 5);
+      }
+    }
+
+    // Caso o registro do pedido possua timestamp estritamente mais novo que megadesk_motoboy_locations,
+    // ambos os endpoints devem priorizar a coordenada mais recente do pedido
+    const olderTableTime = new Date(Date.now() - 30_000);
+    const newerOrderTime = new Date(Date.now() - 5_000);
+    const locRow = pool.locations.get("tenant-rest:mb-gps");
+    if (locRow) {
+      locRow.lat = -25.4299;
+      locRow.lng = -49.2699;
+      locRow.updated_at = olderTableTime;
+    }
+    const orderRow = pool.orders.get(`tenant-rest:${created.ticket.id}`);
+    if (orderRow) {
+      orderRow.current_lat = -25.4344;
+      orderRow.current_lng = -49.2655;
+      orderRow.location_updated_at = newerOrderTime;
+    }
+
+    const liveAfterOrderNewer = await getDeliveryLiveOverview("tenant-rest", pool);
+    const mbAfter = liveAfterOrderNewer.motoboys.find((m) => m.userId === "mb-gps");
+    expect(mbAfter?.location?.lat).toBeCloseTo(-25.4344, 5);
+    expect(mbAfter?.location?.lng).toBeCloseTo(-49.2655, 5);
+
+    const pubAfterOrderNewer = await getPublicDeliveryTrackByToken(created.deliveryOrder.trackingToken, pool);
+    expect(pubAfterOrderNewer.state).toBe("active");
+    if (pubAfterOrderNewer.state === "active") {
+      expect(pubAfterOrderNewer.order.motoboyLocation?.lat).toBeCloseTo(-25.4344, 5);
+      expect(pubAfterOrderNewer.order.motoboyLocation?.lng).toBeCloseTo(-49.2655, 5);
+    }
+  });
 });

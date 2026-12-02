@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
@@ -8,6 +8,7 @@ import {
   Clock,
   MapPin,
   MessageCircle,
+  Navigation,
   Package,
   PartyPopper,
   Receipt,
@@ -46,8 +47,11 @@ function PublicRouteMap({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const layerRef = useRef<L.LayerGroup | null>(null);
+  const destMarkerRef = useRef<L.Marker | null>(null);
+  const motoboyMarkerRef = useRef<L.Marker | null>(null);
+  const routePolylineRef = useRef<L.Polyline | null>(null);
   const fittedRef = useRef(false);
+  const [followMotoboy, setFollowMotoboy] = useState(true);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -79,72 +83,128 @@ function PublicRouteMap({
       }).addTo(map);
     });
 
-    layerRef.current = L.layerGroup().addTo(map);
+    map.on("dragstart", () => {
+      setFollowMotoboy(false);
+    });
+
     mapRef.current = map;
 
     return () => {
       map.remove();
       mapRef.current = null;
-      layerRef.current = null;
+      destMarkerRef.current = null;
+      motoboyMarkerRef.current = null;
+      routePolylineRef.current = null;
       fittedRef.current = false;
     };
   }, []);
 
   useEffect(() => {
     const map = mapRef.current;
-    const group = layerRef.current;
-    if (!map || !group) return;
+    if (!map) return;
 
-    group.clearLayers();
     const pts: L.LatLngExpression[] = [];
 
     if (destinationLocation) {
       const dest: L.LatLngExpression = [destinationLocation.lat, destinationLocation.lng];
       pts.push(dest);
-      const destIcon = L.divIcon({
-        className: "public-dest-pin",
-        html: `<div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:#ef4444;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(0,0,0,0.28);font-size:17px;">📍</div>`,
-        iconSize: [36, 36],
-        iconAnchor: [18, 36],
-      });
-      L.marker(dest, { icon: destIcon }).addTo(group);
+      if (!destMarkerRef.current) {
+        const destIcon = L.divIcon({
+          className: "public-dest-pin",
+          html: `<div style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9999px;background:#ef4444;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(0,0,0,0.28);font-size:17px;">📍</div>`,
+          iconSize: [36, 36],
+          iconAnchor: [18, 36],
+        });
+        destMarkerRef.current = L.marker(dest, { icon: destIcon }).addTo(map);
+      } else {
+        destMarkerRef.current.setLatLng(dest);
+      }
+    } else if (destMarkerRef.current) {
+      destMarkerRef.current.remove();
+      destMarkerRef.current = null;
     }
 
     if (motoboyLocation) {
       const mb: L.LatLngExpression = [motoboyLocation.lat, motoboyLocation.lng];
       pts.push(mb);
-      const mbIcon = L.divIcon({
-        className: "public-motoboy-pin",
-        html: `<div style="display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:9999px;background:#059669;color:#fff;border:3px solid #fff;box-shadow:0 8px 20px rgba(5,150,105,0.45),0 0 0 6px rgba(16,185,129,0.25);font-size:20px;">🛵</div>`,
-        iconSize: [44, 44],
-        iconAnchor: [22, 22],
-      });
-      L.marker(mb, { icon: mbIcon })
-        .bindPopup(`<strong>🛵 ${motoboyFirstName || "Entregador"}</strong>`)
-        .addTo(group);
+      const popupHtml = `<strong>🛵 ${motoboyFirstName || "Entregador"}</strong>`;
+
+      if (!motoboyMarkerRef.current) {
+        const mbIcon = L.divIcon({
+          className: "public-motoboy-pin live-smooth-marker",
+          html: `<div style="display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:9999px;background:#059669;color:#fff;border:3px solid #fff;box-shadow:0 8px 20px rgba(5,150,105,0.45),0 0 0 6px rgba(16,185,129,0.25);font-size:20px;">🛵</div>`,
+          iconSize: [44, 44],
+          iconAnchor: [22, 22],
+        });
+        motoboyMarkerRef.current = L.marker(mb, { icon: mbIcon, zIndexOffset: 500 })
+          .bindPopup(popupHtml)
+          .addTo(map);
+      } else {
+        motoboyMarkerRef.current.setLatLng(mb);
+        motoboyMarkerRef.current.setPopupContent(popupHtml);
+      }
 
       if (destinationLocation) {
-        L.polyline([mb, [destinationLocation.lat, destinationLocation.lng]], {
-          color: "#059669",
-          weight: 4,
-          opacity: 0.85,
-          dashArray: "8 6",
-        }).addTo(group);
+        const linePts: L.LatLngExpression[] = [mb, [destinationLocation.lat, destinationLocation.lng]];
+        if (!routePolylineRef.current) {
+          routePolylineRef.current = L.polyline(linePts, {
+            color: "#059669",
+            weight: 4,
+            opacity: 0.85,
+            dashArray: "8 6",
+          }).addTo(map);
+        } else {
+          routePolylineRef.current.setLatLngs(linePts);
+        }
+      } else if (routePolylineRef.current) {
+        routePolylineRef.current.remove();
+        routePolylineRef.current = null;
+      }
+    } else {
+      if (motoboyMarkerRef.current) {
+        motoboyMarkerRef.current.remove();
+        motoboyMarkerRef.current = null;
+      }
+      if (routePolylineRef.current) {
+        routePolylineRef.current.remove();
+        routePolylineRef.current = null;
       }
     }
 
-    if (pts.length === 1) {
-      map.setView(pts[0], 16, { animate: fittedRef.current });
+    if (!fittedRef.current && pts.length > 0) {
+      if (pts.length === 1) {
+        map.setView(pts[0], 16, { animate: false });
+      } else {
+        map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 16 });
+      }
       fittedRef.current = true;
-    } else if (pts.length === 2 && !fittedRef.current) {
-      map.fitBounds(L.latLngBounds(pts), { padding: [48, 48], maxZoom: 16 });
-      fittedRef.current = true;
+    } else if (followMotoboy && motoboyLocation) {
+      map.panTo([motoboyLocation.lat, motoboyLocation.lng], { animate: true });
     }
-  }, [motoboyLocation, destinationLocation, motoboyFirstName]);
+  }, [motoboyLocation, destinationLocation, motoboyFirstName, followMotoboy]);
 
   return (
     <div className="relative h-[44vh] min-h-[280px] max-h-[420px] w-full bg-slate-100">
       <div ref={containerRef} data-testid="public-live-map" className="h-full w-full z-0" />
+      <button
+        type="button"
+        data-testid="public-follow-motoboy-btn"
+        onClick={() => {
+          const next = !followMotoboy;
+          setFollowMotoboy(next);
+          if (next && motoboyLocation && mapRef.current) {
+            mapRef.current.panTo([motoboyLocation.lat, motoboyLocation.lng], { animate: true });
+          }
+        }}
+        className={`absolute top-3 right-3 z-[400] inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold shadow-md border transition cursor-pointer ${
+          followMotoboy
+            ? "bg-emerald-600 border-emerald-500 text-white"
+            : "bg-white/95 border-slate-200 text-slate-800 hover:bg-white"
+        }`}
+      >
+        <Navigation className="h-3.5 w-3.5" />
+        Seguir Motoboy
+      </button>
     </div>
   );
 }
@@ -156,10 +216,13 @@ export function PublicDeliveryTrackingPage({ token }: { token: string }) {
     { token: token.trim() },
     {
       enabled: validFormat,
+      staleTime: 0,
+      gcTime: 0,
       refetchInterval: (query) => {
         const state = query.state.data?.state;
-        return state === "active" ? 5_000 : false;
+        return state === "active" ? 4_000 : false;
       },
+      refetchIntervalInBackground: true,
       refetchOnWindowFocus: true,
       retry: false,
     }

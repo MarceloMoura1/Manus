@@ -2214,6 +2214,63 @@ export interface LiveOrderSnapshot extends DeliveryOrderRecord {
  * Visão consolidada ao vivo para o Painel Master do Restaurante:
  * motoboys + GPS em tempo real, entregas ativas e fila pendente sem atribuição.
  */
+function pickFreshestMotoboyCoordinate(
+  primary: {
+    lat: number;
+    lng: number;
+    speed: number | null;
+    heading: number | null;
+    updatedAt: string | null;
+    updatedMs?: number;
+  } | null,
+  fallback: {
+    lat: number | null;
+    lng: number | null;
+    updatedAt: string | null;
+  } | null
+): {
+  lat: number;
+  lng: number;
+  speed: number | null;
+  heading: number | null;
+  updatedAt: string | null;
+  updatedMs: number;
+} | null {
+  const fallbackValid =
+    fallback && fallback.lat != null && fallback.lng != null
+      ? {
+          lat: Number(fallback.lat),
+          lng: Number(fallback.lng),
+          speed: primary?.speed ?? null,
+          heading: primary?.heading ?? null,
+          updatedAt: fallback.updatedAt ?? null,
+          updatedMs: fallback.updatedAt ? new Date(fallback.updatedAt).getTime() : 0,
+        }
+      : null;
+
+  if (!primary) return fallbackValid;
+
+  const primaryMs =
+    typeof primary.updatedMs === "number" && Number.isFinite(primary.updatedMs)
+      ? primary.updatedMs
+      : primary.updatedAt
+        ? new Date(primary.updatedAt).getTime()
+        : 0;
+
+  if (fallbackValid && fallbackValid.updatedMs > primaryMs) {
+    return fallbackValid;
+  }
+
+  return {
+    lat: primary.lat,
+    lng: primary.lng,
+    speed: primary.speed,
+    heading: primary.heading,
+    updatedAt: primary.updatedAt,
+    updatedMs: primaryMs,
+  };
+}
+
 export async function getDeliveryLiveOverview(
   clientId: string,
   pool: NicheQueryExecutor = getPool(),
@@ -2303,8 +2360,17 @@ export async function getDeliveryLiveOverview(
   const THREE_MIN_MS = 3 * 60 * 1000;
   const motoboys: LiveMotoboySnapshot[] = [...motoboyIds].map((userId) => {
     const info = userNameMap.get(userId);
-    const loc = locMap.get(userId) ?? null;
     const activeOrder = inRouteByMotoboy.get(userId) ?? null;
+    const loc = pickFreshestMotoboyCoordinate(
+      locMap.get(userId) ?? null,
+      activeOrder
+        ? {
+            lat: activeOrder.currentLat,
+            lng: activeOrder.currentLng,
+            updatedAt: activeOrder.locationUpdatedAt,
+          }
+        : null
+    );
     const queuedCount = queuedCountByMotoboy.get(userId) ?? 0;
     const isOnline = Boolean(loc && nowMs - loc.updatedMs <= THREE_MIN_MS);
 
@@ -2320,7 +2386,7 @@ export async function getDeliveryLiveOverview(
             lng: loc.lng,
             speed: loc.speed,
             heading: loc.heading,
-            updatedAt: loc.updatedAt,
+            updatedAt: loc.updatedAt || new Date(nowMs).toISOString(),
           }
         : null,
       activeOrder,
@@ -2658,9 +2724,17 @@ export async function getPublicDeliveryTrackByToken(
     };
   }
 
-  // Pedido ativo: GPS apenas quando deliveryStatus === 'in_route'
+  // Pedido ativo: GPS apenas quando deliveryStatus === 'in_route' (escolhe a coordenada mais recente)
   let motoboyLocation: { lat: number; lng: number; updatedAt: string | null } | null = null;
   if (deliveryStatus === "in_route") {
+    let tableLoc: {
+      lat: number;
+      lng: number;
+      speed: number | null;
+      heading: number | null;
+      updatedAt: string | null;
+    } | null = null;
+
     if (row.motoboy_user_id) {
       try {
         const [locRows] = (await pool.execute(
@@ -2669,19 +2743,27 @@ export async function getPublicDeliveryTrackByToken(
         )) as any[];
         const loc = locRows?.[0];
         if (loc && loc.lat != null && loc.lng != null) {
-          motoboyLocation = {
+          tableLoc = {
             lat: Number(loc.lat),
             lng: Number(loc.lng),
+            speed: null,
+            heading: null,
             updatedAt: loc.updated_at ? new Date(loc.updated_at).toISOString() : null,
           };
         }
       } catch {}
     }
-    if (!motoboyLocation && row.current_lat != null && row.current_lng != null) {
+
+    const chosen = pickFreshestMotoboyCoordinate(tableLoc, {
+      lat: row.current_lat != null ? Number(row.current_lat) : null,
+      lng: row.current_lng != null ? Number(row.current_lng) : null,
+      updatedAt: row.location_updated_at ? new Date(row.location_updated_at).toISOString() : null,
+    });
+    if (chosen) {
       motoboyLocation = {
-        lat: Number(row.current_lat),
-        lng: Number(row.current_lng),
-        updatedAt: row.location_updated_at ? new Date(row.location_updated_at).toISOString() : null,
+        lat: chosen.lat,
+        lng: chosen.lng,
+        updatedAt: chosen.updatedAt,
       };
     }
   }

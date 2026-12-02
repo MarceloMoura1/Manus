@@ -104,8 +104,10 @@ export function MotoboyWorkspace({
   const [codeByTicket, setCodeByTicket] = useState<Record<string, string>>({});
 
   // Estado de telemetria GPS ao vivo
+  const [gpsPermission, setGpsPermission] = useState<"granted" | "prompt" | "denied" | "unsupported">("prompt");
   const [gpsStatus, setGpsStatus] = useState<"idle" | "active" | "error">("idle");
   const [gpsErrorMsg, setGpsErrorMsg] = useState<string | null>(null);
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
   const [lastGpsSentAt, setLastGpsSentAt] = useState<number | null>(null);
   const [secondsSinceGps, setSecondsSinceGps] = useState<number>(0);
   const [wakeLockActive, setWakeLockActive] = useState<boolean>(false);
@@ -180,6 +182,91 @@ export function MotoboyWorkspace({
   const hasActiveRoute = Boolean(activeRouteOrder);
   const activeOrderId = activeRouteOrder?.id ?? null;
 
+  const sendGpsReading = (pos: GeolocationPosition, targetOrderId?: string | null) => {
+    lastEmitRef.current = Date.now();
+    setGpsPermission("granted");
+    setGpsStatus("active");
+    setGpsErrorMsg(null);
+    if (typeof pos.coords.accuracy === "number" && Number.isFinite(pos.coords.accuracy)) {
+      setGpsAccuracyMeters(Math.round(pos.coords.accuracy));
+    }
+    updateLocationMutation.mutate(
+      {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        speed: pos.coords.speed ?? null,
+        heading: pos.coords.heading ?? null,
+        activeOrderId: targetOrderId ?? activeOrderId,
+      },
+      {
+        onSuccess: () => {
+          setLastGpsSentAt(Date.now());
+          setSecondsSinceGps(0);
+        },
+      }
+    );
+  };
+
+  const sendGpsReadingRef = useRef(sendGpsReading);
+  sendGpsReadingRef.current = sendGpsReading;
+
+  const requestGpsPermission = () => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      setGpsPermission("unsupported");
+      setGpsStatus("error");
+      setGpsErrorMsg("Geolocalização não suportada neste navegador.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        sendGpsReadingRef.current(pos, activeOrderId);
+        toast.success("Localização GPS ativada!");
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsPermission("denied");
+          setGpsStatus("error");
+          setGpsErrorMsg("Permissão de localização bloqueada no navegador.");
+          toast.error("Permissão de GPS bloqueada. Libere nas configurações do navegador.");
+        } else {
+          setGpsStatus("error");
+          setGpsErrorMsg(err.message || "Não foi possível obter o sinal GPS agora.");
+          toast.warning("Aguardando sinal GPS...");
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 }
+    );
+  };
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      setGpsPermission("unsupported");
+      return;
+    }
+    let mounted = true;
+    let permStatus: PermissionStatus | null = null;
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: "geolocation" as PermissionName })
+        .then((status) => {
+          if (!mounted) return;
+          permStatus = status;
+          setGpsPermission(status.state as "granted" | "prompt" | "denied");
+          status.onchange = () => {
+            if (!mounted) return;
+            setGpsPermission(status.state as "granted" | "prompt" | "denied");
+          };
+        })
+        .catch(() => {});
+    }
+    return () => {
+      mounted = false;
+      if (permStatus) {
+        permStatus.onchange = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!lastGpsSentAt) return;
     const interval = window.setInterval(() => {
@@ -221,48 +308,54 @@ export function MotoboyWorkspace({
       }
     };
 
+    const handleGeoError = (err: GeolocationPositionError) => {
+      if (cancelled) return;
+      if (err.code === err.PERMISSION_DENIED) {
+        setGpsPermission("denied");
+      }
+      setGpsStatus("error");
+      setGpsErrorMsg(err.message || "Permita o acesso ao GPS no navegador.");
+    };
+
+    const forceGpsHeartbeat = () => {
+      if (cancelled || typeof navigator === "undefined" || !("geolocation" in navigator)) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (cancelled) return;
+          sendGpsReadingRef.current(pos, activeOrderId);
+        },
+        handleGeoError,
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 8_000 }
+      );
+    };
+
     void acquireWakeLock();
     const handleVisibility = () => {
       if (document.visibilityState === "visible" && hasActiveRoute) {
         void acquireWakeLock();
+        forceGpsHeartbeat();
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
 
     let watchId: number | null = null;
+    let heartbeatInterval: number | null = null;
     if (typeof navigator !== "undefined" && "geolocation" in navigator) {
       setGpsStatus("active");
       setGpsErrorMsg(null);
+      forceGpsHeartbeat();
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
-          const now = Date.now();
-          if (now - lastEmitRef.current < 4_800) return;
-          lastEmitRef.current = now;
-          setGpsStatus("active");
-          setGpsErrorMsg(null);
-          updateLocationMutation.mutate(
-            {
-              lat: pos.coords.latitude,
-              lng: pos.coords.longitude,
-              speed: pos.coords.speed ?? null,
-              heading: pos.coords.heading ?? null,
-              activeOrderId,
-            },
-            {
-              onSuccess: () => {
-                setLastGpsSentAt(Date.now());
-                setSecondsSinceGps(0);
-              },
-            }
-          );
+          if (cancelled) return;
+          if (Date.now() - lastEmitRef.current < 2_500) return;
+          sendGpsReadingRef.current(pos, activeOrderId);
         },
-        (err) => {
-          setGpsStatus("error");
-          setGpsErrorMsg(err.message || "Permita o acesso ao GPS no navegador.");
-        },
-        { enableHighAccuracy: true, maximumAge: 3_000, timeout: 15_000 }
+        handleGeoError,
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 }
       );
+      heartbeatInterval = window.setInterval(forceGpsHeartbeat, 4_000);
     } else {
+      setGpsPermission("unsupported");
       setGpsStatus("error");
       setGpsErrorMsg("Geolocalização não suportada neste navegador.");
     }
@@ -270,6 +363,9 @@ export function MotoboyWorkspace({
     return () => {
       cancelled = true;
       document.removeEventListener("visibilitychange", handleVisibility);
+      if (heartbeatInterval !== null) {
+        window.clearInterval(heartbeatInterval);
+      }
       if (watchId !== null && typeof navigator !== "undefined" && "geolocation" in navigator) {
         navigator.geolocation.clearWatch(watchId);
       }
@@ -347,6 +443,42 @@ export function MotoboyWorkspace({
           </div>
         </div>
 
+        {/* Banner Explícito de Permissão de GPS (quando não concedida) */}
+        {gpsPermission !== "granted" && (
+          <div className="mx-auto max-w-xl mt-2.5">
+            <div
+              data-testid="motoboy-gps-permission-banner"
+              className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                gpsPermission === "denied" || gpsPermission === "unsupported"
+                  ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                  : "border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200"
+              }`}
+            >
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <MapPin className="h-4 w-4 shrink-0 mt-0.5" />
+                <span className="leading-snug">
+                  {gpsPermission === "denied"
+                    ? "GPS bloqueado. Libere a localização nas configurações do navegador e toque em Tentar Novamente."
+                    : gpsPermission === "unsupported"
+                      ? "Este navegador não oferece suporte ao GPS em tempo real."
+                      : "Ative a localização do aparelho para transmitir seu trajeto em tempo real."}
+                </span>
+              </div>
+              {gpsPermission !== "unsupported" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  data-testid="motoboy-activate-gps-btn"
+                  onClick={requestGpsPermission}
+                  className="h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shrink-0 cursor-pointer"
+                >
+                  {gpsPermission === "denied" ? "Tentar Novamente" : "Ativar Localização GPS"}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Faixa Discreta de GPS Ativo */}
         {hasActiveRoute && (
           <div className="mx-auto max-w-xl mt-2.5">
@@ -367,9 +499,9 @@ export function MotoboyWorkspace({
                 <span className="truncate">
                   {gpsStatus === "error"
                     ? `GPS indisponível: ${gpsErrorMsg}`
-                    : lastGpsSentAt
-                      ? `GPS Ao Vivo • Atualizado há ${secondsSinceGps}s`
-                      : "GPS Ao Vivo • Conectando satélite..."}
+                    : `GPS Ativo${gpsAccuracyMeters != null ? ` (±${gpsAccuracyMeters}m)` : ""} • ${
+                        lastGpsSentAt ? `Enviado há ${secondsSinceGps}s` : "Conectando satélite..."
+                      }`}
                 </span>
               </div>
               {wakeLockActive && (
@@ -622,7 +754,24 @@ export function MotoboyWorkspace({
                         type="button"
                         data-testid={`motoboy-start-route-${order.ticketId}`}
                         disabled={startRouteMutation.isPending}
-                        onClick={() => startRouteMutation.mutate({ ticketId: order.ticketId })}
+                        onClick={() => {
+                          if (typeof navigator !== "undefined" && "geolocation" in navigator) {
+                            navigator.geolocation.getCurrentPosition(
+                              (pos) => {
+                                sendGpsReadingRef.current(pos, order.id);
+                              },
+                              (err) => {
+                                if (err.code === err.PERMISSION_DENIED) {
+                                  setGpsPermission("denied");
+                                  setGpsStatus("error");
+                                  setGpsErrorMsg("Permita o acesso ao GPS para transmitir sua localização.");
+                                }
+                              },
+                              { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 }
+                            );
+                          }
+                          startRouteMutation.mutate({ ticketId: order.ticketId });
+                        }}
                         className="w-full h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-base font-black gap-2 shadow-md cursor-pointer"
                       >
                         <Play className="h-5 w-5 fill-current" />
