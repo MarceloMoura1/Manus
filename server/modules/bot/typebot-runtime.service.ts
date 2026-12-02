@@ -138,6 +138,54 @@ export async function resolvePublishedTypebot(tenantId: string): Promise<Publish
   return { typebotId: row.typebotId, publicId: row.publicId, name: row.name };
 }
 
+export interface TypebotPublicationStatus {
+  hasPublished: boolean;
+  hasUnpublishedDraft: boolean;
+  publishedName: string | null;
+  draftName: string | null;
+}
+
+/** Verifica se o workspace do tenant tem fluxo publicado ou alterações em rascunho não publicadas. */
+export async function getTypebotPublicationStatus(tenantId: string): Promise<TypebotPublicationStatus> {
+  try {
+    const pool = typebotWorkspaceService.getPool();
+    const res = await pool.query(
+      `SELECT t.id, t.name, t."publicId" AS "publicId", t."updatedAt" AS "draftUpdatedAt",
+              p.id AS "publicRowId", p."updatedAt" AS "publishedUpdatedAt"
+       FROM "Typebot" t
+       JOIN "Workspace" w ON w.id = t."workspaceId"
+       LEFT JOIN "PublicTypebot" p ON p."typebotId" = t.id
+       WHERE w.settings->>'megadeskClientId' = $1
+         AND t."isArchived" = false
+       ORDER BY t."updatedAt" DESC`,
+      [tenantId]
+    );
+    const rows = res?.rows || [];
+    const published = rows.find((r: any) => Boolean(r.publicRowId && r.publicId));
+    const draftOnly = rows.find(
+      (r: any) =>
+        !r.publicRowId ||
+        !r.publicId ||
+        (r.publishedUpdatedAt &&
+          r.draftUpdatedAt &&
+          new Date(r.draftUpdatedAt).getTime() - new Date(r.publishedUpdatedAt).getTime() > 5_000)
+    );
+    return {
+      hasPublished: Boolean(published),
+      hasUnpublishedDraft: Boolean(draftOnly),
+      publishedName: published?.name ?? null,
+      draftName: draftOnly?.name ?? null,
+    };
+  } catch {
+    return {
+      hasPublished: false,
+      hasUnpublishedDraft: false,
+      publishedName: null,
+      draftName: null,
+    };
+  }
+}
+
 function richTextToPlain(nodes: any[]): string {
   const walk = (node: any): string => {
     if (!node) return "";

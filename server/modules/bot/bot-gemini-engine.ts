@@ -23,6 +23,7 @@ import { recordGeminiUsage } from "../ai-usage/ai-usage.service";
 import { formatTenantMemoryForPrompt, getTenantAiMemory, getTenantCompanyName } from "../ai-memory/tenant-ai-memory";
 import { getTenantNicheContext, hasTenantDeliveryAccess } from "../niche-guard";
 import { getRestaurantMenuCatalog, ingestExternalDeliveryOrder } from "../delivery/delivery.service";
+import { DEFAULT_BOT_SETTINGS, getBotSettings, stripEmojisFromText } from "./bot-settings.service";
 
 export interface ProcessBotMessageInput {
   tenantId: string;
@@ -73,7 +74,8 @@ export async function processCognitiveBotMessage(
       return { replied: false, error: eligibility.reason };
     }
 
-    // 2. Busca o nome da empresa, nicho e a base de conhecimento do tenant (100% isolado por tenantId)
+    // 2. Busca o nome da empresa, configurações do bot, roteiros ativos e base de conhecimento do tenant
+    const botSettings = await getBotSettings(tenantId, pool).catch(() => DEFAULT_BOT_SETTINGS);
     const companyName = await getTenantCompanyName(tenantId, pool);
     const tenantMemory = await getTenantAiMemory(tenantId, pool).catch(() => null);
     const tenantMemoryBlock = formatTenantMemoryForPrompt(companyName, tenantMemory);
@@ -82,6 +84,38 @@ export async function processCognitiveBotMessage(
     const restaurantMenu = isRestaurantNiche
       ? await getRestaurantMenuCatalog(tenantId, undefined, pool).catch(() => [])
       : [];
+
+    let activeScripts: Array<{ name: string; description: string; systemPrompt: string; initialMessage: string }> = [];
+    try {
+      const [scriptRows] = (await pool.execute(
+        `SELECT name, description, system_prompt, initial_message
+         FROM megadesk_domain_bot_scripts
+         WHERE client_id = ? AND active = 1
+         ORDER BY created_at ASC
+         LIMIT 10`,
+        [tenantId]
+      )) as any[];
+      activeScripts = (scriptRows || []).map((r: any) => ({
+        name: String(r.name || ""),
+        description: String(r.description || ""),
+        systemPrompt: String(r.system_prompt || ""),
+        initialMessage: String(r.initial_message || ""),
+      }));
+    } catch {
+      activeScripts = [];
+    }
+
+    const activeScriptsBlock =
+      activeScripts.length > 0
+        ? `\n\n=== ROTEIROS ATIVOS DO CLIENTE ===\n${activeScripts
+            .map(
+              (s, idx) =>
+                `${idx + 1}. Roteiro "${s.name}"${s.description ? ` (${s.description})` : ""}:\n   - Instrução: ${s.systemPrompt}${
+                  s.initialMessage ? `\n   - Texto pronto / Mensagem inicial: ${s.initialMessage}` : ""
+                }`
+            )
+            .join("\n")}`
+        : "";
 
     const apiKey = await getGeminiApiKey(tenantId);
     if (!apiKey) {
@@ -313,8 +347,14 @@ export async function processCognitiveBotMessage(
         }\n\nREGRAS EXCLUSIVAS DE PEDIDO DELIVERY:\n- Apresente itens e preços SOMENTE com base no cardápio oficial acima.\n- Antes de finalizar um pedido, confirme com o cliente: (1) itens e quantidades, (2) endereço completo, se é Casa/Apartamento/Comercial e complemento/bloco/apto, (3) forma de pagamento.\n- Assim que o cliente confirmar o pedido, ACIONE OBRIGATORIAMENTE a ferramenta create_restaurant_delivery_order com os itens do cardápio (informando productPublicId, name, quantity e unitPrice) para criar automaticamente o Ticket, o Delivery e a Venda no ERP.`
       : "";
 
-    // 5. System Instruction configurada com a política de transbordo elegante
-    const systemInstruction = `Você é o assistente virtual de atendimento da empresa "${companyName}".
+    // 5. System Instruction configurada com modo literal (se ativo) e política de transbordo elegante
+    const strictLiteralPrefix = botSettings.botStrictLiteralMode
+      ? `MODO LITERAL ESTRITO ATIVADO (OBRIGATÓRIO):
+- É TERMINANTEMENTE PROIBIDO usar QUALQUER emoji, emoticon ou símbolo pictográfico na resposta.
+- Quando houver roteiros ativos, textos prontos ou mensagens iniciais cadastradas aplicáveis à solicitação, reproduza o texto EXATAMENTE caractere por caractere, sem parafrasear, sem inventar saudações extras e sem alterar palavras.\n\n`
+      : "";
+
+    const systemInstruction = `${strictLiteralPrefix}Você é o assistente virtual de atendimento da empresa "${companyName}".
 Você atende clientes via WhatsApp em português brasileiro de forma acolhedora, prestativa, ágil, direta e altamente profissional.
 
 Diretrizes obrigatórias de comportamento:
@@ -334,12 +374,12 @@ Diretrizes obrigatórias de comportamento:
 
 4. Formate mensagens de forma limpa para WhatsApp: use quebras de linha e negrito (*texto*) onde facilitar a leitura. Evite textos excessivamente longos.
 
-${tenantMemoryBlock}${restaurantMenuBlock}`;
+${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}`;
 
     const googleInstance = createGoogleGenerativeAI({ apiKey });
     const targetModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
-    console.log(`[BotGeminiEngine] Gerando resposta com modelo ${targetModel} para tenant=${tenantId}...`);
+    console.log(`[BotGeminiEngine] Gerando resposta com modelo ${targetModel} para tenant=${tenantId} (strictLiteral=${botSettings.botStrictLiteralMode})...`);
 
     const aiResult = await generateText({
       model: googleInstance(targetModel),
@@ -350,6 +390,9 @@ ${tenantMemoryBlock}${restaurantMenuBlock}`;
     });
 
     let replyText = (aiResult.text || "").trim();
+    if (botSettings.botStrictLiteralMode && replyText) {
+      replyText = stripEmojisFromText(replyText);
+    }
 
     try {
       await recordGeminiUsage({

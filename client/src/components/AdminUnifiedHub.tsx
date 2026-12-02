@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import {
   Users,
@@ -16,6 +17,8 @@ import {
   BookOpen,
   Bike,
   Pencil,
+  Clock,
+  AlertTriangle,
 } from "lucide-react";
 import { CompanyKnowledgeCard } from "@/components/CompanyKnowledgeCard";
 import { Button } from "@/components/ui/button";
@@ -175,6 +178,49 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
     { clientId: tenantKey, userRole: "admin" },
     { staleTime: 60_000 }
   );
+
+  const botSettingsQuery = trpc.bot.getBotSettings.useQuery(
+    { clientId: tenantKey },
+    { staleTime: 15_000 }
+  );
+
+  const [botDelaySeconds, setBotDelaySeconds] = useState<number>(4);
+  const [botStrictLiteralMode, setBotStrictLiteralMode] = useState<boolean>(false);
+  const [botKeepTypebotPriority, setBotKeepTypebotPriority] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!botSettingsQuery.data) return;
+    setBotDelaySeconds(botSettingsQuery.data.botResponseDelaySeconds ?? 4);
+    setBotStrictLiteralMode(Boolean(botSettingsQuery.data.botStrictLiteralMode));
+    setBotKeepTypebotPriority(
+      botSettingsQuery.data.botKeepTypebotPriority === undefined
+        ? true
+        : Boolean(botSettingsQuery.data.botKeepTypebotPriority)
+    );
+  }, [botSettingsQuery.data]);
+
+  const saveBotSettingsMut = trpc.bot.saveBotSettings.useMutation({
+    onSuccess: (saved) => {
+      setBotDelaySeconds(saved.botResponseDelaySeconds);
+      setBotStrictLiteralMode(saved.botStrictLiteralMode);
+      setBotKeepTypebotPriority(saved.botKeepTypebotPriority);
+      void botSettingsQuery.refetch();
+      toast.success("Configurações do bot salvas com sucesso!");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Não foi possível salvar as configurações do bot.");
+    },
+  });
+
+  const handleSaveBotSettings = () => {
+    const clamped = Math.max(0, Math.min(60, Math.round(Number(botDelaySeconds) || 0)));
+    saveBotSettingsMut.mutate({
+      clientId: tenantKey,
+      botResponseDelaySeconds: clamped,
+      botStrictLiteralMode,
+      botKeepTypebotPriority,
+    });
+  };
 
   const activateBotScriptMut = trpc.botScripts.activate.useMutation({
     onSuccess: () => {
@@ -666,8 +712,142 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
             </div>
           </div>
 
-          {/* Card 2: Atendimento Inteligente & Robô de Triagem */}
+          {/* Card 2: Comportamento & Tempo de Resposta do Bot */}
+          <div
+            data-testid="bot-behavior-settings-card"
+            className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-xs space-y-5"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-foreground">Comportamento &amp; Tempo de Resposta do Bot</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Configure o agrupamento de mensagens seguidas, fidelidade ao roteiro e prioridade do Typebot.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                data-testid="save-bot-settings-btn"
+                disabled={saveBotSettingsMut.isPending}
+                onClick={handleSaveBotSettings}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl shadow-xs gap-1.5 cursor-pointer"
+              >
+                {saveBotSettingsMut.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Salvar Configurações do Bot</span>
+              </Button>
+            </div>
+
+            <div className="space-y-4">
+              {/* Tempo de espera antes de responder */}
+              <div className="rounded-xl border border-border bg-muted/15 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <Label htmlFor="bot-delay-input" className="text-xs font-bold text-foreground">
+                      Tempo de espera antes de responder (segundos)
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Aguarda o cliente terminar de digitar mensagens seguidas antes de responder
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="bot-delay-input"
+                      data-testid="bot-delay-seconds-input"
+                      type="number"
+                      min={0}
+                      max={60}
+                      value={botDelaySeconds}
+                      onChange={(e) => setBotDelaySeconds(Math.max(0, Math.min(60, Number(e.target.value) || 0)))}
+                      className="w-20 h-9 text-center font-bold text-xs"
+                    />
+                    <span className="text-xs text-muted-foreground font-medium">seg</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: "0s (Imediato)", value: 0 },
+                    { label: "3s", value: 3 },
+                    { label: "5s", value: 5 },
+                    { label: "8s", value: 8 },
+                    { label: "15s", value: 15 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      onClick={() => setBotDelaySeconds(preset.value)}
+                      className={cn(
+                        "rounded-lg px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer",
+                        botDelaySeconds === preset.value
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : "bg-card text-muted-foreground border-border hover:text-foreground"
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Toggles de comportamento */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <label className="flex items-start justify-between gap-3 rounded-xl border border-border bg-muted/15 p-4 cursor-pointer hover:bg-muted/25 transition">
+                  <div className="space-y-0.5">
+                    <span className="block text-xs font-bold text-foreground">
+                      Seguir roteiro à risca (proibir emojis e alterações no texto)
+                    </span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      Impede o Gemini de adicionar emojis ou parafrasear textos prontos e roteiros ativos.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-testid="bot-strict-literal-toggle"
+                    checked={botStrictLiteralMode}
+                    onChange={(e) => setBotStrictLiteralMode(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-emerald-600 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-start justify-between gap-3 rounded-xl border border-border bg-muted/15 p-4 cursor-pointer hover:bg-muted/25 transition">
+                  <div className="space-y-0.5">
+                    <span className="block text-xs font-bold text-foreground">
+                      Priorizar fluxo do Typebot (não travar conversa no Gemini após finalizar bloco)
+                    </span>
+                    <span className="block text-[11px] text-muted-foreground">
+                      Mantém os balões literais do Typebot ativos na conversa em vez de fixar 24h na IA.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-testid="bot-keep-typebot-priority-toggle"
+                    checked={botKeepTypebotPriority}
+                    onChange={(e) => setBotKeepTypebotPriority(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-emerald-600 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3: Atendimento Inteligente & Robô de Triagem */}
           <div className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-xs">
+            {botSettingsQuery.data?.typebotStatus?.hasUnpublishedDraft && (
+              <div
+                data-testid="typebot-unpublished-draft-warning"
+                className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <div>
+                  <strong className="font-bold">Rascunho pendente de publicação no Construtor de Fluxos:</strong>{" "}
+                  existe um fluxo alterado ou novo ({botSettingsQuery.data.typebotStatus.draftName || "Fluxo"}) que ainda não foi publicado. Clique em <b>Publish</b> dentro do Typebot para que os balões rodem no WhatsApp.
+                </div>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 mb-5 border-b border-border">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400">

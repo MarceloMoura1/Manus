@@ -14,6 +14,8 @@ import { router, megadeskProcedure } from "../../_core/trpc";
 import { getPool, validateMegaDeskClientToken } from "../../db";
 import { emitOperationalTenantEvent } from "../whatsapp/socket/whatsapp.socket";
 import { typebotWorkspaceService } from "./typebot-workspace.service";
+import { getBotSettings, saveBotSettings } from "./bot-settings.service";
+import { getTypebotPublicationStatus } from "./typebot-runtime.service";
 
 /**
  * Helper para extrair clientId e autenticar tenant.
@@ -433,6 +435,57 @@ export const botTrpcRouter = router({
         workspaceName: workspace.workspaceName,
         isNewWorkspace: workspace.isNewWorkspace,
       };
+    }),
+
+  getBotSettings: megadeskProcedure
+    .input(z.object({ clientId: z.string().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      const clientId = input?.clientId || ctx.tenantId;
+      if (!clientId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Identificador do cliente não informado.",
+        });
+      }
+      const [settings, typebotStatus] = await Promise.all([
+        getBotSettings(clientId),
+        getTypebotPublicationStatus(clientId),
+      ]);
+      return {
+        ...settings,
+        typebotStatus,
+      };
+    }),
+
+  saveBotSettings: megadeskProcedure
+    .input(
+      z.object({
+        clientId: z.string().optional(),
+        botResponseDelaySeconds: z.number().int().min(0).max(60),
+        botStrictLiteralMode: z.boolean(),
+        botKeepTypebotPriority: z.boolean(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Apenas administradores podem alterar as configurações do bot.",
+        });
+      }
+      const clientId = input.clientId || ctx.tenantId;
+      if (!clientId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Identificador do cliente não informado.",
+        });
+      }
+      const saved = await saveBotSettings(clientId, {
+        botResponseDelaySeconds: input.botResponseDelaySeconds,
+        botStrictLiteralMode: input.botStrictLiteralMode,
+        botKeepTypebotPriority: input.botKeepTypebotPriority,
+      });
+      return saved;
     }),
 });
 

@@ -912,12 +912,12 @@ export async function saveIncomingMessage(
     transactionStarted = false;
     if (committedEvent) await emitToClient(clientId, committedEvent.name, committedEvent.payload);
 
-    // ─── Disparo ao Bot (Typebot com Fallback Cognitivo Gemini) ─────────────
+    // ─── Disparo ao Bot com Debounce por Tenant + Conversa ─────────────────
     if (shouldTriggerBot && text && text.trim() && payload.type === "text") {
       setImmediate(async () => {
         try {
-          const { dispatchBotConversationMessage } = await import("../modules/bot/bot-orchestrator");
-          await dispatchBotConversationMessage({
+          const { enqueueDebouncedBotMessage } = await import("../modules/bot/bot-debounce");
+          await enqueueDebouncedBotMessage({
             tenantId: clientId,
             conversationId: finalConversationId,
             phone,
@@ -925,7 +925,7 @@ export async function saveIncomingMessage(
             customerName: contactName,
           });
         } catch (botErr) {
-          console.error("[BotEngine] Falha ao processar mensagem no orquestrador do bot:", botErr);
+          console.error("[BotEngine] Falha ao enfileirar mensagem no orquestrador do bot:", botErr);
         }
       });
     }

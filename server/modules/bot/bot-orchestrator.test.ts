@@ -23,11 +23,54 @@ vi.mock("../whatsapp/socket/whatsapp.socket", () => ({
 }));
 
 const mockPoolExecute = vi.fn();
+let mockBotSettingsOverride: {
+  bot_response_delay_seconds?: number;
+  bot_strict_literal_mode?: number;
+  bot_keep_typebot_priority?: number;
+} | null = null;
+let mockBotScriptsOverride: Array<{
+  name: string;
+  description: string;
+  system_prompt: string;
+  initial_message: string;
+}> = [];
+
 vi.mock("../../db", () => ({
   getPool: () => ({
-    execute: (...args: any[]) => mockPoolExecute(...args),
+    execute: async (sql: string, params?: any[]) => {
+      const q = String(sql || "");
+      if (
+        q.includes("CREATE TABLE IF NOT EXISTS") ||
+        q.includes("ALTER TABLE") ||
+        q.includes("information_schema") ||
+        q.includes("SHOW COLUMNS") ||
+        q.includes("megadesk_ai_usage_logs")
+      ) {
+        return [[], []];
+      }
+      if (q.includes("FROM megadesk_bot_settings")) {
+        return [mockBotSettingsOverride ? [mockBotSettingsOverride] : [], []];
+      }
+      if (q.includes("FROM megadesk_domain_bot_scripts")) {
+        return [mockBotScriptsOverride, []];
+      }
+      if (q.includes("megadesk_tenant_ai_memory")) {
+        return [[], []];
+      }
+      if (q.includes("niche_profile") && q.includes("megadesk_domain_clients")) {
+        return [[{ niche_profile: "ecommerce", enabled_modules: null }], []];
+      }
+      if (q.includes("FROM erp_products")) {
+        return [[], []];
+      }
+      return mockPoolExecute(sql, params);
+    },
   }),
   getLazyDb: () => ({}),
+}));
+
+vi.mock("../../gemini-client", () => ({
+  getClientGeminiToken: vi.fn(async () => "test-tenant-gemini-key"),
 }));
 
 const mockPgQuery = vi.fn();
@@ -72,6 +115,9 @@ import { processCognitiveBotMessage, ELEGANT_TRANSFER_MESSAGE } from "./bot-gemi
 describe("Bot Orchestrator & Typebot Runtime", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPoolExecute.mockReset();
+    mockPgQuery.mockReset();
+    mockGenerateText.mockReset();
     __resetTypebotSessions();
     __resetCognitiveConversations();
   });
@@ -508,6 +554,183 @@ describe("Bot Orchestrator & Typebot Runtime", () => {
         "5541999998888",
         ELEGANT_TRANSFER_MESSAGE
       );
+    });
+  });
+
+  describe("Debounce, Prioridade Typebot e Modo Literal / Sem Emojis", () => {
+    it("agrupa 2 mensagens seguidas dentro da janela de debounce em 1 único disparo do bot", async () => {
+      vi.useFakeTimers();
+      try {
+        const { enqueueDebouncedBotMessage, __resetBotDebounceQueues } = await import("./bot-debounce");
+        __resetBotDebounceQueues();
+
+        const dispatchSpy = vi.fn(async () => {});
+        const getSettingsStub = vi.fn(async () => ({
+          botResponseDelaySeconds: 4,
+          botStrictLiteralMode: false,
+          botKeepTypebotPriority: true,
+        }));
+
+        await enqueueDebouncedBotMessage(
+          {
+            tenantId: "tenant-deb",
+            conversationId: "conv-deb",
+            phone: "5541999990001",
+            text: "Oi",
+          },
+          { getSettings: getSettingsStub, dispatch: dispatchSpy }
+        );
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(dispatchSpy).not.toHaveBeenCalled();
+
+        await enqueueDebouncedBotMessage(
+          {
+            tenantId: "tenant-deb",
+            conversationId: "conv-deb",
+            phone: "5541999990001",
+            text: "Quero saber o preço",
+          },
+          { getSettings: getSettingsStub, dispatch: dispatchSpy }
+        );
+
+        await vi.advanceTimersByTimeAsync(3_900);
+        expect(dispatchSpy).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(200);
+        expect(dispatchSpy).toHaveBeenCalledTimes(1);
+        expect(dispatchSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            tenantId: "tenant-deb",
+            conversationId: "conv-deb",
+            text: "Oi\nQuero saber o preço",
+          })
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("com botKeepTypebotPriority=true, flowEnded=true não trava conversa por 24h no Gemini e mantém Typebot ativo", async () => {
+      mockBotSettingsOverride = {
+        bot_response_delay_seconds: 4,
+        bot_strict_literal_mode: 0,
+        bot_keep_typebot_priority: 1,
+      };
+      try {
+        const { dispatchBotConversationMessage, isConversationInCognitiveMode } = await import("./bot-orchestrator");
+        __resetTypebotSessions();
+
+        // Turno 1: Typebot retorna balão Text e flowEnded=true
+        mockPoolExecute.mockResolvedValueOnce([[{ status: "bot", assigned_user_id: "bot_system", bot_suspended_at: null }]]);
+        mockPgQuery.mockResolvedValueOnce({
+          rows: [{ typebotId: "tb-prio", publicId: "pub-prio", name: "Fluxo Literal" }],
+        });
+        const fetchMock = vi.fn().mockResolvedValueOnce({
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              sessionId: "sess-prio-1",
+              messages: [{ id: "m1", type: "text", content: { type: "markdown", markdown: "Mensagem literal 1" } }],
+            }),
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        mockPoolExecute
+          .mockResolvedValueOnce([{ affectedRows: 1 }])
+          .mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-prio",
+          conversationId: "conv-prio",
+          phone: "5541999990002",
+          text: "Oi",
+        });
+
+        expect(isConversationInCognitiveMode("tenant-prio", "conv-prio")).toBe(false);
+        expect(mockGenerateText).not.toHaveBeenCalled();
+
+        // Turno 2: próxima mensagem continua indo para o Typebot (não foi sequestrada pelo Gemini)
+        mockPoolExecute.mockResolvedValueOnce([[{ status: "bot", assigned_user_id: "bot_system", bot_suspended_at: null }]]);
+        mockPgQuery.mockResolvedValueOnce({
+          rows: [{ typebotId: "tb-prio", publicId: "pub-prio", name: "Fluxo Literal" }],
+        });
+        fetchMock.mockResolvedValueOnce({
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              sessionId: "sess-prio-2",
+              messages: [{ id: "m2", type: "text", content: { type: "markdown", markdown: "Mensagem literal 2" } }],
+            }),
+        });
+        mockPoolExecute
+          .mockResolvedValueOnce([{ affectedRows: 1 }])
+          .mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-prio",
+          conversationId: "conv-prio",
+          phone: "5541999990002",
+          text: "Tudo bem?",
+        });
+
+        expect(mockGenerateText).not.toHaveBeenCalled();
+        expect(mockEvoSendText).toHaveBeenLastCalledWith("megadesk-tenant-prio", "5541999990002", "Mensagem literal 2");
+        vi.unstubAllGlobals();
+      } finally {
+        mockBotSettingsOverride = null;
+      }
+    });
+
+    it("com botStrictLiteralMode=true, remove emojis da saída e injeta roteiros ativos literalmente", async () => {
+      mockBotSettingsOverride = {
+        bot_response_delay_seconds: 4,
+        bot_strict_literal_mode: 1,
+        bot_keep_typebot_priority: 1,
+      };
+      mockBotScriptsOverride = [
+        {
+          name: "Saudação Oficial",
+          description: "Texto padrão de entrada",
+          system_prompt: "Reproduza exatamente a mensagem inicial.",
+          initial_message: "Bem-vindo ao atendimento oficial. Informe seu CPF.",
+        },
+      ];
+      try {
+        const { processCognitiveBotMessage } = await import("./bot-gemini-engine");
+        const { stripEmojisFromText } = await import("./bot-settings.service");
+
+        expect(stripEmojisFromText("Olá! 😊🚀 Bem-vindo ao atendimento ✅")).toBe(
+          "Olá! Bem-vindo ao atendimento"
+        );
+
+        mockPoolExecute.mockResolvedValueOnce([[{ status: "bot", assigned_user_id: "bot_system", bot_suspended_at: null }]]);
+        mockPoolExecute.mockResolvedValueOnce([[{ company: "Empresa Literal" }]]);
+        mockPoolExecute.mockResolvedValueOnce([[]]);
+        mockGenerateText.mockResolvedValueOnce({
+          text: "Bem-vindo ao atendimento oficial. Informe seu CPF. 😊🚀",
+          toolResults: [],
+          usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20 },
+        });
+        mockPoolExecute
+          .mockResolvedValueOnce([{ affectedRows: 1 }])
+          .mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+        const outcome = await processCognitiveBotMessage({
+          tenantId: "tenant-lit",
+          conversationId: "conv-lit",
+          phone: "5541999990003",
+          text: "Oi",
+        });
+
+        expect(outcome.replied).toBe(true);
+        expect(outcome.replyText).toBe("Bem-vindo ao atendimento oficial. Informe seu CPF.");
+        const calledWith = mockGenerateText.mock.calls[0]?.[0];
+        expect(calledWith?.system).toContain("MODO LITERAL ESTRITO ATIVADO");
+        expect(calledWith?.system).toContain("Bem-vindo ao atendimento oficial. Informe seu CPF.");
+      } finally {
+        mockBotSettingsOverride = null;
+        mockBotScriptsOverride = [];
+      }
     });
   });
 });

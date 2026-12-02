@@ -21,6 +21,7 @@ import {
 } from "./bot-runtime";
 import { resolvePublishedTypebot, runTypebotTurn, clearTypebotSession } from "./typebot-runtime.service";
 import { processCognitiveBotMessage } from "./bot-gemini-engine";
+import { DEFAULT_BOT_SETTINGS, getBotSettings } from "./bot-settings.service";
 
 export {
   isConversationInCognitiveMode,
@@ -48,8 +49,21 @@ export async function dispatchBotConversationMessage(input: BotDispatchInput): P
     return;
   }
 
-  // 2. Se a conversa já transitou para o modo cognitivo contínuo (IA Gemini)
-  if (isConversationInCognitiveMode(tenantId, conversationId)) {
+  const botSettings = await getBotSettings(tenantId).catch(() => DEFAULT_BOT_SETTINGS);
+
+  // 2. Resolve Typebot publicado para o tenant antes de decidir pelo modo cognitivo
+  let publishedTypebot = null;
+  try {
+    publishedTypebot = await resolvePublishedTypebot(tenantId);
+  } catch (err: any) {
+    console.error(`[BotWebhook] Erro ao consultar Typebot publicado para tenant=${tenantId}:`, err?.message || err);
+  }
+
+  // Se não houver Typebot prioritário (ou keepTypebotPriority desativado) e a conversa estiver em modo cognitivo
+  if (
+    isConversationInCognitiveMode(tenantId, conversationId) &&
+    (!botSettings.botKeepTypebotPriority || !publishedTypebot)
+  ) {
     console.log(`[BotWebhook] Conversa ${conversationId} em modo cognitivo contínuo. Roteando direto para o Gemini...`);
     await processCognitiveBotMessage({
       tenantId,
@@ -61,14 +75,7 @@ export async function dispatchBotConversationMessage(input: BotDispatchInput): P
     return;
   }
 
-  // 3. Tenta resolver Typebot publicado para este tenant
-  let publishedTypebot = null;
-  try {
-    publishedTypebot = await resolvePublishedTypebot(tenantId);
-  } catch (err: any) {
-    console.error(`[BotWebhook] Erro ao consultar Typebot publicado para tenant=${tenantId}:`, err?.message || err);
-  }
-
+  // 3. Executa fluxo publicado do Typebot com prioridade literal sobre os balões
   if (publishedTypebot) {
     console.log(`[BotWebhook] Typebot publicado encontrado: "${publishedTypebot.name}" (publicId=${publishedTypebot.publicId}). Executando turno...`);
     try {
@@ -119,12 +126,16 @@ export async function dispatchBotConversationMessage(input: BotDispatchInput): P
         return;
       }
 
-      // ─── Transição Cognitiva Pós-Fluxo (Gemini) ─────────────────────────
-      // Se o fluxo do Typebot terminou (flowEnded = true)
+      // ─── Transição Pós-Fluxo ─────────────────────────────────────────────
+      // Se o fluxo do Typebot terminou (flowEnded = true):
+      // Com botKeepTypebotPriority=true, NÃO trava a conversa por 24h no Gemini,
+      // permitindo que a próxima mensagem volte ao fluxo publicado do Typebot.
       if (turn.flowEnded) {
-        setConversationCognitiveMode(tenantId, conversationId, true);
+        if (!botSettings.botKeepTypebotPriority) {
+          setConversationCognitiveMode(tenantId, conversationId, true);
+        }
 
-        // Se o turno não gerou mensagens de saída (ex: bloco de text input no final do fluxo absorveu a pergunta)
+        // Se o turno não gerou mensagens de saída (ex: pergunta aberta fora do fluxo sem resposta)
         if (turn.items.length === 0) {
           console.log(`[BotWebhook] Fluxo Typebot encerrou sem mensagens de saída. Acionando IA Gemini para responder a pergunta...`);
           await processCognitiveBotMessage({
