@@ -57,10 +57,6 @@ function normalizeGeminiApiKey(value: unknown): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
 }
 
-function getEnvironmentGeminiApiKey(): string | null {
-  return normalizeGeminiApiKey(process.env.GEMINI_API_KEY);
-}
-
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
 export interface IAMessage {
@@ -1894,17 +1890,7 @@ export async function callGeminiWithEnvironmentFallback(
   const normalizedApiKey = normalizeGeminiApiKey(apiKey);
   if (!normalizedApiKey) throw new Error("Chave da API Gemini não configurada.");
 
-  try {
-    return { data: await callGeminiAPI(normalizedApiKey, body, request), apiKey: normalizedApiKey };
-  } catch (error) {
-    const environmentKey = getEnvironmentGeminiApiKey();
-    if (!environmentKey || environmentKey === normalizedApiKey || !isGeminiCredentialFailure(error)) throw error;
-
-    console.warn("[Assistant] Tenant Gemini credential was rejected; retrying once with the configured environment credential.", {
-      message: error instanceof Error ? error.message : String(error),
-    });
-    return { data: await callGeminiAPI(environmentKey, body, request), apiKey: environmentKey };
-  }
+  return { data: await callGeminiAPI(normalizedApiKey, body, request), apiKey: normalizedApiKey };
 }
 
 /** Testa a conexão com a API Gemini usando fetch direto */
@@ -1941,22 +1927,22 @@ export async function testGeminiConnection(apiKey: string): Promise<{ ok: boolea
 
 // ─── Helpers de banco ─────────────────────────────────────────────────────────
 
-/** Busca o token Gemini e a quota mensal do cliente */
+/** Busca o token Gemini e a quota mensal do cliente (sem fallback para chave global de ambiente) */
 export async function getClientGeminiConfig(clientId: string): Promise<{ geminiKey: string | null; geminiQuotaMensal: number }> {
   const pool = getPool();
   const [rows] = await pool.execute(
     "SELECT integrations_json FROM megadesk_domain_clients WHERE client_id = ? LIMIT 1",
     [clientId]
   ) as any[];
-  if (!rows || rows.length === 0) return { geminiKey: getEnvironmentGeminiApiKey(), geminiQuotaMensal: 0 };
+  if (!rows || rows.length === 0) return { geminiKey: null, geminiQuotaMensal: 0 };
   try {
     const integrations = JSON.parse(rows[0].integrations_json ?? "{}");
     return {
-      geminiKey: normalizeGeminiApiKey(integrations.geminiKey) ?? getEnvironmentGeminiApiKey(),
+      geminiKey: normalizeGeminiApiKey(integrations.geminiKey),
       geminiQuotaMensal: Number(integrations.geminiQuotaMensal ?? 0),
     };
   } catch {
-    return { geminiKey: getEnvironmentGeminiApiKey(), geminiQuotaMensal: 0 };
+    return { geminiKey: null, geminiQuotaMensal: 0 };
   }
 }
 
@@ -3879,38 +3865,17 @@ async function chatWithClientGeminiInternal(
     },
   ];
 
-  try {
-    const googleInstance = createGoogleGenerativeAI({
-      apiKey: geminiKey,
-      fetch: safeAiFetch,
-    });
-    aiResult = await generateText({
-      model: googleInstance(targetModel),
-      system: systemInstruction,
-      messages: promptMessages,
-      tools: isGreeting ? undefined : hermesTools,
-      stopWhen: stopConditions,
-    });
-  } catch (error: any) {
-    const isKeyError = /API_KEY|invalid|unauthorized|403/i.test(error?.message || "");
-    const envKey = getEnvironmentGeminiApiKey();
-    if (isKeyError && envKey && envKey !== geminiKey) {
-      console.warn("[Assistant] Tenant Gemini credential was rejected; retrying once with the configured environment credential.");
-      const envGoogle = createGoogleGenerativeAI({
-        apiKey: envKey,
-        fetch: safeAiFetch,
-      });
-      aiResult = await generateText({
-        model: envGoogle(targetModel),
-        system: systemInstruction,
-        messages: promptMessages,
-        tools: isGreeting ? undefined : hermesTools,
-        stopWhen: stopConditions,
-      });
-    } else {
-      throw error;
-    }
-  }
+  const googleInstance = createGoogleGenerativeAI({
+    apiKey: geminiKey,
+    fetch: safeAiFetch,
+  });
+  aiResult = await generateText({
+    model: googleInstance(targetModel),
+    system: systemInstruction,
+    messages: promptMessages,
+    tools: isGreeting ? undefined : hermesTools,
+    stopWhen: stopConditions,
+  });
 
   const functionCallsMade: string[] = [];
   let pendingActionRequest: PendingActionRequest | undefined;

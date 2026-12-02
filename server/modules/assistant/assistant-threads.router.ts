@@ -144,20 +144,21 @@ export function resolveAssistantIdentity(ctx: any): AssistantSessionIdentity {
   });
 }
 
-export async function resolveGeminiApiKey(tenantId: string): Promise<string | null> {
-  const envKey = process.env.GEMINI_API_KEY?.trim();
-  if (envKey && envKey.length > 5) {
-    return envKey;
-  }
+export async function resolveGeminiApiKey(tenantId: string): Promise<string> {
+  let tenantKey: string | null = null;
   try {
-    const tenantKey = await getClientGeminiToken(tenantId);
-    if (tenantKey && tenantKey.trim().length > 5) {
-      return tenantKey.trim();
-    }
+    tenantKey = await getClientGeminiToken(tenantId);
   } catch {
-    // Em ambiente de teste sem banco de dados ativo, ignora e retorna null
+    tenantKey = null;
   }
-  return null;
+  if (tenantKey && tenantKey.trim().length > 5) {
+    return tenantKey.trim();
+  }
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "Chave de API do Gemini não configurada para esta empresa. Solicite ao administrador a ativação em Configurações de API.",
+  });
 }
 
 export function stripAudioDataUrlPrefix(audioBase64: string): string {

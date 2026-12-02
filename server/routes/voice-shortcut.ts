@@ -120,10 +120,14 @@ export async function processQuickVoiceRequest(
 
   await repo.touchThread(dailyThread.id);
 
-  // 3. Verifica credencial Gemini
-  const apiKey = await resolveGeminiApiKey(tenantId);
-  if (!apiKey) {
-    const noKeySpeech = "A chave da API Gemini não está configurada para executar o comando de voz.";
+  // 3. Verifica credencial Gemini própria do tenant (sem fallback global)
+  let apiKey: string;
+  try {
+    apiKey = await resolveGeminiApiKey(tenantId);
+  } catch (err: any) {
+    const noKeySpeech =
+      err?.message ||
+      "Chave de API do Gemini não configurada para esta empresa. Solicite ao administrador a ativação em Configurações de API.";
     await repo.saveMessage(dailyThread.id, "assistant", noKeySpeech);
     return {
       success: false,

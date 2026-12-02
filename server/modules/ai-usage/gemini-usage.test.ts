@@ -1,4 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as dbModule from "../../db";
+import * as botRuntime from "../bot/bot-runtime";
+import { getClientGeminiConfig, getClientIAStatus } from "../../gemini-client";
+import { resolveGeminiApiKey } from "../assistant/assistant-threads.router";
+import { processQuickVoiceRequest } from "../../routes/voice-shortcut";
+import { processCognitiveBotMessage } from "../bot/bot-gemini-engine";
+import { generateAIResponse } from "../../_core/gemini";
+import { hermesService } from "../admin/hermes/service";
 import {
   extractAiTokens,
   getAdminTokenUsageHistory,
@@ -403,5 +411,113 @@ describe("Gemini Token Telemetry Unification (MegaAdmin + MegaDesk)", () => {
     // 4) Auditoria recente sem registros duplicados
     expect(megaDesk.recent_activity).toHaveLength(4);
     expect(megaAdminHistory.total).toBe(4);
+  });
+});
+
+describe("isolamento estrito de chave Gemini por tenant (sem fallback global)", () => {
+  const prevEnvKey = process.env.GEMINI_API_KEY;
+
+  beforeEach(() => {
+    process.env.GEMINI_API_KEY = "AIzaGlobalVpsServerKey_DoNotLeak_123456";
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (prevEnvKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = prevEnvKey;
+    }
+  });
+
+  function mockTenantIntegrations(integrationsMap: Record<string, string>) {
+    const fakePool: any = {
+      execute: vi.fn(async (sql: string, params: any[] = []) => {
+        if (sql.includes("FROM megadesk_domain_clients")) {
+          const cid = String(params[0] ?? "");
+          if (cid in integrationsMap) {
+            return [[{ integrations_json: integrationsMap[cid] }], []];
+          }
+          return [[], []];
+        }
+        return [[], []];
+      }),
+    };
+    vi.spyOn(dbModule, "getPool").mockReturnValue(fakePool);
+    return fakePool;
+  }
+
+  it("bloqueia Assistente IA, Atalho de Voz, Bot WhatsApp e generateAIResponse para cliente sem geminiKey mesmo com GEMINI_API_KEY no ambiente", async () => {
+    mockTenantIntegrations({
+      "tenant-sem-chave": "{}",
+    });
+
+    const cfg = await getClientGeminiConfig("tenant-sem-chave");
+    expect(cfg.geminiKey).toBeNull();
+
+    const iaStatus = await getClientIAStatus("tenant-sem-chave");
+    expect(iaStatus.status).toBe("inativa");
+    expect(iaStatus.geminiKey).toBeNull();
+
+    await expect(resolveGeminiApiKey("tenant-sem-chave")).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+
+    const savedMessages: Array<{ role: string; content: string }> = [];
+    const fakeRepo: any = {
+      listThreads: vi.fn(async () => [{ id: "thread-1", title: "Operações do Dia" }]),
+      saveMessage: vi.fn(async (_t: string, role: string, content: string) => {
+        savedMessages.push({ role, content });
+        return { id: `m-${savedMessages.length}`, role, content };
+      }),
+      touchThread: vi.fn(async () => {}),
+      getThreadMessages: vi.fn(async () => []),
+    };
+    const aiSpy = vi.fn();
+
+    const voiceRes = await processQuickVoiceRequest(
+      { tenantId: "tenant-sem-chave", userId: "operador@teste.com", text: "Resumo do dia" },
+      fakeRepo,
+      aiSpy as any
+    );
+    expect(voiceRes.success).toBe(false);
+    expect(voiceRes.error).toBe("MISSING_API_KEY");
+    expect(aiSpy).not.toHaveBeenCalled();
+
+    vi.spyOn(botRuntime, "checkBotEligibility").mockResolvedValue({ eligible: true } as any);
+    const deliverSpy = vi.spyOn(botRuntime, "deliverBotMessage");
+    const botRes = await processCognitiveBotMessage({
+      tenantId: "tenant-sem-chave",
+      conversationId: "conv-1",
+      phone: "5541999990000",
+      text: "Oi",
+    });
+    expect(botRes).toEqual({ replied: false, error: "MISSING_TENANT_GEMINI_KEY" });
+    expect(deliverSpy).not.toHaveBeenCalled();
+
+    await expect(
+      generateAIResponse(
+        [{ role: "user", content: "Qualificar lead" }],
+        "Sistema CRM",
+        { clientId: "tenant-sem-chave", activityType: "automacoes" }
+      )
+    ).rejects.toThrow(/Chave de API do Gemini não configurada/i);
+  });
+
+  it("permite cliente com integrations.geminiKey própria usando exclusivamente a chave do tenant e mantém Hermes Admin com GEMINI_API_KEY", async () => {
+    mockTenantIntegrations({
+      "tenant-com-chave": JSON.stringify({ geminiKey: "AIzaTenantOwnKey987654321", geminiQuotaMensal: 50000 }),
+    });
+
+    const cfg = await getClientGeminiConfig("tenant-com-chave");
+    expect(cfg.geminiKey).toBe("AIzaTenantOwnKey987654321");
+
+    const resolvedKey = await resolveGeminiApiKey("tenant-com-chave");
+    expect(resolvedKey).toBe("AIzaTenantOwnKey987654321");
+    expect(resolvedKey).not.toBe(process.env.GEMINI_API_KEY);
+
+    const hermesStatus = hermesService.getQuickStats();
+    const geminiSvc = hermesStatus.services.find((s) => s.key === "gemini-ai");
+    expect(geminiSvc?.status).toBe("online");
   });
 });

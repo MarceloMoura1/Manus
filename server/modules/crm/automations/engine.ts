@@ -3,6 +3,7 @@ import { getPool } from "../../../db";
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import { evaluateConditions, evaluateConditionsDetailed, type RuleCondition, type ConditionEvaluationDetail } from "./conditions";
 import { generateAIResponse } from "../../../_core/gemini";
+import { getClientGeminiToken } from "../../../gemini-client";
 import { addCrmTimeline } from "../../../db-crm";
 
 export interface ActionResult {
@@ -387,6 +388,16 @@ export async function executeAutomationRule(
               actionType: "ai_qualify",
               status: "skipped",
               detail: { reason: "Módulo de IA desativado nas configurações do CRM." },
+            });
+            break;
+          }
+
+          const tenantGeminiKey = await getClientGeminiToken(clientId).catch(() => null);
+          if (!tenantGeminiKey || tenantGeminiKey.trim().length <= 5) {
+            results.push({
+              actionType: "ai_qualify",
+              status: "skipped",
+              detail: { reason: "Chave de API do Gemini não configurada para este cliente." },
             });
             break;
           }

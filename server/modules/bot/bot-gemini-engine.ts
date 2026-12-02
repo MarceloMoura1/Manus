@@ -16,6 +16,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { generateText, tool, isStepCount } from "ai";
 import { z } from "zod";
 import { getPool } from "../../db";
+import { getClientGeminiToken } from "../../gemini-client";
 import { queryErpProducts, queryTicketsByPhone, saveLead } from "./bot.router";
 import { checkBotEligibility, deliverBotMessage, transferConversationToHuman } from "./bot-runtime";
 import { recordGeminiUsage } from "../ai-usage/ai-usage.service";
@@ -42,11 +43,16 @@ export const ELEGANT_TRANSFER_MESSAGE =
   "Compreendi perfeitamente o seu pedido! Estou encaminhando a sua solicitação para um de nossos especialistas para confirmar esses detalhes para você. Aguarde só um instante que nossa equipe já vai te responder por aqui.";
 
 /**
- * Obtém a chave de API do Gemini para o tenant ou do ambiente.
+ * Obtém a chave de API do Gemini configurada exclusivamente para o tenant (sem fallback global).
  */
-function getGeminiApiKey(): string | null {
-  const envKey = process.env.GEMINI_API_KEY?.trim();
-  return envKey || null;
+async function getGeminiApiKey(tenantId: string): Promise<string | null> {
+  try {
+    const tenantKey = await getClientGeminiToken(tenantId);
+    const trimmed = tenantKey?.trim() ?? "";
+    return trimmed.length > 5 ? trimmed : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -77,22 +83,12 @@ export async function processCognitiveBotMessage(
       ? await getRestaurantMenuCatalog(tenantId, undefined, pool).catch(() => [])
       : [];
 
-    const apiKey = getGeminiApiKey();
+    const apiKey = await getGeminiApiKey(tenantId);
     if (!apiKey) {
-      console.warn("[BotGeminiEngine] GEMINI_API_KEY ausente. Acionando transbordo elegante de contingência...");
-      await transferConversationToHuman({
-        tenantId,
-        conversationId,
-        phone,
-        reason: "Transferência por contingência: GEMINI_API_KEY ausente",
-      });
-      await deliverBotMessage({
-        tenantId,
-        conversationId,
-        phone,
-        text: ELEGANT_TRANSFER_MESSAGE,
-      });
-      return { replied: true, replyText: ELEGANT_TRANSFER_MESSAGE, transferredToHuman: true };
+      console.info(
+        `[BotGeminiEngine] Bot IA pausado: chave API Gemini não configurada para o cliente (${tenantId})`
+      );
+      return { replied: false, error: "MISSING_TENANT_GEMINI_KEY" };
     }
 
     // 3. Carrega histórico recente da conversa (últimas 6 mensagens) para contexto

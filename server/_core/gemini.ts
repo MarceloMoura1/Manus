@@ -2,17 +2,12 @@ import { randomUUID } from "node:crypto";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { recordGeminiUsage, type AiActivityType } from "../modules/ai-usage/ai-usage.service";
 
-let genAI: GoogleGenerativeAI | null = null;
-
-export function getGeminiClient(): GoogleGenerativeAI {
-  if (!genAI) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      throw new Error("GEMINI_API_KEY environment variable is not set");
-    }
-    genAI = new GoogleGenerativeAI(apiKey);
+export function getGeminiClient(apiKeyOverride?: string | null): GoogleGenerativeAI {
+  const apiKey = apiKeyOverride?.trim() || process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY environment variable is not set");
   }
-  return genAI;
+  return new GoogleGenerativeAI(apiKey);
 }
 
 export interface GeminiMessage {
@@ -22,6 +17,7 @@ export interface GeminiMessage {
 
 export interface GeminiTelemetryContext {
   clientId?: string | null;
+  geminiKey?: string | null;
   userId?: string | null;
   userEmail?: string | null;
   activityType?: AiActivityType;
@@ -29,12 +25,38 @@ export interface GeminiTelemetryContext {
   model?: string | null;
 }
 
+async function resolveCoreGeminiApiKey(telemetry?: GeminiTelemetryContext): Promise<string> {
+  if (telemetry?.geminiKey && telemetry.geminiKey.trim().length > 5) {
+    return telemetry.geminiKey.trim();
+  }
+
+  // Todo fluxo de tenant (client_id !== "megaadmin") exige chave própria em integrations_json.geminiKey
+  if (telemetry?.clientId && telemetry.clientId !== "megaadmin") {
+    const { getClientGeminiToken } = await import("../gemini-client");
+    const tenantKey = await getClientGeminiToken(String(telemetry.clientId));
+    if (!tenantKey || tenantKey.trim().length <= 5) {
+      throw new Error(
+        "Chave de API do Gemini não configurada para esta empresa. Solicite ao administrador a ativação em Configurações de API."
+      );
+    }
+    return tenantKey.trim();
+  }
+
+  // Uso exclusivo de rotinas internas / MegaAdmin
+  const envKey = process.env.GEMINI_API_KEY?.trim();
+  if (!envKey) {
+    throw new Error("GEMINI_API_KEY environment variable is not set");
+  }
+  return envKey;
+}
+
 export async function generateAIResponse(
   messages: GeminiMessage[],
   systemPrompt?: string,
   telemetry?: GeminiTelemetryContext
 ): Promise<string> {
-  const client = getGeminiClient();
+  const apiKey = await resolveCoreGeminiApiKey(telemetry);
+  const client = getGeminiClient(apiKey);
   const defaultModel = telemetry?.model || process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
   const model = client.getGenerativeModel({ model: defaultModel });
 
