@@ -292,6 +292,21 @@ export async function evoSendText(
 
 export type EvolutionAttachmentKind = "image" | "video" | "audio" | "document" | "sticker";
 
+/** Mostra "digitando..." (composing) no WhatsApp do cliente. Best-effort. */
+export async function evoSendPresence(
+  instanceName: string,
+  number: string,
+  presence: "composing" | "recording" | "paused" = "composing",
+  delayMs = 1500,
+): Promise<void> {
+  const normalizedNumber = normalizeEvolutionRecipient(number);
+  await request<any>("POST", `/chat/sendPresence/${instanceName}`, {
+    number: normalizedNumber,
+    delay: delayMs,
+    presence,
+  });
+}
+
 export async function evoSendAttachment(input: {
   instanceName: string;
   number: string;

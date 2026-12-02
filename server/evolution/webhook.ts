@@ -807,12 +807,10 @@ export async function saveIncomingMessage(
       finalConversationId = convId;
 
       // Se a conversa já é humana (open, in_progress, waiting_human), não dispara o bot.
-      // Se for bot, verifica se não está com trava de silenciamento de 24h.
+      // Se for bot, dispara o orquestrador; ele reavalia a trava de pausa por tenant
+      // (bot_human_pause_hours) via checkBotEligibility.
       if (conv.status === "bot") {
-        const isSilenced = conv.bot_suspended_at && new Date(conv.bot_suspended_at) > new Date();
-        if (!isSilenced) {
-          shouldTriggerBot = true;
-        }
+        shouldTriggerBot = true;
       }
       const replyToMessageId = await resolveReplyToMessageId(convId);
       const inserted = await persistCanonicalMessage(connection, {

@@ -15,7 +15,17 @@ import { getPool, validateMegaDeskClientToken } from "../../db";
 import { emitOperationalTenantEvent } from "../whatsapp/socket/whatsapp.socket";
 import { typebotWorkspaceService } from "./typebot-workspace.service";
 import { getBotSettings, saveBotSettings } from "./bot-settings.service";
-import { getTypebotPublicationStatus } from "./typebot-runtime.service";
+import {
+  ensureTenantTypebotWorkspaceLink,
+  listTenantTypebotFlows,
+  summarizeTypebotFlows,
+} from "./typebot-runtime.service";
+import {
+  deleteKeywordScript,
+  listKeywordScripts,
+  saveKeywordScript,
+  setKeywordScriptActive,
+} from "./bot-keyword-scripts.service";
 
 /**
  * Helper para extrair clientId e autenticar tenant.
@@ -447,13 +457,59 @@ export const botTrpcRouter = router({
           message: "Identificador do cliente não informado.",
         });
       }
-      const [settings, typebotStatus] = await Promise.all([
+
+      let companyName: string | null = null;
+      try {
+        const pool = getPool();
+        const [rows] = (await pool.execute(
+          "SELECT company FROM megadesk_domain_clients WHERE client_id = ? LIMIT 1",
+          [clientId]
+        )) as any[];
+        companyName = rows?.[0]?.company ? String(rows[0].company) : null;
+      } catch {}
+
+      await ensureTenantTypebotWorkspaceLink(clientId, companyName);
+
+      const [settings, flows] = await Promise.all([
         getBotSettings(clientId),
-        getTypebotPublicationStatus(clientId),
+        listTenantTypebotFlows(clientId).catch(() => []),
       ]);
+      const typebotStatus = summarizeTypebotFlows(flows);
       return {
         ...settings,
         typebotStatus,
+        typebotFlows: flows,
+      };
+    }),
+
+  syncTypebotFlows: megadeskProcedure
+    .input(z.object({ clientId: z.string().optional() }).optional())
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Apenas administradores podem sincronizar fluxos do Typebot.",
+        });
+      }
+      const clientId = input?.clientId || ctx.tenantId;
+      if (!clientId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Identificador do cliente não informado." });
+      }
+      let companyName: string | null = null;
+      try {
+        const pool = getPool();
+        const [rows] = (await pool.execute(
+          "SELECT company FROM megadesk_domain_clients WHERE client_id = ? LIMIT 1",
+          [clientId]
+        )) as any[];
+        companyName = rows?.[0]?.company ? String(rows[0].company) : null;
+      } catch {}
+
+      await ensureTenantTypebotWorkspaceLink(clientId, companyName);
+      const flows = await listTenantTypebotFlows(clientId).catch(() => []);
+      return {
+        typebotStatus: summarizeTypebotFlows(flows),
+        typebotFlows: flows,
       };
     }),
 
@@ -464,6 +520,11 @@ export const botTrpcRouter = router({
         botResponseDelaySeconds: z.number().int().min(0).max(60),
         botStrictLiteralMode: z.boolean(),
         botKeepTypebotPriority: z.boolean(),
+        botEnabled: z.boolean().optional(),
+        botFallbackToAi: z.boolean().optional(),
+        botOperationMode: z.enum(["typebot_only", "hybrid", "ai"]).optional(),
+        activeTypebotId: z.string().nullable().optional(),
+        botHumanPauseHours: z.number().int().min(1).max(168).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -484,8 +545,74 @@ export const botTrpcRouter = router({
         botResponseDelaySeconds: input.botResponseDelaySeconds,
         botStrictLiteralMode: input.botStrictLiteralMode,
         botKeepTypebotPriority: input.botKeepTypebotPriority,
+        ...(input.botEnabled !== undefined ? { botEnabled: input.botEnabled } : {}),
+        ...(input.botFallbackToAi !== undefined ? { botFallbackToAi: input.botFallbackToAi } : {}),
+        ...(input.botOperationMode !== undefined ? { botOperationMode: input.botOperationMode } : {}),
+        ...(input.activeTypebotId !== undefined ? { activeTypebotId: input.activeTypebotId } : {}),
+        ...(input.botHumanPauseHours !== undefined ? { botHumanPauseHours: input.botHumanPauseHours } : {}),
       });
       return saved;
+    }),
+
+  listKeywordScripts: megadeskProcedure
+    .input(z.object({ clientId: z.string().optional() }).optional())
+    .query(async ({ input, ctx }) => {
+      const clientId = input?.clientId || ctx.tenantId;
+      if (!clientId) throw new TRPCError({ code: "BAD_REQUEST", message: "Identificador do cliente não informado." });
+      return listKeywordScripts(clientId);
+    }),
+
+  saveKeywordScript: megadeskProcedure
+    .input(
+      z.object({
+        clientId: z.string().optional(),
+        scriptId: z.string().optional(),
+        name: z.string().min(1).max(180),
+        description: z.string().max(500).optional(),
+        triggerKeywords: z.array(z.string()).default([]),
+        responseText: z.string().min(1).max(4000),
+        active: z.boolean().optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Apenas administradores podem gerenciar roteiros do bot." });
+      }
+      const clientId = input.clientId || ctx.tenantId;
+      if (!clientId) throw new TRPCError({ code: "BAD_REQUEST", message: "Identificador do cliente não informado." });
+      return saveKeywordScript({
+        clientId,
+        scriptId: input.scriptId,
+        name: input.name.trim(),
+        description: input.description?.trim() ?? "",
+        triggerKeywords: input.triggerKeywords,
+        responseText: input.responseText.trim(),
+        active: input.active,
+      });
+    }),
+
+  toggleKeywordScript: megadeskProcedure
+    .input(z.object({ clientId: z.string().optional(), scriptId: z.string().min(1), active: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Apenas administradores podem gerenciar roteiros do bot." });
+      }
+      const clientId = input.clientId || ctx.tenantId;
+      if (!clientId) throw new TRPCError({ code: "BAD_REQUEST", message: "Identificador do cliente não informado." });
+      await setKeywordScriptActive(clientId, input.scriptId, input.active);
+      return { ok: true };
+    }),
+
+  deleteKeywordScript: megadeskProcedure
+    .input(z.object({ clientId: z.string().optional(), scriptId: z.string().min(1) }))
+    .mutation(async ({ input, ctx }) => {
+      if (ctx.operationalUserRole !== "admin" && ctx.user?.role !== "admin") {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Apenas administradores podem gerenciar roteiros do bot." });
+      }
+      const clientId = input.clientId || ctx.tenantId;
+      if (!clientId) throw new TRPCError({ code: "BAD_REQUEST", message: "Identificador do cliente não informado." });
+      await deleteKeywordScript(clientId, input.scriptId);
+      return { ok: true };
     }),
 });
 

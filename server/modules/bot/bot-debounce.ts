@@ -9,7 +9,10 @@ interface DebounceEntry {
 
 const pendingDebounceMap = new Map<string, DebounceEntry>();
 
-const debounceKey = (tenantId: string, conversationId: string) => `${tenantId}\u0000${conversationId}`;
+const debounceKey = (tenantId: string, phone: string, conversationId: string) => {
+  const cleanPhone = String(phone || "").replace(/\D/g, "");
+  return `${tenantId}:${cleanPhone || conversationId}`;
+};
 
 export function __resetBotDebounceQueues(): void {
   for (const entry of pendingDebounceMap.values()) {
@@ -40,7 +43,7 @@ export async function enqueueDebouncedBotMessage(
     delaySeconds = DEFAULT_BOT_SETTINGS.botResponseDelaySeconds;
   }
 
-  const key = debounceKey(input.tenantId, input.conversationId);
+  const key = debounceKey(input.tenantId, input.phone, input.conversationId);
 
   if (delaySeconds <= 0) {
     const existing = pendingDebounceMap.get(key);
@@ -48,9 +51,11 @@ export async function enqueueDebouncedBotMessage(
       if (existing.timer) clearTimeout(existing.timer);
       pendingDebounceMap.delete(key);
       const merged = [...existing.texts, trimmedText].join("\n");
+      console.log(`[BotDebounce] Delay 0s: disparando imediatamente ${existing.texts.length + 1} msg(s) agrupadas para ${input.tenantId}`);
       await dispatch({ ...input, text: merged });
       return;
     }
+    console.log(`[BotDebounce] Delay 0s: disparando imediatamente para ${input.tenantId}`);
     await dispatch({ ...input, text: trimmedText });
     return;
   }
@@ -69,9 +74,16 @@ export async function enqueueDebouncedBotMessage(
     clearTimeout(entry.timer);
   }
 
+  console.log(
+    `[BotDebounce] Agendando resposta para ${input.tenantId} em ${delaySeconds}s (key=${key}, msgs=${entry.texts.length})`
+  );
+
   entry.timer = setTimeout(() => {
     pendingDebounceMap.delete(key);
     const combinedText = entry.texts.join("\n");
+    console.log(
+      `[BotDebounce] Disparando resposta agrupada para ${input.tenantId} após ${delaySeconds}s (${entry.texts.length} msg(s))`
+    );
     void dispatch({
       ...entry.latestInput,
       text: combinedText,

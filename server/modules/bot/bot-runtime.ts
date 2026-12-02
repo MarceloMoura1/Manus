@@ -11,6 +11,9 @@
 import { randomUUID } from "node:crypto";
 import { getPool } from "../../db";
 import { botDispatcherService } from "./bot-dispatcher.service";
+import { evoSendPresence } from "../../evolution/client";
+import { instanceNameFor } from "../../evolution/session-store";
+import { getBotSettings } from "./bot-settings.service";
 import { emitOperationalTenantEvent } from "../whatsapp/socket/whatsapp.socket";
 import { clearTypebotSession } from "./typebot-runtime.service";
 
@@ -71,9 +74,29 @@ export async function checkBotEligibility(tenantId: string, conversationId: stri
     return { eligible: false, reason: `assigned_user_id=${conv.assigned_user_id ?? "NULL"} (fila humana)` };
   }
   if (conv.bot_suspended_at && new Date(conv.bot_suspended_at) > new Date()) {
-    return { eligible: false, reason: "bot suspenso por intervenção humana (trava 24h)" };
+    // A coluna é gravada com NOW()+24h; o tempo de pausa por tenant ajusta a janela efetiva.
+    let pauseHours = 24;
+    try {
+      pauseHours = (await getBotSettings(tenantId)).botHumanPauseHours;
+    } catch {
+      pauseHours = 24;
+    }
+    const suspendedUntilMs = new Date(conv.bot_suspended_at).getTime();
+    const effectiveUntilMs = suspendedUntilMs - 24 * 3_600_000 + pauseHours * 3_600_000;
+    if (effectiveUntilMs > Date.now()) {
+      return { eligible: false, reason: `bot suspenso por intervenção humana (trava ${pauseHours}h)` };
+    }
   }
   return { eligible: true };
+}
+
+/** Indicador "digitando..." via Evolution — apenas quando o bot começa a processar/enviar. */
+export async function sendBotComposing(input: { tenantId: string; phone: string }): Promise<void> {
+  try {
+    await evoSendPresence(instanceNameFor(input.tenantId), input.phone.replace(/\D/g, ""), "composing", 2500);
+  } catch (err: any) {
+    console.warn(`[BotComposing] Não foi possível enviar presença composing tenant=${input.tenantId}:`, err?.message || err);
+  }
 }
 
 export interface DeliverBotMediaInput {

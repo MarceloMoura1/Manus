@@ -3,9 +3,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock dependencies
 const mockEvoSendText = vi.fn();
 const mockEvoSendAttachment = vi.fn();
+const mockEvoSendPresence = vi.fn().mockResolvedValue(undefined);
 vi.mock("../../evolution/client", () => ({
   evoSendText: (...args: any[]) => mockEvoSendText(...args),
   evoSendAttachment: (...args: any[]) => mockEvoSendAttachment(...args),
+  evoSendPresence: (...args: any[]) => mockEvoSendPresence(...args),
 }));
 
 vi.mock("../../evolution/session-store", () => ({
@@ -27,6 +29,11 @@ let mockBotSettingsOverride: {
   bot_response_delay_seconds?: number;
   bot_strict_literal_mode?: number;
   bot_keep_typebot_priority?: number;
+  bot_enabled?: number;
+  bot_fallback_to_ai?: number;
+  bot_operation_mode?: string;
+  active_typebot_id?: string | null;
+  bot_human_pause_hours?: number;
 } | null = null;
 let mockBotScriptsOverride: Array<{
   name: string;
@@ -53,6 +60,9 @@ vi.mock("../../db", () => ({
       }
       if (q.includes("FROM megadesk_domain_bot_scripts")) {
         return [mockBotScriptsOverride, []];
+      }
+      if (q.includes("megadesk_bot_script_triggers")) {
+        return [[], []];
       }
       if (q.includes("megadesk_tenant_ai_memory")) {
         return [[], []];
@@ -569,6 +579,11 @@ describe("Bot Orchestrator & Typebot Runtime", () => {
           botResponseDelaySeconds: 4,
           botStrictLiteralMode: false,
           botKeepTypebotPriority: true,
+          botEnabled: true,
+          botFallbackToAi: true,
+          botOperationMode: "hybrid" as const,
+          activeTypebotId: null,
+          botHumanPauseHours: 24,
         }));
 
         await enqueueDebouncedBotMessage(
@@ -727,10 +742,136 @@ describe("Bot Orchestrator & Typebot Runtime", () => {
         const calledWith = mockGenerateText.mock.calls[0]?.[0];
         expect(calledWith?.system).toContain("MODO LITERAL ESTRITO ATIVADO");
         expect(calledWith?.system).toContain("Bem-vindo ao atendimento oficial. Informe seu CPF.");
+        expect(calledWith?.system).toContain("NUNCA acione transfer_to_human automaticamente");
       } finally {
         mockBotSettingsOverride = null;
         mockBotScriptsOverride = [];
       }
+    });
+
+    it("no modo 100% Typebot (typebot_only), nunca invoca Gemini mesmo se Typebot falhar ou encerrar sem mensagens", async () => {
+      mockBotSettingsOverride = {
+        bot_response_delay_seconds: 3,
+        bot_strict_literal_mode: 1,
+        bot_keep_typebot_priority: 1,
+        bot_enabled: 1,
+        bot_fallback_to_ai: 0,
+        bot_operation_mode: "typebot_only",
+        active_typebot_id: "tb-strict",
+        bot_human_pause_hours: 12,
+      };
+      try {
+        const { dispatchBotConversationMessage } = await import("./bot-orchestrator");
+        __resetTypebotSessions();
+
+        mockPoolExecute.mockResolvedValueOnce([
+          [{ status: "bot", assigned_user_id: "bot_system", bot_suspended_at: null }],
+        ]);
+        mockPgQuery.mockResolvedValueOnce({
+          rows: [{ typebotId: "tb-strict", publicId: "pub-strict", name: "Fluxo Estrito" }],
+        });
+        const fetchMock = vi.fn().mockRejectedValueOnce(new Error("Typebot viewer timeout"));
+        vi.stubGlobal("fetch", fetchMock);
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-strict",
+          conversationId: "conv-strict",
+          phone: "5541999990004",
+          text: "Gostaria de orçar um frete",
+        });
+
+        expect(mockGenerateText).not.toHaveBeenCalled();
+        expect(mockEvoSendText).not.toHaveBeenCalled();
+        vi.unstubAllGlobals();
+      } finally {
+        mockBotSettingsOverride = null;
+      }
+    });
+
+    it("persiste e lê configurações completas do bot por client_id e remove self-loops do Typebot", async () => {
+      const {
+        getBotSettings,
+        saveBotSettings,
+        resetBotSettingsTableEnsuredState,
+      } = await import("./bot-settings.service");
+      const { normalizeTypebotStructure } = await import("./typebot-runtime.service");
+
+      resetBotSettingsTableEnsuredState();
+      const rowsByClient = new Map<string, any>();
+      const fakePool: any = {
+        execute: vi.fn(async (sql: string, params: any[] = []) => {
+          const q = sql.replace(/\s+/g, " ").trim();
+          if (q.startsWith("CREATE TABLE") || q.startsWith("ALTER TABLE")) {
+            return [[], []];
+          }
+          if (q.startsWith("INSERT INTO megadesk_bot_settings")) {
+            const [cid, delay, literal, keepPrio, enabled, fallbackAi, opMode, activeTb, pauseHours] = params;
+            rowsByClient.set(cid, {
+              bot_response_delay_seconds: delay,
+              bot_strict_literal_mode: literal,
+              bot_keep_typebot_priority: keepPrio,
+              bot_enabled: enabled,
+              bot_fallback_to_ai: fallbackAi,
+              bot_operation_mode: opMode,
+              active_typebot_id: activeTb,
+              bot_human_pause_hours: pauseHours,
+            });
+            return [{ affectedRows: 1 }, []];
+          }
+          if (q.includes("FROM megadesk_bot_settings")) {
+            const found = rowsByClient.get(params[0]);
+            return [found ? [found] : [], []];
+          }
+          return [[], []];
+        }),
+      };
+
+      const saved = await saveBotSettings(
+        "cliente-jc",
+        {
+          botResponseDelaySeconds: 8,
+          botStrictLiteralMode: true,
+          botKeepTypebotPriority: true,
+          botEnabled: true,
+          botOperationMode: "typebot_only",
+          activeTypebotId: "tmx5erw373a3a34760d21e70",
+          botHumanPauseHours: 4,
+        },
+        fakePool
+      );
+
+      expect(saved).toEqual({
+        botResponseDelaySeconds: 8,
+        botStrictLiteralMode: true,
+        botKeepTypebotPriority: true,
+        botEnabled: true,
+        botFallbackToAi: false,
+        botOperationMode: "typebot_only",
+        activeTypebotId: "tmx5erw373a3a34760d21e70",
+        botHumanPauseHours: 4,
+      });
+
+      const reloaded = await getBotSettings("cliente-jc", fakePool);
+      expect(reloaded).toEqual(saved);
+
+      // Verifica remoção automática de self-loop (ex.: bloco apontando para si mesmo)
+      const cyclicGroups = [
+        { id: "g1", blocks: [{ id: "b1", type: "text", outgoingEdgeId: "e-loop" }] },
+      ];
+      const cyclicEdges = [
+        { id: "e-loop", from: { blockId: "b1" }, to: { blockId: "b1", groupId: "g1" } },
+      ];
+      mockPgQuery
+        .mockResolvedValueOnce({ rows: [{ id: "pub-1", groups: cyclicGroups, edges: cyclicEdges }] })
+        .mockResolvedValueOnce({ rows: [] }) // UPDATE PublicTypebot
+        .mockResolvedValueOnce({ rows: [] }); // SELECT Typebot
+
+      const normalized = await normalizeTypebotStructure("tb-loop");
+      expect(normalized).toBe(true);
+      const updateCall = mockPgQuery.mock.calls.find((c) => String(c[0]).startsWith('UPDATE "PublicTypebot"'));
+      expect(updateCall).toBeTruthy();
+      expect(JSON.parse(updateCall![1][1])).toEqual([]); // self-loop edge removido
+      expect(JSON.parse(updateCall![1][0])[0].blocks[0].outgoingEdgeId).toBeUndefined();
     });
   });
 });
