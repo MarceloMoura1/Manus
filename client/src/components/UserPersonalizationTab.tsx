@@ -10,9 +10,12 @@ import {
   SwatchBook,
   WandSparkles,
   Layers,
+  Moon,
+  Sun,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useTheme } from "@/contexts/ThemeContext";
 import { ConversationAppearancePreview } from "@/components/ConversationAppearancePreview";
 import { trpc } from "@/lib/trpc";
 import {
@@ -190,7 +193,7 @@ function BubbleColorPalette({
       data-testid={`bubble-color-${direction}-selector`}
     >
       <div className="flex items-center justify-between mb-1.5">
-        <legend className="text-xs font-semibold uppercase tracking-wider text-slate-700">
+        <legend className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
           Balões {label}
         </legend>
         <button
@@ -198,7 +201,7 @@ function BubbleColorPalette({
           aria-pressed={value === null}
           disabled={disabled}
           onClick={() => onChange(null)}
-          className="text-[11px] font-medium text-blue-600 hover:text-blue-800 disabled:opacity-50"
+          className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 disabled:opacity-50"
         >
           {value === null ? "✓ Padrão" : "Restaurar padrão"}
         </button>
@@ -218,8 +221,8 @@ function BubbleColorPalette({
               aria-label={`${label}: ${color}${selected ? ", selecionada" : ""}`}
               disabled={disabled}
               onClick={() => onChange(color)}
-              className={`flex size-7 items-center justify-center rounded-full border-2 border-white shadow-xs ring-1 ring-slate-300 transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:pointer-events-none disabled:opacity-50 ${
-                selected ? "scale-110 ring-2 ring-blue-600" : ""
+              className={`flex size-7 items-center justify-center rounded-full border-2 border-white dark:border-slate-900 shadow-xs ring-1 ring-slate-300 dark:ring-slate-700 transition hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:pointer-events-none disabled:opacity-50 ${
+                selected ? "scale-110 ring-2 ring-blue-600 dark:ring-blue-400" : ""
               }`}
               style={{
                 backgroundColor: color,
@@ -239,6 +242,7 @@ function BubbleColorPalette({
 }
 
 export function UserPersonalizationTab() {
+  const { theme, toggleTheme } = useTheme();
   const fileInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] =
     useState<ConversationBackgroundPreference | null>(null);
@@ -444,26 +448,26 @@ export function UserPersonalizationTab() {
   return (
     <div className="space-y-5 pb-6" data-testid="personalization-tab">
       <header
-        className="flex items-center justify-between border-b border-slate-200/80 pb-4"
+        className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4"
         data-testid="personalization-section-header"
       >
         <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 shadow-xs">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 shadow-xs">
             <Palette className="size-5" />
           </div>
           <div>
-            <h2 className="text-lg font-semibold tracking-tight text-slate-950">
-              Personalização do Chat
+            <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Personalização &amp; Aparência
             </h2>
-            <p className="text-xs text-slate-500">
-              Configure temas estilo Typebot, texturas, cores e formatos de balão.
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Configure o tema da interface (Claro/Escuro), fundos, cores e formatos de balão.
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
           {hasUnsavedChanges && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300">
               <span className="size-1.5 rounded-full bg-amber-500" />
               Alterações pendentes
             </span>
@@ -471,7 +475,7 @@ export function UserPersonalizationTab() {
           <Button
             type="button"
             size="sm"
-            className="bg-blue-600 font-semibold shadow-xs hover:bg-blue-700"
+            className="bg-blue-600 text-white font-semibold shadow-xs hover:bg-blue-700"
             disabled={!hasUnsavedChanges || !canPersist || isSaving}
             onClick={() => void save()}
           >
@@ -485,21 +489,64 @@ export function UserPersonalizationTab() {
         </div>
       </header>
 
+      {/* Card 0: Tema da Interface (Modo Claro / Modo Escuro) */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-amber-300">
+            {theme === "dark" ? <Moon className="size-4" /> : <Sun className="size-4 text-amber-500" />}
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Tema da Interface
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Alterne instantaneamente entre Modo Claro e Modo Escuro em toda a plataforma.
+            </p>
+          </div>
+        </div>
+        <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => { if (theme !== "light") toggleTheme(); }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              theme === "light"
+                ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200"
+                : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <Sun className="size-3.5" />
+            Modo Claro
+          </button>
+          <button
+            type="button"
+            onClick={() => { if (theme !== "dark") toggleTheme(); }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              theme === "dark"
+                ? "bg-slate-800 text-blue-300 shadow-xs ring-1 ring-slate-700"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Moon className="size-3.5" />
+            Modo Escuro
+          </button>
+        </div>
+      </div>
+
       {/* 2-Column Responsive Cockpit */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Controls */}
         <div className="lg:col-span-7 space-y-4">
           {/* Card 1: Background Modes */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Sparkles className="size-4 text-blue-700" />
-                <h3 className="text-sm font-semibold text-slate-900">
+                <Sparkles className="size-4 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Fundo da Conversa
                 </h3>
               </div>
               <span
-                className="text-[11px] font-medium text-slate-500"
+                className="text-[11px] font-medium text-slate-500 dark:text-slate-400"
                 data-testid="active-background-mode"
               >
                 Ativo: {activeBackgroundLabel(visiblePreference)}
@@ -507,7 +554,7 @@ export function UserPersonalizationTab() {
             </div>
 
             {/* Mode Selector Tabs */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-slate-100 p-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-900 p-1">
               {BACKGROUND_MODES.map(({ id, label, icon: Icon }) => {
                 const selected = controlMode === id;
                 return (
@@ -519,8 +566,8 @@ export function UserPersonalizationTab() {
                     disabled={isSaving}
                     className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-semibold transition ${
                       selected
-                        ? "bg-white text-blue-700 shadow-xs ring-1 ring-slate-200"
-                        : "text-slate-600 hover:text-slate-900 hover:bg-white/50"
+                        ? "bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 shadow-xs ring-1 ring-slate-200 dark:ring-slate-700"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/50 dark:hover:bg-slate-800/60"
                     }`}
                   >
                     <Icon className="size-3.5" />
@@ -531,13 +578,13 @@ export function UserPersonalizationTab() {
             </div>
 
             {/* Mode Content Panes */}
-            <div className="mt-3.5 pt-3 border-t border-slate-100">
+            <div className="mt-3.5 pt-3 border-t border-slate-200 dark:border-slate-800">
               {controlMode === "default" && (
-                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-3.5 text-center">
-                  <p className="text-xs font-semibold text-slate-800">
+                <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/60 p-3.5 text-center">
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                     Fundo Padrão MegaDesk
                   </p>
-                  <p className="mt-0.5 text-[11px] text-slate-500">
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                     Base neutra equilibrada e otimizada para legibilidade.
                   </p>
                 </div>
@@ -545,7 +592,7 @@ export function UserPersonalizationTab() {
 
               {controlMode === "solid" && (
                 <div className="space-y-2">
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     Selecione uma tonalidade sólida para o plano de fundo:
                   </p>
                   <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
@@ -567,8 +614,8 @@ export function UserPersonalizationTab() {
                           disabled={isSaving}
                           className={`group relative flex h-14 items-end rounded-xl border p-2 text-left transition ${
                             selected
-                              ? "border-blue-600 ring-2 ring-blue-500/20 shadow-xs"
-                              : "border-slate-200 hover:border-blue-300"
+                              ? "border-blue-600 ring-2 ring-blue-500/30 shadow-xs"
+                              : "border-slate-200 dark:border-slate-700 hover:border-blue-400"
                           }`}
                           style={preset.style}
                         >
@@ -594,10 +641,10 @@ export function UserPersonalizationTab() {
               {controlMode === "pattern" && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       Temas Typebot, degradês imersivos e texturas executivas:
                     </p>
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded-full">
                       Typebot Ready
                     </span>
                   </div>
@@ -618,7 +665,7 @@ export function UserPersonalizationTab() {
                           className={`group relative flex flex-col justify-between h-20 overflow-hidden rounded-xl border p-2.5 text-left transition ${
                             selected
                               ? "border-blue-600 ring-2 ring-blue-500/30 shadow-xs"
-                              : "border-slate-200 hover:border-blue-300"
+                              : "border-slate-200 dark:border-slate-700 hover:border-blue-400"
                           }`}
                           style={{
                             ...preset.style,
@@ -649,21 +696,21 @@ export function UserPersonalizationTab() {
 
               {controlMode === "custom" && (
                 <div
-                  className="rounded-xl border border-dashed border-blue-200 bg-blue-50/30 p-4 text-center"
+                  className="rounded-xl border border-dashed border-blue-200 dark:border-blue-800/70 bg-blue-50/30 dark:bg-blue-950/25 p-4 text-center"
                   data-testid="custom-image-option"
                 >
-                  <ImagePlus className="mx-auto size-7 text-blue-600" />
-                  <p className="mt-2 text-xs font-semibold text-slate-900">
+                  <ImagePlus className="mx-auto size-7 text-blue-600 dark:text-blue-400" />
+                  <p className="mt-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
                     Imagem Personalizada
                   </p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     JPG, PNG ou WebP de até 5 MB.
                   </p>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="mt-3 border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
+                    className="mt-3 border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/60"
                     disabled={isSaving}
                     onClick={() => fileInput.current?.click()}
                   >
@@ -671,7 +718,7 @@ export function UserPersonalizationTab() {
                   </Button>
                   {(pendingImage ||
                     visiblePreference.backgroundType === "custom") && (
-                    <p className="mt-2 text-xs font-medium text-emerald-700">
+                    <p className="mt-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                       ✓ Imagem selecionada:{" "}
                       {pendingImage?.name ?? "Imagem ativa"}
                     </p>
@@ -682,15 +729,15 @@ export function UserPersonalizationTab() {
           </div>
 
           {/* Card 2: Bubble Styles (Typebot & Modern Shapes) */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
             <div className="mb-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Layers className="size-4 text-blue-700" />
-                <h3 className="text-sm font-semibold text-slate-900">
+                <Layers className="size-4 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Estilo dos Balões
                 </h3>
               </div>
-              <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+              <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 Geometria & Acabamento
               </span>
             </div>
@@ -708,19 +755,19 @@ export function UserPersonalizationTab() {
                     disabled={isSaving}
                     className={`flex flex-col text-left p-2.5 rounded-xl border transition ${
                       selected
-                        ? "border-blue-600 bg-blue-50/70 ring-1 ring-blue-500/20"
-                        : "border-slate-200 hover:border-blue-300 hover:bg-slate-50/60"
+                        ? "border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 ring-1 ring-blue-500/20"
+                        : "border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-slate-700 hover:bg-slate-50/60 dark:hover:bg-slate-900/70"
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-900">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                         {opt.label}
                       </span>
                       {selected && (
-                        <Check className="size-3.5 text-blue-700" />
+                        <Check className="size-3.5 text-blue-700 dark:text-blue-400" />
                       )}
                     </div>
-                    <span className="text-[11px] text-slate-500 mt-0.5 leading-tight">
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-tight">
                       {opt.description}
                     </span>
                   </button>
@@ -730,10 +777,10 @@ export function UserPersonalizationTab() {
           </div>
 
           {/* Card 3: Bubble Colors */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
             <div className="mb-3 flex items-center gap-2">
-              <SwatchBook className="size-4 text-blue-700" />
-              <h3 className="text-sm font-semibold text-slate-900">
+              <SwatchBook className="size-4 text-blue-600 dark:text-blue-400" />
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Cores dos Balões
               </h3>
             </div>
@@ -759,17 +806,17 @@ export function UserPersonalizationTab() {
         {/* Right Column: Sticky Live Preview & Action Bar */}
         <div className="lg:col-span-5 sticky top-4 space-y-4">
           <div
-            className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
+            className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] shadow-xs"
             data-testid="conversation-preview-wide"
           >
-            <div className="border-b border-slate-100 bg-slate-50/80 px-4 py-3 flex items-center justify-between">
+            <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 px-4 py-3 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-xs font-semibold text-slate-800">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
                   Prévia em Tempo Real
                 </span>
               </div>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 {visiblePreference.bubbleStyle ?? "classic_tail"}
               </span>
             </div>
@@ -778,10 +825,10 @@ export function UserPersonalizationTab() {
               <ConversationAppearancePreview preference={visiblePreference} />
             </div>
 
-            <div className="border-t border-slate-100 bg-slate-50/60 p-3.5 flex items-center justify-between">
-              <div className="text-xs text-slate-500">
+            <div className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 p-3.5 flex items-center justify-between">
+              <div className="text-xs text-slate-500 dark:text-slate-400">
                 {hasUnsavedChanges ? (
-                  <span className="font-medium text-amber-700">
+                  <span className="font-medium text-amber-700 dark:text-amber-300">
                     Modificações não salvas
                   </span>
                 ) : (
@@ -791,7 +838,7 @@ export function UserPersonalizationTab() {
               <Button
                 type="button"
                 size="sm"
-                className="bg-blue-600 font-semibold shadow-xs hover:bg-blue-700"
+                className="bg-blue-600 text-white font-semibold shadow-xs hover:bg-blue-700"
                 disabled={!hasUnsavedChanges || !canPersist || isSaving}
                 onClick={() => void save()}
               >

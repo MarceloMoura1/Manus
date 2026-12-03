@@ -25,7 +25,7 @@ describe("SettingsPage access and layout", () => {
   it("uses the full available workspace when embedded by the authenticated shell", () => {
     expect(source).toContain('layout?: "standalone" | "workspace"');
     expect(source).toContain('data-layout={layout}');
-    expect(source).toContain('"min-h-full bg-background px-4 py-3 sm:px-5 sm:py-4 lg:px-5 lg:py-4"');
+    expect(source).toContain('"min-h-full bg-slate-50 dark:bg-[#060B16] px-4 py-3 sm:px-5 sm:py-4 lg:px-5 lg:py-4"');
     expect(source).toContain('"w-full max-w-none"');
   });
 

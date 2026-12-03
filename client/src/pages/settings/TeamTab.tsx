@@ -36,10 +36,10 @@ export const ROLE_LABELS: Record<string, string> = {
 };
 
 export const ROLE_COLORS: Record<string, string> = {
-  admin: 'bg-red-100 text-red-700 border-red-200',
-  manager: 'bg-purple-100 text-purple-700 border-purple-200',
-  agent: 'bg-blue-100 text-blue-700 border-blue-200',
-  viewer: 'bg-gray-100 text-gray-700 border-gray-200',
+  admin: 'bg-red-100 text-red-700 border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-900/60',
+  manager: 'bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-900/60',
+  agent: 'bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-900/60',
+  viewer: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
 };
 
 const defaultPermsByRole: Record<string, string[]> = {
@@ -135,11 +135,11 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
   if (!isAdmin) {
     return (
       <div className="space-y-4">
-        <Card className="border-slate-200">
-          <CardContent className="pt-6 text-center text-slate-500 py-12">
-            <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-            <p className="font-medium text-slate-700">Acesso Restrito</p>
-            <p className="text-sm text-slate-500 mt-1">Apenas administradores podem gerenciar a equipe.</p>
+        <Card className="bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800">
+          <CardContent className="pt-6 text-center text-slate-500 dark:text-slate-400 py-12">
+            <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+            <p className="font-medium text-slate-800 dark:text-slate-200">Acesso Restrito</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">Apenas administradores podem gerenciar a equipe.</p>
           </CardContent>
         </Card>
       </div>
@@ -192,17 +192,17 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
   return (
     <div className="space-y-6">
       {/* Header com limites da empresa */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 bg-purple-50 border border-purple-200 rounded-xl">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 bg-purple-50 dark:bg-purple-950/35 border border-purple-200 dark:border-purple-900/60 rounded-xl">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-lg bg-purple-100 text-purple-700">
+          <div className="p-2.5 rounded-lg bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300">
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-sm font-semibold text-purple-900">Gerenciamento de Equipe</p>
-            <p className="text-xs text-purple-700">
+            <p className="text-sm font-semibold text-purple-900 dark:text-purple-200">Gerenciamento de Equipe</p>
+            <p className="text-xs text-purple-700 dark:text-purple-300">
               {activeUsers.length} de {maxUsers} usuários ativos contratados
               {activeUsers.length >= maxUsers && (
-                <span className="ml-2 font-semibold text-red-600">— Limite do plano atingido</span>
+                <span className="ml-2 font-semibold text-red-600 dark:text-red-400">— Limite do plano atingido</span>
               )}
             </p>
           </div>
@@ -218,11 +218,11 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
 
       {/* Barra de Progresso de Usuários */}
       <div className="space-y-1">
-        <div className="flex justify-between text-xs text-slate-500 font-medium">
+        <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 font-medium">
           <span>Ocupação da equipe</span>
           <span>{activeUsers.length} / {maxUsers} ativos</span>
         </div>
-        <div className="w-full bg-slate-200 rounded-full h-2">
+        <div className="w-full bg-slate-200 dark:bg-slate-800 rounded-full h-2">
           <div
             className={`h-2 rounded-full transition-all duration-500 ${
               activeUsers.length >= maxUsers ? 'bg-red-500' : 'bg-purple-600'
@@ -235,14 +235,14 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
       {/* Lista de Usuários */}
       {isLoading ? (
         <div className="flex items-center justify-center py-16">
-          <Loader2 className="w-8 h-8 animate-spin text-purple-600" />
+          <Loader2 className="w-8 h-8 animate-spin text-purple-600 dark:text-purple-400" />
         </div>
       ) : users.length === 0 ? (
-        <Card className="border-dashed border-2 border-slate-200">
+        <Card className="bg-white dark:bg-[#0B1120] border-dashed border-2 border-slate-200 dark:border-slate-800">
           <CardContent className="pt-6 text-center py-12">
-            <Users className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-            <p className="font-medium text-slate-700">Nenhum usuário cadastrado</p>
-            <p className="text-xs text-slate-400 mt-1">Adicione o primeiro membro da sua equipe para começar.</p>
+            <Users className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+            <p className="font-medium text-slate-700 dark:text-slate-200">Nenhum usuário cadastrado</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Adicione o primeiro membro da sua equipe para começar.</p>
             <Button onClick={handleOpenAddUser} className="mt-4 gap-2 bg-purple-600 hover:bg-purple-700 text-white">
               <UserPlus className="w-4 h-4" /> Adicionar Primeiro Usuário
             </Button>
@@ -255,8 +255,10 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
             return (
               <Card
                 key={user.userId}
-                className={`bg-white border transition-shadow hover:shadow-md ${
-                  isBlocked ? 'border-red-200 bg-red-50/20 opacity-80' : 'border-slate-200'
+                className={`border transition-shadow hover:shadow-md ${
+                  isBlocked
+                    ? 'bg-red-50/40 dark:bg-red-950/20 border-red-200 dark:border-red-900/50 opacity-85'
+                    : 'bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800'
                 }`}
               >
                 <CardContent className="pt-4 pb-4">
@@ -265,7 +267,7 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
                       <div
                         className={`w-11 h-11 rounded-xl flex items-center justify-center text-white font-bold text-base flex-shrink-0 shadow-sm ${
                           isBlocked
-                            ? 'bg-slate-400'
+                            ? 'bg-slate-400 dark:bg-slate-600'
                             : user.role === 'admin'
                             ? 'bg-gradient-to-br from-red-500 to-rose-600'
                             : 'bg-gradient-to-br from-purple-500 to-indigo-600'
@@ -275,21 +277,21 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-semibold text-slate-900 text-sm truncate">{user.name}</p>
+                          <p className="font-semibold text-slate-900 dark:text-slate-100 text-sm truncate">{user.name}</p>
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${ROLE_COLORS[user.role] ?? ROLE_COLORS.viewer}`}>
                             {ROLE_LABELS[user.role] ?? user.role}
                           </span>
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${
                               isBlocked
-                                ? 'bg-red-100 text-red-700 border-red-200'
-                                : 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                ? 'bg-red-100 text-red-700 border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-900/60'
+                                : 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900/60'
                             }`}
                           >
                             {isBlocked ? 'Inativo / Bloqueado' : 'Ativo'}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500 truncate mt-0.5">{user.email}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">{user.email}</p>
 
                         {/* Badges de permissões efetivas (Empresa ∩ Usuário) */}
                         {(() => {
@@ -323,7 +325,7 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 gap-1.5 text-xs text-blue-700 border-blue-200 hover:bg-blue-50"
+                        className="h-8 gap-1.5 text-xs text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-blue-950/60"
                         title="Editar usuário completo"
                         onClick={() => {
                           setEditingUser({ ...user });
@@ -334,7 +336,7 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-8 w-8 p-0 text-red-500 hover:text-red-700 hover:bg-red-50"
+                        className="h-8 w-8 p-0 text-red-500 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/60"
                         title="Excluir usuário"
                         onClick={() => handleDeleteUser(user)}
                       >

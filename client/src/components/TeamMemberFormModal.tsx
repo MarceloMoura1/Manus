@@ -98,26 +98,26 @@ const PERMISSION_GROUPS: Array<{
   {
     id: "operacao",
     title: "Geral & Atendimento",
-    titleColorClass: "text-cyan-400",
-    activeCardClass: "border-cyan-500/50 bg-cyan-950/35 text-slate-100",
+    titleColorClass: "text-cyan-700 dark:text-cyan-400",
+    activeCardClass: "border-cyan-300 dark:border-cyan-500/50 bg-cyan-50 dark:bg-cyan-950/35 text-slate-900 dark:text-slate-100",
   },
   {
     id: "delivery",
     title: "Delivery & Motoboy",
-    titleColorClass: "text-amber-400",
-    activeCardClass: "border-amber-500/50 bg-amber-950/35 text-slate-100",
+    titleColorClass: "text-amber-700 dark:text-amber-400",
+    activeCardClass: "border-amber-300 dark:border-amber-500/50 bg-amber-50 dark:bg-amber-950/35 text-slate-900 dark:text-slate-100",
   },
   {
     id: "crm",
     title: "CRM",
-    titleColorClass: "text-purple-400",
-    activeCardClass: "border-purple-500/50 bg-purple-950/35 text-slate-100",
+    titleColorClass: "text-purple-700 dark:text-purple-400",
+    activeCardClass: "border-purple-300 dark:border-purple-500/50 bg-purple-50 dark:bg-purple-950/35 text-slate-900 dark:text-slate-100",
   },
   {
     id: "erp",
     title: "ERP",
-    titleColorClass: "text-emerald-400",
-    activeCardClass: "border-emerald-500/50 bg-emerald-950/35 text-slate-100",
+    titleColorClass: "text-emerald-700 dark:text-emerald-400",
+    activeCardClass: "border-emerald-300 dark:border-emerald-500/50 bg-emerald-50 dark:bg-emerald-950/35 text-slate-900 dark:text-slate-100",
   },
 ];
 
@@ -295,23 +295,23 @@ export function TeamMemberFormModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col bg-[#0B1120] border border-slate-800 text-slate-100 shadow-2xl p-0 overflow-hidden">
+      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-2xl p-0 overflow-hidden">
         <form autoComplete="off" onSubmit={handleFormSubmit} className="flex flex-col max-h-[90vh]">
           {/* Anti-autofill traps for Chromium */}
           <input type="text" name="fake_admin_email" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" autoComplete="off" />
           <input type="password" name="fake_admin_pass" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" autoComplete="off" />
 
           {/* Header */}
-          <DialogHeader className="px-6 pt-6 pb-4 border-b border-slate-800 shrink-0">
-            <DialogTitle className="flex items-center gap-2.5 text-base font-bold text-slate-100">
+          <DialogHeader className="px-6 pt-6 pb-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+            <DialogTitle className="flex items-center gap-2.5 text-base font-bold text-slate-900 dark:text-slate-100">
               {mode === "create" ? (
                 role === "motoboy" ? (
-                  <Bike className="w-5 h-5 text-emerald-400" />
+                  <Bike className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                 ) : (
-                  <UserPlus className="w-5 h-5 text-blue-400" />
+                  <UserPlus className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                 )
               ) : (
-                <Edit2 className="w-5 h-5 text-blue-400" />
+                <Edit2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
               )}
               {mode === "create"
                 ? role === "motoboy"
@@ -319,7 +319,7 @@ export function TeamMemberFormModal({
                   : "Cadastrar Novo Operador"
                 : `Editar Operador — ${initialData?.name ?? ""}`}
             </DialogTitle>
-            <DialogDescription className="text-xs text-slate-400">
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
               {mode === "create"
                 ? "Configure os dados de acesso e escolha exatamente quais módulos contratados pela empresa este membro poderá usar."
                 : "Atualize dados, cargo, status, senha opcional e permissões individuais sincronizadas com os módulos da empresa."}
@@ -331,7 +331,7 @@ export function TeamMemberFormModal({
             {/* Nome + E-mail */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                   Nome Completo *
                 </label>
                 <Input
@@ -340,12 +340,12 @@ export function TeamMemberFormModal({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Ex: Carlos Silva"
-                  className="bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500 focus-visible:ring-blue-500"
+                  className="bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus-visible:ring-blue-500"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                   E-mail de Acesso *
                 </label>
                 <Input
@@ -357,7 +357,7 @@ export function TeamMemberFormModal({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="operador@empresa.com.br"
-                  className="bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500 focus-visible:ring-blue-500"
+                  className="bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus-visible:ring-blue-500"
                 />
               </div>
             </div>
@@ -365,19 +365,19 @@ export function TeamMemberFormModal({
             {/* Cargo / Perfil de Acesso + Status (ou Telefone) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                   Cargo / Perfil de Acesso
                 </label>
                 <Select value={role} onValueChange={(v) => handleRoleChange(v as TeamMemberRoleOption)}>
-                  <SelectTrigger className="w-full bg-slate-900 border-slate-700 text-slate-100 hover:border-slate-600 focus:ring-blue-500">
+                  <SelectTrigger className="w-full bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 hover:border-slate-400 dark:hover:border-slate-600 focus:ring-blue-500">
                     <SelectValue placeholder="Selecione o perfil" />
                   </SelectTrigger>
-                  <SelectContent className="bg-slate-900 border border-slate-700 text-slate-100 shadow-2xl z-[100]">
+                  <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 shadow-2xl z-[100]">
                     {availableRoleOptions.map((opt) => (
                       <SelectItem
                         key={opt.value}
                         value={opt.value}
-                        className="text-slate-100 focus:bg-slate-800 focus:text-white cursor-pointer"
+                        className="text-slate-900 dark:text-slate-100 focus:bg-slate-100 dark:focus:bg-slate-800 focus:text-slate-950 dark:focus:text-white cursor-pointer"
                       >
                         {opt.label}
                       </SelectItem>
@@ -388,23 +388,23 @@ export function TeamMemberFormModal({
 
               {mode === "edit" ? (
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     Status
                   </label>
                   <Select value={status} onValueChange={(v) => setStatus(v as TeamMemberStatusOption)}>
-                    <SelectTrigger className="w-full bg-slate-900 border-slate-700 text-slate-100 hover:border-slate-600 focus:ring-blue-500">
+                    <SelectTrigger className="w-full bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 hover:border-slate-400 dark:hover:border-slate-600 focus:ring-blue-500">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent className="bg-slate-900 border border-slate-700 text-slate-100 shadow-2xl z-[100]">
+                    <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 shadow-2xl z-[100]">
                       <SelectItem
                         value="active"
-                        className="text-slate-100 focus:bg-slate-800 focus:text-white cursor-pointer"
+                        className="text-slate-900 dark:text-slate-100 focus:bg-slate-100 dark:focus:bg-slate-800 focus:text-slate-950 dark:focus:text-white cursor-pointer"
                       >
                         Ativo
                       </SelectItem>
                       <SelectItem
                         value="blocked"
-                        className="text-slate-100 focus:bg-slate-800 focus:text-white cursor-pointer"
+                        className="text-slate-900 dark:text-slate-100 focus:bg-slate-100 dark:focus:bg-slate-800 focus:text-slate-950 dark:focus:text-white cursor-pointer"
                       >
                         Inativo / Bloqueado
                       </SelectItem>
@@ -413,7 +413,7 @@ export function TeamMemberFormModal({
                 </div>
               ) : showPhoneField ? (
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     Telefone (Opcional)
                   </label>
                   <Input
@@ -423,28 +423,28 @@ export function TeamMemberFormModal({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="(41) 99999-0000"
-                    className="bg-slate-900 border-slate-700 text-slate-100 placeholder:text-slate-500 focus-visible:ring-blue-500"
+                    className="bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus-visible:ring-blue-500"
                   />
                 </div>
               ) : (
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     Status Inicial
                   </label>
                   <Select value={status} onValueChange={(v) => setStatus(v as TeamMemberStatusOption)}>
-                    <SelectTrigger className="w-full bg-slate-900 border-slate-700 text-slate-100 hover:border-slate-600 focus:ring-blue-500">
+                    <SelectTrigger className="w-full bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 hover:border-slate-400 dark:hover:border-slate-600 focus:ring-blue-500">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent className="bg-slate-900 border border-slate-700 text-slate-100 shadow-2xl z-[100]">
+                    <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 shadow-2xl z-[100]">
                       <SelectItem
                         value="active"
-                        className="text-slate-100 focus:bg-slate-800 focus:text-white cursor-pointer"
+                        className="text-slate-900 dark:text-slate-100 focus:bg-slate-100 dark:focus:bg-slate-800 focus:text-slate-950 dark:focus:text-white cursor-pointer"
                       >
                         Ativo
                       </SelectItem>
                       <SelectItem
                         value="blocked"
-                        className="text-slate-100 focus:bg-slate-800 focus:text-white cursor-pointer"
+                        className="text-slate-900 dark:text-slate-100 focus:bg-slate-100 dark:focus:bg-slate-800 focus:text-slate-950 dark:focus:text-white cursor-pointer"
                       >
                         Inativo / Bloqueado
                       </SelectItem>
@@ -455,20 +455,20 @@ export function TeamMemberFormModal({
             </div>
 
             {role === "motoboy" && (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-300">
+              <div className="rounded-xl border border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/30 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
                 Acesso mobile exclusivo de entregador: Minhas Entregas (GPS + Waze/Maps + Código 4D) e Extrato de Ganhos.
               </div>
             )}
 
             {/* Senha */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 space-y-2">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                  <Key className="w-3.5 h-3.5 text-amber-400" />
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                  <Key className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
                   {mode === "create" ? "Senha Provisória *" : "Redefinir Senha (Opcional)"}
                 </label>
                 {mode === "edit" && (
-                  <span className="text-[11px] text-slate-400">Deixe em branco para manter a atual</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Deixe em branco para manter a atual</span>
                 )}
               </div>
               <div className="relative">
@@ -480,12 +480,12 @@ export function TeamMemberFormModal({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={mode === "create" ? "Mínimo 6 caracteres" : "Digite a nova senha (mínimo 6 caracteres)"}
-                  className="pr-10 bg-slate-950 border-slate-700 text-slate-100 placeholder:text-slate-500 focus-visible:ring-blue-500"
+                  className="pr-10 bg-white dark:bg-slate-950 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus-visible:ring-blue-500"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                   tabIndex={-1}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -494,19 +494,19 @@ export function TeamMemberFormModal({
             </div>
 
             {/* Matriz Granular de Permissões (Empresa ∩ Usuário) */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
                 <div>
                   <div className="flex items-center gap-2">
-                    <Shield className="w-4 h-4 text-cyan-400" />
-                    <span className="text-xs font-bold text-slate-100 uppercase tracking-wider">
+                    <Shield className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase tracking-wider">
                       Permissões de Acesso
                     </span>
-                    <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300">
+                    <span className="rounded-full border border-cyan-300 dark:border-cyan-500/30 bg-cyan-50 dark:bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
                       {effectiveSelected.length} de {normalizedCompanyModules.length} módulos liberados
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-400 mt-1">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                     Exibindo apenas os módulos contratados pela empresa. Ajuste livremente antes de salvar.
                   </p>
                 </div>
@@ -516,7 +516,7 @@ export function TeamMemberFormModal({
                     type="button"
                     onClick={() => setSelectedModules([...normalizedCompanyModules])}
                     disabled={normalizedCompanyModules.length === 0 || isSubmitting}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-900/50 disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 disabled:opacity-40 cursor-pointer"
                   >
                     <Check className="w-3 h-3" />
                     Marcar Todos
@@ -525,7 +525,7 @@ export function TeamMemberFormModal({
                     type="button"
                     onClick={() => setSelectedModules([])}
                     disabled={isSubmitting}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-700 hover:text-red-300 disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-red-600 dark:hover:text-red-300 disabled:opacity-40 cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                     Desmarcar Tudo
@@ -534,7 +534,7 @@ export function TeamMemberFormModal({
               </div>
 
               {visibleGroups.length === 0 ? (
-                <p className="text-xs text-slate-400 text-center py-4">
+                <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">
                   Nenhum módulo contratado encontrado para esta empresa.
                 </p>
               ) : (
@@ -554,7 +554,7 @@ export function TeamMemberFormModal({
                             type="button"
                             onClick={() => toggleGroup(groupKeys, !allChecked)}
                             disabled={isSubmitting}
-                            className="text-[11px] text-slate-400 hover:text-slate-100 transition cursor-pointer"
+                            className="text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition cursor-pointer"
                           >
                             {allChecked ? "Desmarcar grupo" : "Marcar grupo"}
                           </button>
@@ -570,7 +570,7 @@ export function TeamMemberFormModal({
                                   "flex items-start gap-2.5 rounded-lg border p-2.5 text-xs transition cursor-pointer",
                                   checked
                                     ? group.activeCardClass
-                                    : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:bg-slate-900",
+                                    : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900",
                                 )}
                               >
                                 <input
@@ -578,11 +578,11 @@ export function TeamMemberFormModal({
                                   checked={checked}
                                   disabled={isSubmitting}
                                   onChange={() => toggleModule(mod.key)}
-                                  className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-blue-500/40"
+                                  className="mt-0.5 h-4 w-4 rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500/40"
                                 />
                                 <div className="min-w-0 flex-1">
                                   <span className="block font-semibold truncate">{mod.label}</span>
-                                  <span className="block text-[10px] text-slate-400 truncate mt-0.5">
+                                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                     {mod.description}
                                   </span>
                                 </div>
@@ -596,14 +596,14 @@ export function TeamMemberFormModal({
                 </div>
               )}
 
-              <p className="text-[11px] text-slate-400 pt-1">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
                 Home, Configurações, Ajuda e Notificações permanecem acessíveis por padrão para todos os usuários ativos.
               </p>
             </div>
           </div>
 
           {/* Footer */}
-          <DialogFooter className="px-6 py-4 border-t border-slate-800 bg-[#0B1120] flex flex-col sm:flex-row items-center justify-between gap-2 shrink-0">
+          <DialogFooter className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex flex-col sm:flex-row items-center justify-between gap-2 shrink-0">
             <div className="w-full sm:w-auto">
               {mode === "edit" && onDelete && (
                 <Button
@@ -612,7 +612,7 @@ export function TeamMemberFormModal({
                   size="sm"
                   onClick={onDelete}
                   disabled={isDeleting || isSubmitting}
-                  className="w-full sm:w-auto gap-1.5 bg-red-600/90 hover:bg-red-600 text-white cursor-pointer"
+                  className="w-full sm:w-auto gap-1.5 bg-red-600 hover:bg-red-700 text-white cursor-pointer"
                 >
                   {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                   Excluir Usuário
@@ -626,7 +626,7 @@ export function TeamMemberFormModal({
                 size="sm"
                 onClick={() => onOpenChange(false)}
                 disabled={isSubmitting}
-                className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
+                className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 cursor-pointer"
               >
                 Cancelar
               </Button>

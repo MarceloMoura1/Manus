@@ -61,10 +61,10 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 const ROLE_COLORS: Record<string, string> = {
-  admin: 'bg-red-100 text-red-700 border-red-200',
-  manager: 'bg-purple-100 text-purple-700 border-purple-200',
-  agent: 'bg-blue-100 text-blue-700 border-blue-200',
-  viewer: 'bg-gray-100 text-gray-700 border-gray-200',
+  admin: 'bg-red-100 text-red-700 border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-900/60',
+  manager: 'bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/60 dark:text-purple-300 dark:border-purple-900/60',
+  agent: 'bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-900/60',
+  viewer: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
 };
 
 // ─── Color presets para status ────────────────────────────────────────────────
@@ -82,33 +82,38 @@ function StatusSwitch({ checked, onCheckedChange, label, description, icon: Icon
   icon?: React.ElementType;
 }) {
   return (
-    <div className={`p-4 rounded-xl border-2 transition-all duration-300 ${
-      checked ? 'bg-gradient-to-r from-green-50 to-emerald-50 border-green-300 shadow-md shadow-green-100' : 'bg-gradient-to-r from-red-50 to-rose-50 border-red-300 shadow-md shadow-red-100'
+    <div className={`p-4 rounded-xl border transition-all duration-300 ${
+      checked
+        ? 'bg-emerald-50/80 border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-800/70'
+        : 'bg-red-50/70 border-red-200 dark:bg-red-950/25 dark:border-red-900/60'
     }`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3 flex-1">
           {Icon && (
             <div className={`p-2.5 rounded-lg transition-all duration-300 ${
-              checked ? 'bg-gradient-to-br from-green-100 to-emerald-100 scale-110' : 'bg-gradient-to-br from-red-100 to-rose-100'
+              checked
+                ? 'bg-emerald-100 dark:bg-emerald-900/50'
+                : 'bg-red-100 dark:bg-red-900/50'
             }`}>
               <Icon className={`w-5 h-5 transition-colors duration-300 ${
-                checked ? 'text-green-600' : 'text-red-600'
+                checked ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
               }`} />
             </div>
           )}
           <div>
-            <p className="font-semibold text-slate-900 text-sm">{label}</p>
-            {description && <p className="text-xs text-slate-500 mt-0.5">{description}</p>}
+            <p className="font-semibold text-slate-900 dark:text-slate-100 text-sm">{label}</p>
+            {description && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{description}</p>}
           </div>
         </div>
         <button
+          type="button"
           onClick={() => onCheckedChange(!checked)}
-          className={`relative inline-flex h-8 w-16 items-center rounded-full transition-all duration-300 flex-shrink-0 ml-4 focus:outline-none focus:ring-2 focus:ring-offset-2 ${
-            checked ? 'bg-gradient-to-r from-green-500 to-emerald-500 shadow-lg shadow-green-400/50 focus:ring-green-400' : 'bg-gradient-to-r from-red-500 to-rose-500 shadow-lg shadow-red-400/50 focus:ring-red-400'
+          className={`relative inline-flex h-8 w-16 items-center rounded-full transition-all duration-300 flex-shrink-0 ml-4 focus:outline-none focus:ring-2 focus:ring-offset-2 dark:focus:ring-offset-slate-950 ${
+            checked ? 'bg-gradient-to-r from-green-500 to-emerald-500 shadow-md shadow-green-500/30 focus:ring-green-400' : 'bg-gradient-to-r from-red-500 to-rose-500 shadow-md shadow-red-500/30 focus:ring-red-400'
           }`}
         >
           <span
-            className={`inline-block h-6 w-6 transform rounded-full bg-white shadow-lg transition-all duration-300 ${
+            className={`inline-block h-6 w-6 transform rounded-full bg-white dark:bg-slate-100 shadow-lg transition-all duration-300 ${
               checked ? 'translate-x-9' : 'translate-x-1'
             }`}
           />
@@ -127,11 +132,11 @@ function StatusSwitch({ checked, onCheckedChange, label, description, icon: Icon
 // ─── Componente: Banner de acesso restrito ────────────────────────────────────
 function AdminOnlyBanner() {
   return (
-    <div className="flex items-center gap-3 p-4 bg-amber-50 border border-amber-200 rounded-xl mb-4">
-      <Shield className="w-5 h-5 text-amber-600 flex-shrink-0" />
+    <div className="flex items-center gap-3 p-4 bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/60 rounded-xl mb-4">
+      <Shield className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0" />
       <div>
-        <p className="text-sm font-semibold text-amber-800">Acesso restrito a Administradores</p>
-        <p className="text-xs text-amber-600 mt-0.5">Esta seção só está disponível para usuários com cargo de Administrador.</p>
+        <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">Acesso restrito a Administradores</p>
+        <p className="text-xs text-amber-600 dark:text-amber-400 mt-0.5">Esta seção só está disponível para usuários com cargo de Administrador.</p>
       </div>
     </div>
   );
@@ -180,22 +185,25 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
   if (!isAdmin) return (
     <div className="space-y-4">
       <AdminOnlyBanner />
-      <Card className="border-slate-200"><CardContent className="pt-6 text-center text-slate-500 py-12">
-        <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-        <p className="font-medium">Sem permissão de acesso</p>
+      <Card className="bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800"><CardContent className="pt-6 text-center text-slate-500 dark:text-slate-400 py-12">
+        <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+        <p className="font-medium text-slate-800 dark:text-slate-200">Sem permissão de acesso</p>
         <p className="text-sm mt-1">Solicite ao administrador que conceda acesso a esta seção.</p>
       </CardContent></Card>
     </div>
   );
 
+  const settingsCardClass = "bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-sm";
+  const settingsInputClass = "bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus-visible:border-blue-500";
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-3 p-4 bg-blue-50 border border-blue-200 rounded-xl">
-        <Building2 className="w-5 h-5 text-blue-600" />
+      <div className="flex items-center gap-3 p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded-xl">
+        <Building2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
         <div>
-          <p className="text-sm font-semibold text-blue-800">Dados da Empresa</p>
-          <p className="text-xs text-blue-600">Configure as informações básicas da sua empresa na plataforma.</p>
+          <p className="text-sm font-semibold text-blue-800 dark:text-blue-200">Dados da Empresa</p>
+          <p className="text-xs text-blue-600 dark:text-blue-300">Configure as informações básicas da sua empresa na plataforma.</p>
         </div>
       </div>
 
@@ -206,14 +214,15 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Nome da empresa */}
-          <Card className="bg-white border-slate-200 shadow-sm">
+          <Card className={settingsCardClass}>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm flex items-center gap-2">
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-blue-500" /> Nome da Empresa
               </CardTitle>
             </CardHeader>
             <CardContent>
               <Input
+                className={settingsInputClass}
                 placeholder="Ex: Minha Empresa Ltda"
                 value={form.companyName}
                 onChange={(e) => setForm(p => ({ ...p, companyName: e.target.value }))}
@@ -222,14 +231,15 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
           </Card>
 
           {/* E-mail */}
-          <Card className="bg-white border-slate-200 shadow-sm">
+          <Card className={settingsCardClass}>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm flex items-center gap-2">
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Mail className="w-4 h-4 text-green-500" /> E-mail Principal
               </CardTitle>
             </CardHeader>
             <CardContent>
               <Input
+                className={settingsInputClass}
                 type="email"
                 placeholder="contato@empresa.com"
                 value={form.email}
@@ -239,14 +249,15 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
           </Card>
 
           {/* Telefone */}
-          <Card className="bg-white border-slate-200 shadow-sm">
+          <Card className={settingsCardClass}>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm flex items-center gap-2">
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Phone className="w-4 h-4 text-purple-500" /> Telefone
               </CardTitle>
             </CardHeader>
             <CardContent>
               <Input
+                className={settingsInputClass}
                 placeholder="+55 41 3333-3333"
                 value={form.phone}
                 onChange={(e) => setForm(p => ({ ...p, phone: e.target.value }))}
@@ -255,14 +266,15 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
           </Card>
 
           {/* WhatsApp */}
-          <Card className="bg-white border-slate-200 shadow-sm">
+          <Card className={settingsCardClass}>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm flex items-center gap-2">
-                <MessageSquare className="w-4 h-4 text-green-600" /> WhatsApp Principal
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-green-600 dark:text-green-400" /> WhatsApp Principal
               </CardTitle>
             </CardHeader>
             <CardContent>
               <Input
+                className={settingsInputClass}
                 placeholder="+55 41 99999-9999"
                 value={form.whatsapp}
                 onChange={(e) => setForm(p => ({ ...p, whatsapp: e.target.value }))}
@@ -271,14 +283,15 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
           </Card>
 
           {/* Endereço */}
-          <Card className="bg-white border-slate-200 shadow-sm md:col-span-2">
+          <Card className={`${settingsCardClass} md:col-span-2`}>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm flex items-center gap-2">
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <MapPin className="w-4 h-4 text-red-500" /> Endereço
               </CardTitle>
             </CardHeader>
             <CardContent>
               <Input
+                className={settingsInputClass}
                 placeholder="Rua, número, bairro, cidade - UF"
                 value={form.address}
                 onChange={(e) => setForm(p => ({ ...p, address: e.target.value }))}
@@ -287,44 +300,46 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
           </Card>
 
           {/* Horário de funcionamento */}
-          <Card className="bg-white border-slate-200 shadow-sm md:col-span-2">
+          <Card className={`${settingsCardClass} md:col-span-2`}>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm flex items-center gap-2">
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Clock className="w-4 h-4 text-orange-500" /> Horário de Funcionamento
               </CardTitle>
             </CardHeader>
             <CardContent>
               <Input
+                className={settingsInputClass}
                 placeholder="Ex: Segunda a Sexta, 08h às 18h"
                 value={form.businessHours}
                 onChange={(e) => setForm(p => ({ ...p, businessHours: e.target.value }))}
               />
-              <p className="text-xs text-slate-500 mt-2">Informe o horário de atendimento da sua empresa.</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">Informe o horário de atendimento da sua empresa.</p>
             </CardContent>
           </Card>
 
           {/* Logo URL */}
-          <Card className="bg-white border-slate-200 shadow-sm md:col-span-2">
+          <Card className={`${settingsCardClass} md:col-span-2`}>
             <CardHeader className="pb-3">
-              <CardTitle className="text-sm flex items-center gap-2">
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Image className="w-4 h-4 text-indigo-500" /> URL do Logotipo
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
               <Input
+                className={settingsInputClass}
                 placeholder="https://exemplo.com/logo.png"
                 value={form.logoUrl}
                 onChange={(e) => setForm(p => ({ ...p, logoUrl: e.target.value }))}
               />
               {form.logoUrl && (
-                <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
+                <div className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-slate-900/70 rounded-lg border border-slate-200 dark:border-slate-800">
                   <img
                     src={form.logoUrl}
                     alt="Logo preview"
                     className="w-12 h-12 object-contain rounded"
                     onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                   />
-                  <p className="text-xs text-slate-500">Pré-visualização do logotipo</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Pré-visualização do logotipo</p>
                 </div>
               )}
             </CardContent>
@@ -393,9 +408,9 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
   if (!isAdmin) return (
     <div className="space-y-4">
       <AdminOnlyBanner />
-      <Card className="border-slate-200"><CardContent className="pt-6 text-center text-slate-500 py-12">
-        <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-        <p className="font-medium">Sem permissão de acesso</p>
+      <Card className="bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800"><CardContent className="pt-6 text-center text-slate-500 dark:text-slate-400 py-12">
+        <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+        <p className="font-medium text-slate-800 dark:text-slate-200">Sem permissão de acesso</p>
       </CardContent></Card>
     </div>
   );
@@ -403,19 +418,19 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
   return (
     <div className="space-y-6">
       {/* Header informativo */}
-      <div className="flex items-center gap-3 p-4 bg-orange-50 border border-orange-200 rounded-xl">
-        <Tag className="w-5 h-5 text-orange-600" />
+      <div className="flex items-center gap-3 p-4 bg-orange-50 dark:bg-orange-950/35 border border-orange-200 dark:border-orange-900/60 rounded-xl">
+        <Tag className="w-5 h-5 text-orange-600 dark:text-orange-400" />
         <div>
-          <p className="text-sm font-semibold text-orange-800">Status Personalizados de Chamados</p>
-          <p className="text-xs text-orange-600">Crie status customizados que aparecerão como cards na página de Chamados, com filtros funcionais.</p>
+          <p className="text-sm font-semibold text-orange-800 dark:text-orange-200">Status Personalizados de Chamados</p>
+          <p className="text-xs text-orange-600 dark:text-orange-300">Crie status customizados que aparecerão como cards na página de Chamados, com filtros funcionais.</p>
         </div>
       </div>
 
       {/* Botão criar */}
       <div className="flex justify-between items-center">
         <div>
-          <h3 className="font-semibold text-slate-800">Status Configurados</h3>
-          <p className="text-xs text-slate-500">{statuses.length} status(es) cadastrado(s)</p>
+          <h3 className="font-semibold text-slate-900 dark:text-slate-100">Status Configurados</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{statuses.length} status(es) cadastrado(s)</p>
         </div>
         <Button
           onClick={() => setShowCreate(true)}
@@ -430,11 +445,11 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
           <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
         </div>
       ) : statuses.length === 0 ? (
-        <Card className="border-dashed border-2 border-slate-200">
+        <Card className="bg-white dark:bg-[#0B1120] border-dashed border-2 border-slate-200 dark:border-slate-800">
           <CardContent className="pt-6 text-center py-12">
-            <Tag className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-            <p className="font-medium text-slate-600">Nenhum status personalizado</p>
-            <p className="text-sm text-slate-400 mt-1">Crie status como "Aguardando Cliente", "Em Análise", "Urgente", etc.</p>
+            <Tag className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+            <p className="font-medium text-slate-700 dark:text-slate-200">Nenhum status personalizado</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">Crie status como "Aguardando Cliente", "Em Análise", "Urgente", etc.</p>
             <Button onClick={() => setShowCreate(true)} className="mt-4 gap-2" variant="outline">
               <Plus className="w-4 h-4" /> Criar primeiro status
             </Button>
@@ -443,39 +458,39 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {statuses.map((status) => (
-            <Card key={status.statusId} className="bg-white border-slate-200 shadow-sm hover:shadow-md transition-shadow">
+            <Card key={status.statusId} className="bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-shadow">
               <CardContent className="pt-4 pb-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <div
-                      className="w-4 h-4 rounded-full border-2 border-white shadow-sm flex-shrink-0"
+                      className="w-4 h-4 rounded-full border-2 border-white dark:border-slate-800 shadow-sm flex-shrink-0"
                       style={{ backgroundColor: status.color }}
                     />
                     <div>
-                      <p className="font-semibold text-slate-800 text-sm">{status.name}</p>
-                      <p className="text-xs text-slate-400 font-mono">{status.color}</p>
+                      <p className="font-semibold text-slate-900 dark:text-slate-100 text-sm">{status.name}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">{status.color}</p>
                     </div>
                   </div>
                   <div className="flex gap-1">
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-7 w-7 p-0 hover:bg-blue-50"
+                      className="h-7 w-7 p-0 hover:bg-blue-50 dark:hover:bg-blue-950/60"
                       onClick={() => setEditingStatus({ statusId: status.statusId, name: status.name, color: status.color })}
                     >
-                      <Edit2 className="w-3 h-3 text-blue-500" />
+                      <Edit2 className="w-3 h-3 text-blue-500 dark:text-blue-400" />
                     </Button>
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-7 w-7 p-0 hover:bg-red-50"
+                      className="h-7 w-7 p-0 hover:bg-red-50 dark:hover:bg-red-950/60"
                       onClick={() => {
                         if (confirm(`Remover o status "${status.name}"?`)) {
                           deleteMutation.mutate({ clientId, userRole, statusId: status.statusId });
                         }
                       }}
                     >
-                      <Trash2 className="w-3 h-3 text-red-500" />
+                      <Trash2 className="w-3 h-3 text-red-500 dark:text-red-400" />
                     </Button>
                   </div>
                 </div>
@@ -495,9 +510,9 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
       )}
 
       {/* Exemplos sugeridos */}
-      <Card className="border-slate-200 bg-slate-50">
+      <Card className="border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1120]">
         <CardHeader className="pb-2">
-          <CardTitle className="text-sm text-slate-600 flex items-center gap-2">
+          <CardTitle className="text-sm text-slate-700 dark:text-slate-300 flex items-center gap-2">
             <Info className="w-4 h-4" /> Exemplos de status
           </CardTitle>
         </CardHeader>
@@ -520,22 +535,23 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
               </button>
             ))}
           </div>
-          <p className="text-xs text-slate-400 mt-2">Clique para usar como base para um novo status.</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">Clique para usar como base para um novo status.</p>
         </CardContent>
       </Card>
 
       {/* Dialog: Criar status */}
       <Dialog open={showCreate} onOpenChange={setShowCreate}>
-        <DialogContent className="sm:max-w-md bg-white border-2 border-black">
+        <DialogContent className="sm:max-w-md bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
+            <DialogTitle className="flex items-center gap-2 text-slate-900 dark:text-slate-100">
               <Tag className="w-5 h-5 text-orange-500" /> Novo Status de Chamado
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <label className="text-sm font-medium">Nome do Status</label>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Nome do Status</label>
               <Input
+                className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                 placeholder="Ex: Aguardando Cliente"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
@@ -543,18 +559,18 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
               />
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-medium">Cor</label>
+              <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Cor</label>
               <div className="flex items-center gap-3">
                 <input
                   type="color"
                   value={newColor}
                   onChange={(e) => setNewColor(e.target.value)}
-                  className="w-10 h-10 rounded cursor-pointer border border-slate-200"
+                  className="w-10 h-10 rounded cursor-pointer border border-slate-300 dark:border-slate-700 bg-transparent"
                 />
                 <Input
                   value={newColor}
                   onChange={(e) => setNewColor(e.target.value)}
-                  className="font-mono text-sm"
+                  className="font-mono text-sm bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                   maxLength={7}
                 />
               </div>
@@ -562,16 +578,17 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
                 {STATUS_COLOR_PRESETS.map((c) => (
                   <button
                     key={c}
-                    className="w-7 h-7 rounded-full border-2 transition-transform hover:scale-110"
-                    style={{ backgroundColor: c, borderColor: newColor === c ? '#1e293b' : 'transparent' }}
+                    type="button"
+                    className={`w-7 h-7 rounded-full border-2 transition-transform hover:scale-110 ${newColor === c ? 'border-slate-900 dark:border-white scale-110' : 'border-transparent'}`}
+                    style={{ backgroundColor: c }}
                     onClick={() => setNewColor(c)}
                   />
                 ))}
               </div>
             </div>
             {/* Preview */}
-            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-              <p className="text-xs text-slate-500 mb-2">Pré-visualização:</p>
+            <div className="p-3 bg-slate-50 dark:bg-slate-900/70 rounded-lg border border-slate-200 dark:border-slate-800">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">Pré-visualização:</p>
               <span
                 className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium text-white"
                 style={{ backgroundColor: newColor }}
@@ -581,7 +598,13 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreate(false)}>Cancelar</Button>
+            <Button
+              variant="outline"
+              onClick={() => setShowCreate(false)}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700"
+            >
+              Cancelar
+            </Button>
             <Button
               onClick={() => {
                 if (!newName.trim()) { toast.error('Informe o nome do status.'); return; }
@@ -599,50 +622,52 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
 
       {/* Dialog: Editar status */}
       <Dialog open={!!editingStatus} onOpenChange={() => setEditingStatus(null)}>
-        <DialogContent className="sm:max-w-md bg-white border-2 border-black">
+        <DialogContent className="sm:max-w-md bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
+            <DialogTitle className="flex items-center gap-2 text-slate-900 dark:text-slate-100">
               <Edit2 className="w-5 h-5 text-blue-500" /> Editar Status
             </DialogTitle>
           </DialogHeader>
           {editingStatus && (
             <div className="space-y-4 py-2">
               <div className="space-y-2">
-                <label className="text-sm font-medium">Nome do Status</label>
+                <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Nome do Status</label>
                 <Input
+                  className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                   value={editingStatus.name}
                   onChange={(e) => setEditingStatus(p => p ? { ...p, name: e.target.value } : null)}
                   maxLength={120}
                 />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium">Cor</label>
+                <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Cor</label>
                 <div className="flex items-center gap-3">
                   <input
                     type="color"
                     value={editingStatus.color}
                     onChange={(e) => setEditingStatus(p => p ? { ...p, color: e.target.value } : null)}
-                    className="w-10 h-10 rounded cursor-pointer border border-slate-200"
+                    className="w-10 h-10 rounded cursor-pointer border border-slate-300 dark:border-slate-700 bg-transparent"
                   />
                   <Input
                     value={editingStatus.color}
                     onChange={(e) => setEditingStatus(p => p ? { ...p, color: e.target.value } : null)}
-                    className="font-mono text-sm"
+                    className="font-mono text-sm bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div className="flex flex-wrap gap-2 mt-2">
                   {STATUS_COLOR_PRESETS.map((c) => (
                     <button
                       key={c}
-                      className="w-7 h-7 rounded-full border-2 transition-transform hover:scale-110"
-                      style={{ backgroundColor: c, borderColor: editingStatus.color === c ? '#1e293b' : 'transparent' }}
+                      type="button"
+                      className={`w-7 h-7 rounded-full border-2 transition-transform hover:scale-110 ${editingStatus.color === c ? 'border-slate-900 dark:border-white scale-110' : 'border-transparent'}`}
+                      style={{ backgroundColor: c }}
                       onClick={() => setEditingStatus(p => p ? { ...p, color: c } : null)}
                     />
                   ))}
                 </div>
               </div>
-              <div className="p-3 bg-slate-50 rounded-lg border border-slate-200">
-                <p className="text-xs text-slate-500 mb-2">Pré-visualização:</p>
+              <div className="p-3 bg-slate-50 dark:bg-slate-900/70 rounded-lg border border-slate-200 dark:border-slate-800">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">Pré-visualização:</p>
                 <span
                   className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium text-white"
                   style={{ backgroundColor: editingStatus.color }}
@@ -653,7 +678,13 @@ function TabChamados({ clientId, userRole }: { clientId: string; userRole: strin
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setEditingStatus(null)}>Cancelar</Button>
+            <Button
+              variant="outline"
+              onClick={() => setEditingStatus(null)}
+              className="bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700"
+            >
+              Cancelar
+            </Button>
             <Button
               onClick={() => {
                 if (!editingStatus) return;
@@ -728,35 +759,35 @@ function TabBackup({ clientId, userRole }: { clientId: string; userRole: string 
   if (!isAdmin) return (
     <div className="space-y-4">
       <AdminOnlyBanner />
-      <Card className="border-slate-200"><CardContent className="pt-6 text-center text-slate-500 py-12">
-        <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-        <p className="font-medium">Sem permissão de acesso</p>
+      <Card className="bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800"><CardContent className="pt-6 text-center text-slate-500 dark:text-slate-400 py-12">
+        <Lock className="w-12 h-12 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+        <p className="font-medium text-slate-800 dark:text-slate-200">Sem permissão de acesso</p>
       </CardContent></Card>
     </div>
   );
 
   const statItems = [
-    { label: 'Clientes', value: stats?.customers ?? 0, icon: Users, color: 'text-blue-600', bg: 'bg-blue-50' },
-    { label: 'Chamados', value: stats?.chamados ?? 0, icon: Bell, color: 'text-orange-600', bg: 'bg-orange-50' },
-    { label: 'Conversas', value: stats?.conversations ?? 0, icon: MessageSquare, color: 'text-green-600', bg: 'bg-green-50' },
-    { label: 'Scripts Bot', value: stats?.botScripts ?? 0, icon: Settings2, color: 'text-purple-600', bg: 'bg-purple-50' },
-    { label: 'CRM', value: stats?.crmClients ?? 0, icon: Database, color: 'text-teal-600', bg: 'bg-teal-50' },
+    { label: 'Clientes', value: stats?.customers ?? 0, icon: Users, color: 'text-blue-600 dark:text-blue-400', bg: 'bg-blue-50 dark:bg-blue-950/50' },
+    { label: 'Chamados', value: stats?.chamados ?? 0, icon: Bell, color: 'text-orange-600 dark:text-orange-400', bg: 'bg-orange-50 dark:bg-orange-950/50' },
+    { label: 'Conversas', value: stats?.conversations ?? 0, icon: MessageSquare, color: 'text-green-600 dark:text-green-400', bg: 'bg-green-50 dark:bg-green-950/50' },
+    { label: 'Scripts Bot', value: stats?.botScripts ?? 0, icon: Settings2, color: 'text-purple-600 dark:text-purple-400', bg: 'bg-purple-50 dark:bg-purple-950/50' },
+    { label: 'CRM', value: stats?.crmClients ?? 0, icon: Database, color: 'text-teal-600 dark:text-teal-400', bg: 'bg-teal-50 dark:bg-teal-950/50' },
   ];
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-3 p-4 bg-teal-50 border border-teal-200 rounded-xl">
-        <Database className="w-5 h-5 text-teal-600" />
+      <div className="flex items-center gap-3 p-4 bg-teal-50 dark:bg-teal-950/35 border border-teal-200 dark:border-teal-900/60 rounded-xl">
+        <Database className="w-5 h-5 text-teal-600 dark:text-teal-400" />
         <div>
-          <p className="text-sm font-semibold text-teal-800">Backup e Exportação de Dados</p>
-          <p className="text-xs text-teal-600">Exporte seus dados em formato JSON para backup ou migração.</p>
+          <p className="text-sm font-semibold text-teal-800 dark:text-teal-200">Backup e Exportação de Dados</p>
+          <p className="text-xs text-teal-600 dark:text-teal-300">Exporte seus dados em formato JSON para backup ou migração.</p>
         </div>
       </div>
 
       {/* Estatísticas de dados */}
       <div>
-        <h3 className="font-semibold text-slate-800 mb-3">Resumo dos Dados</h3>
+        <h3 className="font-semibold text-slate-900 dark:text-slate-100 mb-3">Resumo dos Dados</h3>
         {statsLoading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="w-6 h-6 animate-spin text-teal-500" />
@@ -764,13 +795,13 @@ function TabBackup({ clientId, userRole }: { clientId: string; userRole: string 
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {statItems.map((item) => (
-              <Card key={item.label} className="bg-white border-slate-200 shadow-sm">
+              <Card key={item.label} className="bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 shadow-sm">
                 <CardContent className="pt-4 pb-4">
                   <div className={`w-8 h-8 rounded-lg ${item.bg} flex items-center justify-center mb-2`}>
                     <item.icon className={`w-4 h-4 ${item.color}`} />
                   </div>
-                  <p className="text-2xl font-bold text-slate-800">{item.value.toLocaleString()}</p>
-                  <p className="text-xs text-slate-500">{item.label}</p>
+                  <p className="text-2xl font-bold text-slate-900 dark:text-slate-100">{item.value.toLocaleString()}</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">{item.label}</p>
                 </CardContent>
               </Card>
             ))}
@@ -779,12 +810,12 @@ function TabBackup({ clientId, userRole }: { clientId: string; userRole: string 
       </div>
 
       {/* Exportação de dados */}
-        <Card className="bg-white border-slate-200 shadow-sm">
+      <Card className="bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 shadow-sm">
         <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Download className="w-5 h-5 text-teal-600" /> Exportar Dados
+          <CardTitle className="text-base text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Download className="w-5 h-5 text-teal-600 dark:text-teal-400" /> Exportar Dados
           </CardTitle>
-          <CardDescription>Selecione quais dados deseja incluir no backup</CardDescription>
+          <CardDescription className="text-slate-500 dark:text-slate-400">Selecione quais dados deseja incluir no backup</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -799,7 +830,9 @@ function TabBackup({ clientId, userRole }: { clientId: string; userRole: string 
                 <label
                   key={item.key}
                   className={`flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                    checked ? 'bg-teal-50 border-teal-200' : 'bg-white border-slate-200 hover:bg-slate-50'
+                    checked
+                      ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800'
+                      : 'bg-white dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70'
                   }`}
                 >
                   <Checkbox
@@ -807,19 +840,19 @@ function TabBackup({ clientId, userRole }: { clientId: string; userRole: string 
                     onCheckedChange={(v) => setExportOptions(p => ({ ...p, [item.key]: !!v }))}
                   />
                   <div className="flex items-center gap-2 flex-1">
-                    <item.icon className={`w-4 h-4 ${checked ? 'text-teal-600' : 'text-slate-400'}`} />
-                    <span className="text-sm font-medium text-slate-700">{item.label}</span>
+                    <item.icon className={`w-4 h-4 ${checked ? 'text-teal-600 dark:text-teal-400' : 'text-slate-400 dark:text-slate-500'}`} />
+                    <span className="text-sm font-medium text-slate-700 dark:text-slate-200">{item.label}</span>
                   </div>
                   {item.count !== undefined && (
-                    <span className="text-xs text-slate-400">{item.count} registros</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">{item.count} registros</span>
                   )}
                 </label>
               );
             })}
           </div>
 
-          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-            <div className="text-xs text-slate-500">
+          <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
+            <div className="text-xs text-slate-500 dark:text-slate-400">
               Formato: JSON • Exportado em: {formatDate(new Date())}
             </div>
             <Button
@@ -835,13 +868,13 @@ function TabBackup({ clientId, userRole }: { clientId: string; userRole: string 
       </Card>
 
       {/* Informações sobre backup automático */}
-      <Card className="border-amber-200 bg-amber-50">
+      <Card className="border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30">
         <CardContent className="pt-4 pb-4">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
             <div>
-              <p className="text-sm font-semibold text-amber-800">Backup Automático</p>
-              <p className="text-xs text-amber-700 mt-1">
+              <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">Backup Automático</p>
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-1">
                 O sistema realiza backups automáticos diários dos dados. Para restaurar um backup anterior,
                 entre em contato com o suporte do MegaAdmin.
               </p>
@@ -1175,22 +1208,34 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
     const isGood = status === 'connected' || status === 'active' || status === 'valid';
     const isChecking = status === 'testing' || status === 'checking';
     return (
-      <Card className={`border-2 transition-all ${isGood ? 'bg-green-50 border-green-200' : isChecking ? 'bg-blue-50 border-blue-200' : 'bg-red-50 border-red-200'}`}>
+      <Card className={`border-2 transition-all ${
+        isGood
+          ? 'bg-green-50 dark:bg-green-950/35 border-green-200 dark:border-green-900/60'
+          : isChecking
+            ? 'bg-blue-50 dark:bg-blue-950/35 border-blue-200 dark:border-blue-900/60'
+            : 'bg-red-50 dark:bg-red-950/35 border-red-200 dark:border-red-900/60'
+      }`}>
         <CardContent className="pt-5 pb-5">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-gray-600">{title}</p>
-              <p className={`text-base font-bold ${isGood ? 'text-green-700' : isChecking ? 'text-blue-700' : 'text-red-700'}`}>
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-300">{title}</p>
+              <p className={`text-base font-bold ${
+                isGood
+                  ? 'text-green-700 dark:text-green-300'
+                  : isChecking
+                    ? 'text-blue-700 dark:text-blue-300'
+                    : 'text-red-700 dark:text-red-300'
+              }`}>
                 {isGood ? (status === 'connected' ? 'Conectado' : status === 'active' ? 'Ativo' : 'Válidas') :
                   isChecking ? 'Verificando...' :
                   status === 'disconnected' ? 'Desconectado' : status === 'inactive' ? 'Inativo' : 'Inválidas'}
               </p>
             </div>
-            {isGood ? <Check className="w-6 h-6 text-green-600" /> :
-              isChecking ? <Loader2 className="w-6 h-6 text-blue-600 animate-spin" /> :
-              <AlertCircle className="w-6 h-6 text-red-600" />}
+            {isGood ? <Check className="w-6 h-6 text-green-600 dark:text-green-400" /> :
+              isChecking ? <Loader2 className="w-6 h-6 text-blue-600 dark:text-blue-400 animate-spin" /> :
+              <AlertCircle className="w-6 h-6 text-red-600 dark:text-red-400" />}
           </div>
-          <p className="text-xs text-gray-500 mt-2">{description}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">{description}</p>
         </CardContent>
       </Card>
     );
@@ -1243,8 +1288,8 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
   return (
     <div
       className={isWorkspace
-        ? "min-h-full bg-background px-4 py-3 sm:px-5 sm:py-4 lg:px-5 lg:py-4"
-        : "min-h-screen bg-background px-4 py-4 sm:px-6 sm:py-5 lg:px-8"}
+        ? "min-h-full bg-slate-50 dark:bg-[#060B16] px-4 py-3 sm:px-5 sm:py-4 lg:px-5 lg:py-4"
+        : "min-h-screen bg-slate-50 dark:bg-[#060B16] px-4 py-4 sm:px-6 sm:py-5 lg:px-8"}
       data-layout={layout}
     >
       <div className={isWorkspace ? "w-full max-w-none" : "mx-auto w-full max-w-[1440px]"}>
@@ -1252,11 +1297,11 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
         <div className="grid items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
           {/* ─── Lista lateral ─────────────────────────────────────────── */}
           <div className="min-w-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:pr-1" data-testid="settings-navigation-shell">
-            <nav className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Navegação de configurações">
+            <nav className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] shadow-sm" aria-label="Navegação de configurações">
               {isAdmin && (
-                <div className="flex items-center gap-2 border-b border-red-100 bg-red-50 px-4 py-2.5">
-                  <Shield className="size-3.5 shrink-0 text-red-600" />
-                  <span className="text-xs font-medium text-red-700">Modo Administrador · Acesso completo</span>
+                <div className="flex items-center gap-2 border-b border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-4 py-2.5">
+                  <Shield className="size-3.5 shrink-0 text-red-600 dark:text-red-400" />
+                  <span className="text-xs font-medium text-red-700 dark:text-red-300">Modo Administrador · Acesso completo</span>
                 </div>
               )}
               <ul className="py-2">
@@ -1268,30 +1313,32 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                   const showSeparator = idx > 0 && tab.adminOnly && !prevTab?.adminOnly;
                   return (
                     <React.Fragment key={tab.value}>
-                      {showSeparator && <li className="mx-4 my-2 border-t border-slate-100" />}
+                      {showSeparator && <li className="mx-4 my-2 border-t border-slate-200 dark:border-slate-800" />}
                       <li>
                         <button
                           onClick={() => handleSelectTab(tab.value)}
                           className={`group flex w-full items-center gap-3 px-4 py-3 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${
                             isActive
-                              ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-500'
-                              : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-l-4 border-blue-500 dark:border-blue-400'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
                           }`}
                         >
                           <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${
-                            isActive ? 'bg-blue-100' : 'bg-slate-100 group-hover:bg-slate-200'
+                            isActive
+                              ? 'bg-blue-100 dark:bg-blue-900/60'
+                              : 'bg-slate-100 dark:bg-slate-800/80 group-hover:bg-slate-200 dark:group-hover:bg-slate-700'
                           }`}>
                             <Icon className={`w-5 h-5 ${
-                              isActive ? 'text-blue-600' : 'text-slate-500'
+                              isActive ? 'text-blue-600 dark:text-blue-300' : 'text-slate-500 dark:text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200'
                             }`} />
                           </div>
                           <div className="min-w-0">
                             <p className={`text-base font-semibold leading-tight truncate ${
-                              isActive ? 'text-blue-700' : 'text-slate-700'
+                              isActive ? 'text-blue-700 dark:text-blue-200' : 'text-slate-700 dark:text-slate-200'
                             }`}>{tab.label.replace(/^\p{Emoji}\s*/u, '')}</p>
-                            <p className="text-xs text-slate-400 truncate mt-1">{tabDescriptions[tab.value]}</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-1">{tabDescriptions[tab.value]}</p>
                           </div>
-                          {isActive && <div className="ml-auto w-1.5 h-5 bg-blue-500 rounded-full flex-shrink-0" />}
+                          {isActive && <div className="ml-auto w-1.5 h-5 bg-blue-500 dark:bg-blue-400 rounded-full flex-shrink-0" />}
                         </button>
                       </li>
                     </React.Fragment>
@@ -1308,7 +1355,7 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
           {activeTab === 'whatsapp' && <div className="space-y-6">
 
             {/* Card principal: status + QR Code */}
-            <Card className="bg-white border-2 border-green-100">
+            <Card className="bg-white dark:bg-[#0B1120] border-2 border-green-200 dark:border-green-900/60 shadow-sm">
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -1316,23 +1363,23 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                       <MessageSquare className="w-5 h-5 text-white" />
                     </div>
                     <div>
-                      <CardTitle className="text-lg">WhatsApp — Conexão via QR Code</CardTitle>
-                      <CardDescription>Escaneie o QR Code com seu celular para conectar</CardDescription>
+                      <CardTitle className="text-lg text-slate-900 dark:text-slate-100">WhatsApp — Conexão via QR Code</CardTitle>
+                      <CardDescription className="text-slate-500 dark:text-slate-400">Escaneie o QR Code com seu celular para conectar</CardDescription>
                     </div>
                   </div>
                   {/* Badge de status */}
                   {evolutionStatus === 'connected' && (
-                    <Badge className="bg-green-100 text-green-700 border-green-200 gap-1">
+                    <Badge className="bg-green-100 dark:bg-green-950/60 text-green-700 dark:text-green-300 border-green-200 dark:border-green-800 gap-1">
                       <CheckCircle2 className="w-3 h-3" /> Conectado
                     </Badge>
                   )}
                   {evolutionStatus === 'connecting' && (
-                    <Badge className="bg-blue-100 text-blue-700 border-blue-200 gap-1">
+                    <Badge className="bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800 gap-1">
                       <Loader2 className="w-3 h-3 animate-spin" /> Conectando...
                     </Badge>
                   )}
                   {evolutionStatus === 'disconnected' && (
-                    <Badge className="bg-red-100 text-red-700 border-red-200 gap-1">
+                    <Badge className="bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800 gap-1">
                       <X className="w-3 h-3" /> Desconectado
                     </Badge>
                   )}
@@ -1343,24 +1390,24 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                 {evolutionStatus === 'connected' && (
                   <div className="space-y-4">
                     {evolutionHealthQuery.data && (!evolutionHealthQuery.data.providerReachable || !evolutionHealthQuery.data.webhookHealthy) && (
-                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                      <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-900 dark:text-amber-200">
                         <p className="font-semibold">A conexão está degradada.</p>
                         <p>{evolutionHealthQuery.data.providerReachable ? 'O webhook precisa ser reconfigurado.' : 'A Evolution API não está acessível.'}</p>
-                        <Button type="button" variant="outline" size="sm" className="mt-3 border-amber-300" disabled={repairEvolutionMut.isPending} onClick={() => clientId && repairEvolutionMut.mutate({ clientId })}>
+                        <Button type="button" variant="outline" size="sm" className="mt-3 border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200" disabled={repairEvolutionMut.isPending} onClick={() => clientId && repairEvolutionMut.mutate({ clientId })}>
                           <RefreshCw className={`mr-2 h-4 w-4 ${repairEvolutionMut.isPending ? 'animate-spin' : ''}`} /> Reparar integração
                         </Button>
                       </div>
                     )}
-                    <div className="flex items-center gap-4 p-4 bg-green-50 rounded-xl border border-green-200">
-                      <CheckCircle2 className="w-8 h-8 text-green-600 flex-shrink-0" />
+                    <div className="flex items-center gap-4 p-4 bg-green-50 dark:bg-green-950/35 rounded-xl border border-green-200 dark:border-green-900/60">
+                      <CheckCircle2 className="w-8 h-8 text-green-600 dark:text-green-400 flex-shrink-0" />
                       <div>
-                        <p className="font-semibold text-green-800">WhatsApp conectado com sucesso!</p>
-                        {evolutionPhone && <p className="text-sm text-green-700">Número: +{evolutionPhone}</p>}
+                        <p className="font-semibold text-green-800 dark:text-green-200">WhatsApp conectado com sucesso!</p>
+                        {evolutionPhone && <p className="text-sm text-green-700 dark:text-green-300">Número: +{evolutionPhone}</p>}
                       </div>
                     </div>
                     <Button
                       variant="outline"
-                      className="w-full border-red-200 text-red-600 hover:bg-red-50"
+                      className="w-full border-red-200 dark:border-red-900/70 bg-white dark:bg-slate-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50"
                       onClick={handleDisconnectBaileys}
                     >
                       <X className="w-4 h-4 mr-2" />
@@ -1372,16 +1419,18 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                 {/* Estado: QR pronto para escanear */}
                 {evolutionStatus === 'connecting' && qrDataUrl && (
                   <div className="space-y-4">
-                    <div className="flex flex-col items-center gap-4 p-6 bg-slate-50 rounded-xl border-2 border-dashed border-slate-300">
-                      <img src={qrDataUrl} alt="QR Code WhatsApp" className="w-64 h-64 rounded-lg shadow-md" />
+                    <div className="flex flex-col items-center gap-4 p-6 bg-slate-50 dark:bg-slate-900/70 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700">
+                      <div className="p-2 bg-white rounded-xl shadow-md">
+                        <img src={qrDataUrl} alt="QR Code WhatsApp" className="w-64 h-64 rounded-lg" />
+                      </div>
                       <div className="text-center">
-                        <p className="font-semibold text-slate-800">Escaneie com o WhatsApp do seu celular</p>
-                        <p className="text-sm text-slate-500 mt-1">Abra o WhatsApp &rarr; Dispositivos Vinculados &rarr; Vincular um dispositivo</p>
+                        <p className="font-semibold text-slate-800 dark:text-slate-100">Escaneie com o WhatsApp do seu celular</p>
+                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">Abra o WhatsApp &rarr; Dispositivos Vinculados &rarr; Vincular um dispositivo</p>
                       </div>
                     </div>
                     <Button
                       variant="outline"
-                      className="w-full"
+                      className="w-full bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700"
                       onClick={handleRefreshQr}
                       disabled={isStartingSession}
                     >
@@ -1393,11 +1442,11 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
 
                 {/* Estado: conectando (aguardando QR) - sem QR ainda */}
                 {(evolutionStatus === 'connecting' && !qrDataUrl) || isStartingSession ? (
-                  <div className="flex flex-col items-center gap-4 p-8 bg-blue-50 rounded-xl border border-blue-200">
-                    <Loader2 className="w-12 h-12 text-blue-500 animate-spin" />
+                  <div className="flex flex-col items-center gap-4 p-8 bg-blue-50 dark:bg-blue-950/35 rounded-xl border border-blue-200 dark:border-blue-900/60">
+                    <Loader2 className="w-12 h-12 text-blue-500 dark:text-blue-400 animate-spin" />
                     <div className="text-center">
-                      <p className="font-semibold text-blue-800">Gerando QR Code...</p>
-                      <p className="text-sm text-blue-600">Aguarde alguns segundos</p>
+                      <p className="font-semibold text-blue-800 dark:text-blue-200">Gerando QR Code...</p>
+                      <p className="text-sm text-blue-600 dark:text-blue-300">Aguarde alguns segundos</p>
                     </div>
                   </div>
                 ) : null}
@@ -1405,13 +1454,13 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                 {/* Estado: desconectado */}
                 {evolutionStatus === 'disconnected' && (
                   <div className="space-y-4">
-                    <div className="flex flex-col items-center gap-4 p-8 bg-slate-50 rounded-xl border-2 border-dashed border-slate-200">
-                      <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center">
-                        <MessageSquare className="w-8 h-8 text-slate-400" />
+                    <div className="flex flex-col items-center gap-4 p-8 bg-slate-50 dark:bg-slate-900/70 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-700">
+                      <div className="w-16 h-16 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
+                        <MessageSquare className="w-8 h-8 text-slate-400 dark:text-slate-500" />
                       </div>
                       <div className="text-center">
-                        <p className="font-semibold text-slate-700">WhatsApp não conectado</p>
-                        <p className="text-sm text-slate-500">Clique no botão abaixo para gerar o QR Code</p>
+                        <p className="font-semibold text-slate-700 dark:text-slate-200">WhatsApp não conectado</p>
+                        <p className="text-sm text-slate-500 dark:text-slate-400">Clique no botão abaixo para gerar o QR Code</p>
                       </div>
                     </div>
                     <Button
@@ -1427,7 +1476,7 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                     {/* Reparo seguro: reconfigura webhook e consulta a instância sem logout. */}
                     <Button
                       variant="outline"
-                      className="w-full border-blue-200 text-blue-700 hover:bg-blue-50 text-sm"
+                      className="w-full border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-sm"
                       disabled={repairEvolutionMut.isPending}
                       onClick={() => clientId && repairEvolutionMut.mutate({ clientId })}
                     >
@@ -1440,13 +1489,13 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
             </Card>
 
             {/* Aviso sobre uso */}
-            <Card className="bg-amber-50 border-amber-200">
+            <Card className="bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/60">
               <CardContent className="pt-5 pb-5">
                 <div className="flex gap-3">
-                  <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
-                  <div className="text-sm text-amber-800">
+                  <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                  <div className="text-sm text-amber-800 dark:text-amber-200">
                     <p className="font-semibold mb-1">Importante</p>
-                    <p>Esta conexão usa o WhatsApp Web. O celular precisa estar com internet ativa. O QR Code expira em 60 segundos — se não conseguir escanear a tempo, clique em "Gerar novo QR Code".</p>
+                    <p className="text-amber-700 dark:text-amber-300">Esta conexão usa o WhatsApp Web. O celular precisa estar com internet ativa. O QR Code expira em 60 segundos — se não conseguir escanear a tempo, clique em "Gerar novo QR Code".</p>
                   </div>
                 </div>
               </CardContent>
@@ -1456,41 +1505,41 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
 
           {/* ─── Aba: Conta ──────────────────────────────────────────── */}
           {activeTab === 'account' && <div className="space-y-6">
-            <Card className="bg-white">
+            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-sm">
               <CardHeader>
-                <CardTitle>Informações da Conta</CardTitle>
-                <CardDescription>Gerencie suas informações pessoais</CardDescription>
+                <CardTitle className="text-slate-900 dark:text-slate-100">Informações da Conta</CardTitle>
+                <CardDescription className="text-slate-500 dark:text-slate-400">Gerencie suas informações pessoais</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="space-y-2">
-                  <label className="text-sm font-medium">Nome</label>
+                  <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Nome</label>
                   {editingName ? (
                     <div className="flex gap-2">
-                      <Input value={newName} onChange={(e) => setNewName(e.target.value)} />
+                      <Input className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" value={newName} onChange={(e) => setNewName(e.target.value)} />
                       <Button onClick={() => { setEditingName(false); toast.success('Nome atualizado!'); }} size="sm">Salvar</Button>
                       <Button onClick={() => setEditingName(false)} variant="outline" size="sm">Cancelar</Button>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between p-2 border border-slate-300 rounded">
+                    <div className="flex items-center justify-between p-2 border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 rounded text-slate-900 dark:text-slate-100">
                       <span>{newName || 'Não informado'}</span>
                       <Button onClick={() => setEditingName(true)} variant="ghost" size="sm"><Edit2 className="w-4 h-4" /></Button>
                     </div>
                   )}
                 </div>
                 <div className="space-y-2">
-                  <label className="text-sm font-medium">Senha</label>
+                  <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Senha</label>
                   {editingPassword ? (
                     <div className="space-y-2">
-                      <Input type="password" placeholder="Senha atual" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-                      <Input type="password" placeholder="Nova senha" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-                      <Input type="password" placeholder="Confirmar nova senha" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
+                      <Input className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" type="password" placeholder="Senha atual" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
+                      <Input className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" type="password" placeholder="Nova senha" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+                      <Input className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100" type="password" placeholder="Confirmar nova senha" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
                       <div className="flex gap-2">
                         <Button onClick={() => { if (newPassword === confirmPassword) { setEditingPassword(false); setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); toast.success('Senha atualizada!'); } else { toast.error('As senhas não correspondem!'); } }} size="sm">Salvar</Button>
                         <Button onClick={() => { setEditingPassword(false); setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); }} variant="outline" size="sm">Cancelar</Button>
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between p-2 border border-slate-300 rounded">
+                    <div className="flex items-center justify-between p-2 border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 rounded text-slate-900 dark:text-slate-100">
                       <span>••••••••</span>
                       <Button onClick={() => setEditingPassword(true)} variant="ghost" size="sm"><Edit2 className="w-4 h-4" /></Button>
                     </div>
@@ -1502,10 +1551,10 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
 
           {/* ─── Aba: Notificações ─────────────────────────────────────────── */}
           {activeTab === 'notifications' && <div className="space-y-6">
-            <Card className="bg-white border border-slate-200 shadow-sm">
+            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 shadow-sm">
               <CardHeader className="pb-4">
-                <CardTitle className="text-lg">Notificações Gerais</CardTitle>
-                <CardDescription>Controle principal de notificações</CardDescription>
+                <CardTitle className="text-lg text-slate-900 dark:text-slate-100">Notificações Gerais</CardTitle>
+                <CardDescription className="text-slate-500 dark:text-slate-400">Controle principal de notificações</CardDescription>
               </CardHeader>
               <CardContent>
                 <StatusSwitch
@@ -1517,10 +1566,10 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                 />
               </CardContent>
             </Card>
-            <Card className="bg-white border border-slate-200 shadow-sm">
+            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 shadow-sm">
               <CardHeader className="pb-4">
-                <CardTitle className="text-lg">Som e Volume</CardTitle>
-                <CardDescription>Configure o som das notificações</CardDescription>
+                <CardTitle className="text-lg text-slate-900 dark:text-slate-100">Som e Volume</CardTitle>
+                <CardDescription className="text-slate-500 dark:text-slate-400">Configure o som das notificações</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <StatusSwitch
@@ -1530,10 +1579,10 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                   description="Reproduzir som ao receber notificações"
                   icon={Bell}
                 />
-                <div className="p-4 bg-slate-50 rounded-lg border border-slate-200">
+                <div className="p-4 bg-slate-50 dark:bg-slate-900/70 rounded-lg border border-slate-200 dark:border-slate-800">
                   <div className="flex items-center justify-between mb-3">
-                    <p className="font-semibold text-slate-900">Volume do Som</p>
-                    <span className="text-sm font-medium text-slate-600">{notificationSettings.soundVolume}%</span>
+                    <p className="font-semibold text-slate-900 dark:text-slate-100">Volume do Som</p>
+                    <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{notificationSettings.soundVolume}%</span>
                   </div>
                   <Slider
                     value={[notificationSettings.soundVolume]}
@@ -1543,10 +1592,10 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                 </div>
               </CardContent>
             </Card>
-            <Card className="bg-white border border-slate-200 shadow-sm">
+            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 shadow-sm">
               <CardHeader className="pb-4">
-                <CardTitle className="text-lg">Tipos de Notificações</CardTitle>
-                <CardDescription>Escolha quais notificações deseja receber</CardDescription>
+                <CardTitle className="text-lg text-slate-900 dark:text-slate-100">Tipos de Notificações</CardTitle>
+                <CardDescription className="text-slate-500 dark:text-slate-400">Escolha quais notificações deseja receber</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <StatusSwitch checked={notificationSettings.whatsappNotificationsEnabled} onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, whatsappNotificationsEnabled: v }))} label="WhatsApp" description="Notificações de mensagens" icon={MessageSquare} />
@@ -1560,56 +1609,61 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
 
           {/* ─── Aba: Atendimento ────────────────────────────────────────── */}
           {activeTab === 'attendance' && <div className="space-y-6">
-            <Card className="bg-white">
+            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-sm">
               <CardHeader>
-                <CardTitle>Configurações de Atendimento</CardTitle>
-                <CardDescription>Personalize sua experiência de atendimento</CardDescription>
+                <CardTitle className="text-slate-900 dark:text-slate-100">Configurações de Atendimento</CardTitle>
+                <CardDescription className="text-slate-500 dark:text-slate-400">Personalize sua experiência de atendimento</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="font-medium">Resposta Automática</p>
-                    <p className="text-sm text-muted-foreground">Enviar resposta automática quando offline</p>
+                    <p className="font-medium text-slate-900 dark:text-slate-100">Resposta Automática</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">Enviar resposta automática quando offline</p>
                   </div>
                   <Switch checked={attendanceSettings.autoReplyEnabled} onCheckedChange={(v) => setAttendanceSettings(p => ({ ...p, autoReplyEnabled: v }))} />
                 </div>
                 {attendanceSettings.autoReplyEnabled && (
                   <div className="space-y-2">
-                    <label className="text-sm font-medium">Mensagem de Resposta Automática</label>
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-200">Mensagem de Resposta Automática</label>
                     <textarea
                       placeholder="Digite a mensagem que será enviada automaticamente..."
                       value={attendanceSettings.autoReplyMessage}
                       onChange={(e) => setAttendanceSettings(p => ({ ...p, autoReplyMessage: e.target.value }))}
-                      className="w-full p-2 border border-slate-300 rounded text-sm"
+                      className="w-full p-2.5 bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-lg text-sm outline-none focus:border-blue-500"
                       rows={3}
                     />
                   </div>
                 )}
-                <div className="border-t pt-4 space-y-4">
-                  <p className="font-medium">Atalhos de Mensagens</p>
-                  <p className="text-sm text-muted-foreground">Digite / seguido da chave para usar o atalho</p>
+                <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-4">
+                  <p className="font-medium text-slate-900 dark:text-slate-100">Atalhos de Mensagens</p>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">Digite / seguido da chave para usar o atalho</p>
                   <div className="space-y-2">
-                    <Input placeholder="Chave do atalho (ex: saudacao)" value={newShortcutKey} onChange={(e) => setNewShortcutKey(e.target.value)} />
+                    <Input
+                      className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                      placeholder="Chave do atalho (ex: saudacao)"
+                      value={newShortcutKey}
+                      onChange={(e) => setNewShortcutKey(e.target.value)}
+                    />
                     <textarea
                       placeholder="Mensagem do atalho..."
                       value={newShortcutMessage}
                       onChange={(e) => setNewShortcutMessage(e.target.value)}
-                      className="w-full p-2 border border-slate-300 rounded text-sm"
+                      className="w-full p-2.5 bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-lg text-sm outline-none focus:border-blue-500"
                       rows={2}
                     />
-                    <Button onClick={addShortcut} className="w-full">
+                    <Button onClick={addShortcut} className="w-full bg-blue-600 hover:bg-blue-700 text-white">
                       <Plus className="w-4 h-4 mr-2" /> Adicionar Atalho
                     </Button>
                   </div>
                   {attendanceSettings.shortcuts.length > 0 && (
                     <div className="space-y-2">
                       {attendanceSettings.shortcuts.map((shortcut, index) => (
-                        <div key={index} className="flex items-center justify-between p-2 border border-slate-300 rounded">
+                        <div key={index} className="flex items-center justify-between p-3 bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
                           <div>
-                            <p className="font-medium text-sm">/{shortcut.key}</p>
-                            <p className="text-xs text-muted-foreground">{shortcut.message}</p>
+                            <p className="font-medium text-sm text-slate-900 dark:text-slate-100">/{shortcut.key}</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">{shortcut.message}</p>
                           </div>
-                          <Button onClick={() => removeShortcut(index)} variant="ghost" size="sm">
+                          <Button onClick={() => removeShortcut(index)} variant="ghost" size="sm" className="text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60">
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
