@@ -9,12 +9,14 @@ import { ProposalsPage } from "./ProposalsPage";
 import { AutomationsPage } from "./AutomationsPage";
 import { ReportsPage } from "./ReportsPage";
 import { LeadsPage } from "./LeadsPage";
+import { ProspectingPage } from "./ProspectingPage";
 import { PipelinePage } from "./PipelinePage";
 import {
   LayoutDashboard,
   Users,
   FileText,
   UserPlus,
+  Search,
   Filter,
   SlidersHorizontal,
   Calendar,
@@ -25,6 +27,7 @@ export type CrmSection =
   | "summary"
   | "pipeline"
   | "leads"
+  | "prospecting"
   | "clients"
   | "activities"
   | "proposals"
@@ -44,6 +47,7 @@ export function getCrmTopbarItems({
     { id: "clients" as const, label: "Clientes", icon: Users, hidden: !isEnabled("crm.clientes"), onSelect: () => onNavigate("clients") },
     { id: "proposals" as const, label: "Propostas", icon: FileText, hidden: !isEnabled("crm.propostas"), onSelect: () => onNavigate("proposals") },
     { id: "leads" as const, label: "Leads", icon: UserPlus, hidden: !isEnabled("crm.leads"), onSelect: () => onNavigate("leads") },
+    { id: "prospecting" as const, label: "Prospecção B2B", icon: Search, hidden: !isEnabled("crm.leads"), onSelect: () => onNavigate("prospecting") },
     { id: "pipeline" as const, label: "Funil de Vendas", icon: Filter, hidden: !isEnabled("crm.pipeline"), onSelect: () => onNavigate("pipeline") },
     {
       id: "automations" as const,
@@ -131,6 +135,12 @@ export function CRMWorkspace({
           whatsappConnected={whatsappConnected}
           canStartConversation={canStartConversation}
         />
+      ) : denied;
+      break;
+
+    case "prospecting":
+      content = isEnabled("crm.leads") ? (
+        <ProspectingPage onNavigate={onNavigate} />
       ) : denied;
       break;
 

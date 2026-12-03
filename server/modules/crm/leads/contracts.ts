@@ -7,6 +7,7 @@ export const leadOriginValues = [
   "facebook",
   "site",
   "indicacao",
+  "prospeccao_google",
   "outro",
 ] as const;
 export type LeadOrigin = (typeof leadOriginValues)[number];

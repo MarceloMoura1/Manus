@@ -55,6 +55,14 @@ function deriveLeadStage(row: any): LeadStage | "convertido" {
   return "novo";
 }
 
+function resolveLeadOrigin(row: any): LeadView["origin"] {
+  const tagsStr = String(row.tags || "").toLowerCase();
+  if (tagsStr.includes("origem:prospeccao_google")) {
+    return "prospeccao_google";
+  }
+  return row.origin || "outro";
+}
+
 function mapRowToLeadView(row: any): LeadView {
   return {
     crmClientId: row.crm_client_id,
@@ -67,7 +75,7 @@ function mapRowToLeadView(row: any): LeadView {
     email: row.email ?? null,
     status: row.status,
     leadStage: deriveLeadStage(row),
-    origin: row.origin,
+    origin: resolveLeadOrigin(row),
     internalResponsible: row.internal_responsible ?? "",
     tags: row.tags ?? "",
     observations: row.observations ?? "",
@@ -227,8 +235,12 @@ export async function listLeads(
   }
 
   if (input.origin) {
-    whereClauses.push("origin = ?");
-    params.push(input.origin);
+    if (input.origin === "prospeccao_google") {
+      whereClauses.push("LOWER(COALESCE(tags, '')) LIKE '%origem:prospeccao_google%'");
+    } else {
+      whereClauses.push("origin = ?");
+      params.push(input.origin);
+    }
   }
 
   if (input.internalResponsible && input.internalResponsible.trim()) {
@@ -439,8 +451,10 @@ export async function createLead(
       }
 
       if ((!existing.origin || existing.origin === "outro") && input.origin && input.origin !== "outro") {
-        updates.push("origin = ?");
-        updateParams.push(input.origin);
+        if (input.origin !== "prospeccao_google") {
+          updates.push("origin = ?");
+          updateParams.push(input.origin);
+        }
       }
 
       if (!existing.internal_responsible && input.internalResponsible?.trim()) {
@@ -518,6 +532,12 @@ export async function createLead(
 
     // 2. Se não existir duplicata, cria novo registro canônico
     const crmClientId = `crm-${randomUUID()}`;
+    const persistedOrigin = input.origin === "prospeccao_google" ? "outro" : input.origin;
+    const rawTags = (input.tags ?? "").trim();
+    const persistedTags =
+      input.origin === "prospeccao_google" && !rawTags.toLowerCase().includes("origem:prospeccao_google")
+        ? [rawTags, "origem:prospeccao_google"].filter(Boolean).join(", ")
+        : rawTags;
 
     await connection.execute(
       `INSERT INTO megadesk_crm_clients (
@@ -535,9 +555,9 @@ export async function createLead(
         normalizedPhone,
         normalizedWhatsapp,
         normalizedEmail,
-        input.origin,
+        persistedOrigin,
         input.internalResponsible?.trim() ?? "",
-        input.tags?.trim() ?? "",
+        persistedTags,
         input.observations?.trim() ?? "",
         input.contacts && input.contacts.length > 0 ? JSON.stringify(input.contacts) : "",
       ]
@@ -627,7 +647,7 @@ export async function updateLead(
 
   if (input.origin !== undefined) {
     updates.push("origin = ?");
-    params.push(input.origin);
+    params.push(input.origin === "prospeccao_google" ? "outro" : input.origin);
   }
 
   if (input.internalResponsible !== undefined) {

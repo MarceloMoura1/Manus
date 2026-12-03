@@ -319,6 +319,7 @@ export const CRM_SECTION_MODULES = [
   { section: 'clients', key: 'crm.clientes' },
   { section: 'proposals', key: 'crm.propostas' },
   { section: 'leads', key: 'crm.leads' },
+  { section: 'prospecting', key: 'crm.leads' },
   { section: 'pipeline', key: 'crm.pipeline' },
   { section: 'automations', key: 'crm.automacoes' },
   { section: 'activities', key: 'crm.atividades' },

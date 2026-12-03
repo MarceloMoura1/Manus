@@ -24,6 +24,8 @@ export const ENV = {
   isProduction: process.env.NODE_ENV === "production",
   forgeApiUrl: process.env.BUILT_IN_FORGE_API_URL ?? "",
   forgeApiKey: process.env.BUILT_IN_FORGE_API_KEY ?? "",
+  googlePlacesApiKey: process.env.GOOGLE_PLACES_API_KEY ?? "",
+  serperApiKey: process.env.SERPER_API_KEY ?? "",
   ticketAttachmentReconcileIntervalMs: parseTicketAttachmentReconcileIntervalMs(
     process.env.TICKET_ATTACHMENT_RECONCILE_INTERVAL_MS,
   ),

@@ -27,6 +27,7 @@ import { opportunitiesRouter } from "./modules/crm/opportunities/router";
 import { proposalsRouter } from "./modules/crm/proposals/router";
 import { automationsRouter } from "./modules/crm/automations/router";
 import { reportsRouter } from "./modules/crm/reports/router";
+import { prospectingRouter } from "./modules/crm/prospecting/router";
 
 import {
   requireCrmCustomerCommercialAccess,
@@ -150,6 +151,7 @@ export const crmRouter = router({
   proposals: proposalsRouter,
   automations: automationsRouter,
   reports: reportsRouter,
+  prospecting: prospectingRouter,
   findDuplicate: megadeskProcedure
     .input(z.object({ cpfCnpj: z.string().max(20).optional().default(""), phone: z.string().max(40).optional().default("") }).strict())
     .query(async ({ input, ctx }) => {

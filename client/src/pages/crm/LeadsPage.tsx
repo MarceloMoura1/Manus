@@ -112,6 +112,11 @@ const ORIGIN_CONFIG: Record<LeadOrigin, { label: string; icon: React.ReactNode; 
     icon: <Share2 className="w-3.5 h-3.5" />,
     color: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-800",
   },
+  prospeccao_google: {
+    label: "Prospecção B2B (Google)",
+    icon: <Search className="w-3.5 h-3.5" />,
+    color: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
+  },
   outro: {
     label: "Outro",
     icon: <Tag className="w-3.5 h-3.5" />,
@@ -476,6 +481,18 @@ export function LeadsPage({
             Atualizar
           </Button>
 
+          {onNavigate && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onNavigate("prospecting")}
+              className="border-amber-300 bg-amber-50/70 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/70"
+            >
+              <Search className="mr-1.5 h-4 w-4" />
+              Buscar Empresas (Google)
+            </Button>
+          )}
+
           <Button
             onClick={openCreateModal}
             className="bg-blue-600 text-white hover:bg-blue-700"
@@ -534,6 +551,7 @@ export function LeadsPage({
             <option value="whatsapp">WhatsApp</option>
             <option value="site">Site</option>
             <option value="indicacao">Indicação</option>
+            <option value="prospeccao_google">Prospecção B2B (Google)</option>
             <option value="instagram">Instagram</option>
             <option value="facebook">Facebook</option>
             <option value="outro">Outro</option>
