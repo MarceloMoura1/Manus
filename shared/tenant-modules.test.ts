@@ -135,13 +135,14 @@ describe('shared/tenant-modules', () => {
     }
   });
 
-  it('retrocompatibilidade: listas legadas com crm.* liberam resumo, atividades e relatórios', () => {
+  it('retrocompatibilidade: listas legadas com crm.* liberam resumo, atividades e relatórios ao resolver tenant', () => {
     const legacy = ['atendimento', 'assistente_ia', 'crm.pipeline', 'crm.clientes'];
     const resolved = resolveTenantEnabledModules('personalizado', legacy);
     expect(resolved).toEqual(expect.arrayContaining(['crm.resumo', 'crm.atividades', 'crm.relatorios', 'crm.automacoes']));
-    expect(isModuleEnabled(legacy, 'crm.relatorios')).toBe(true);
+    expect(isModuleEnabled(resolved, 'crm.relatorios')).toBe(true);
     expect(isModuleEnabled(['atendimento', 'crm.pipeline'], 'crm.automacoes')).toBe(false);
-    // lista nova explícita não é expandida
+    // lista granular explícita (ex: effectiveModules de usuário) nunca vaza sub-páginas não liberadas
+    expect(isModuleEnabled(['atendimento', 'crm.clientes'], 'crm.resumo')).toBe(false);
     expect(isModuleEnabled(['atendimento', 'crm.pipeline', 'crm.resumo'], 'crm.relatorios')).toBe(false);
   });
 

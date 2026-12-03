@@ -295,7 +295,7 @@ export function isModuleEnabled(
   if (enabledModules == null) return true;
   const normalized = normalizeTenantModules(enabledModules);
   if (normalized == null) return false;
-  return expandLegacyCrmModules(normalized).includes(key);
+  return normalized.includes(key);
 }
 
 export function hasAnyCrmEnabled(enabledModules: unknown): boolean {
@@ -369,8 +369,19 @@ export function hasUserPermission(permissions: readonly string[] | null | undefi
   return permissions.some((p) => candidates.has(p));
 }
 
+/** Verifica se uma chave pertence ao catálogo canônico de módulos/sub-páginas. */
+export function isTenantModuleKey(value: string): value is TenantModuleKey {
+  return ALL_MODULE_KEYS.includes(value as TenantModuleKey);
+}
+
+/** Permissões base sempre presentes para qualquer usuário autenticado do tenant. */
+export const BASE_USER_PERMISSIONS = ['home', 'settings', 'notifications'] as const;
+
 /** Módulo do tenant que bloqueia uma permissão de usuário (retorna true se a empresa liberou). */
 export function isUserPermissionAllowedByTenant(permission: string, enabledModules: unknown): boolean {
+  if (isTenantModuleKey(permission)) {
+    return isModuleEnabled(enabledModules, permission);
+  }
   switch (normalizeModuleNameToBackend(permission)) {
     case 'conversations':
     case 'active-attendance':
@@ -389,9 +400,157 @@ export function isUserPermissionAllowedByTenant(permission: string, enabledModul
       return hasAnyCrmEnabled(enabledModules);
     case 'erp':
       return hasAnyErpEnabled(enabledModules);
+    case 'clients':
+      return isModuleEnabled(enabledModules, 'crm.clientes') || hasAnyErpEnabled(enabledModules);
     default:
       return true;
   }
+}
+
+/**
+ * Converte a lista de permissões individuais do usuário (granular e/ou legada)
+ * para o conjunto canônico de `TenantModuleKey`.
+ *
+ * Regras de compatibilidade:
+ * - Se o usuário possuir chaves granulares `crm.*`, respeita APENAS essas sub-páginas (não expande `crm`).
+ * - Se o usuário possuir a chave legada `crm` sem nenhuma `crm.*`, expande para todas as `CRM_SECTION_MODULES`.
+ * - Mesma regra para `erp` / `erp.*` e `clients`.
+ * - Nunca faz bypass por role (`admin`, `manager`, etc.).
+ */
+export function extractUserAllowedModules(
+  userPermissions: readonly string[] | null | undefined,
+): TenantModuleKey[] {
+  if (!Array.isArray(userPermissions) || userPermissions.length === 0) {
+    return [];
+  }
+
+  const rawTokens = userPermissions
+    .map((item) => String(item ?? '').trim())
+    .filter(Boolean);
+
+  const crmModuleKeys: TenantModuleKey[] = CRM_SECTION_MODULES.map((item) => item.key);
+  const erpModuleKeys: TenantModuleKey[] = ERP_SECTION_MODULES.map((item) => item.key);
+
+  const hasExplicitGranularCrm = rawTokens.some((token) =>
+    crmModuleKeys.includes(token as TenantModuleKey),
+  );
+  const hasExplicitGranularErp = rawTokens.some((token) =>
+    erpModuleKeys.includes(token as TenantModuleKey),
+  );
+  const hasExplicitGranularDelivery = rawTokens.some(
+    (token) => token === 'rastreamento' || token === 'delivery' || token === 'motoboy',
+  );
+
+  const allowed = new Set<TenantModuleKey>();
+
+  for (const token of rawTokens) {
+    if (isTenantModuleKey(token)) {
+      allowed.add(token);
+      continue;
+    }
+
+    const normalized = normalizeModuleNameToBackend(token);
+    switch (normalized) {
+      case 'conversations':
+      case 'active-attendance':
+        allowed.add('atendimento');
+        break;
+      case 'tickets':
+        allowed.add('chamados');
+        break;
+      case 'ai-assistant':
+        allowed.add('assistente_ia');
+        break;
+      case 'tracking':
+        if (!hasExplicitGranularDelivery) {
+          allowed.add('rastreamento');
+          allowed.add('delivery');
+        }
+        break;
+      case 'motoboy':
+        allowed.add('motoboy');
+        break;
+      case 'crm':
+        if (!hasExplicitGranularCrm) {
+          for (const key of crmModuleKeys) allowed.add(key);
+        }
+        break;
+      case 'erp':
+        if (!hasExplicitGranularErp) {
+          for (const key of erpModuleKeys) allowed.add(key);
+        }
+        break;
+      case 'clients':
+        if (!hasExplicitGranularCrm) {
+          allowed.add('crm.clientes');
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  return ALL_MODULE_KEYS.filter((key) => allowed.has(key));
+}
+
+/**
+ * Fórmula única de acesso efetivo (Backend + Frontend):
+ * `effectiveModules = companyEnabledModules ∩ userAllowedModules`
+ *
+ * - Se um módulo/sub-página está desabilitado na empresa, nenhum usuário vê/acessa.
+ * - Se está habilitado na empresa mas desmarcado no usuário, esse usuário NÃO vê/acessa (inclusive role `admin`).
+ * - Coerência pai-filho: `crm` só existe se >= 1 `crm.*` estiver na interseção; idem para `erp`.
+ */
+export function resolveEffectiveUserModules(
+  companyEnabledModules: readonly string[] | null | undefined,
+  userPermissions: readonly string[] | null | undefined,
+): TenantModuleKey[] {
+  if (!Array.isArray(companyEnabledModules) || companyEnabledModules.length === 0) {
+    return [];
+  }
+  const companySet = new Set<TenantModuleKey>(
+    companyEnabledModules.filter((key): key is TenantModuleKey => isTenantModuleKey(key)),
+  );
+  if (companySet.size === 0) return [];
+
+  const userAllowedSet = new Set<TenantModuleKey>(extractUserAllowedModules(userPermissions));
+  return ALL_MODULE_KEYS.filter((key) => companySet.has(key) && userAllowedSet.has(key));
+}
+
+/** Alias semântico para `resolveEffectiveUserModules`. */
+export const resolveEffectiveUserPermissions = resolveEffectiveUserModules;
+
+/**
+ * Serializa a seleção granular de módulos de um usuário para persistência em `permissions_json`.
+ * Sempre inclui `BASE_USER_PERMISSIONS` (para que seleção vazia nunca caia no fallback de role),
+ * as chaves granulares selecionadas e os tokens legados derivados para compatibilidade com guardas SQL/tRPC.
+ */
+export function serializeUserPermissionsFromModules(
+  selectedModules: readonly TenantModuleKey[],
+  extraTokens?: readonly string[],
+): string[] {
+  const validGranular = ALL_MODULE_KEYS.filter((key) => selectedModules.includes(key));
+  const legacyDerived = syncLegacyClientModules(validGranular, []).filter((token) => token !== 'clients');
+
+  const result = new Set<string>([
+    ...BASE_USER_PERMISSIONS,
+    ...validGranular,
+    ...legacyDerived,
+  ]);
+
+  if (validGranular.includes('motoboy')) {
+    result.add('motoboy');
+  }
+  if (validGranular.includes('crm.clientes') || hasAnyErpEnabled(validGranular)) {
+    result.add('clients');
+  }
+
+  for (const token of extraTokens ?? []) {
+    const clean = String(token ?? '').trim();
+    if (clean) result.add(clean);
+  }
+
+  return Array.from(result);
 }
 
 /**

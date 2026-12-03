@@ -23,7 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { formatDateTime } from "@/lib/conversationDateTime";
@@ -33,9 +33,10 @@ import { AdminTokenUsagePanel } from "@/components/AdminTokenUsagePanel";
 import {
   TenantNicheProfile,
   TenantModuleKey,
+  MODULE_CATALOG,
   resolveTenantEnabledModules,
-  ALL_MODULE_KEYS,
-  isUserPermissionAllowedByTenant,
+  extractUserAllowedModules,
+  resolveEffectiveUserModules,
 } from "@shared/tenant-modules";
 
 function cn(...classes: Array<string | false | undefined | null>) {
@@ -535,64 +536,163 @@ function UsuariosTab({ client, onRefresh }: { client: any; onRefresh: () => void
 }
 
 // ─── Aba: Permissões ──────────────────────────────────────────────────────────
+const USER_PERMISSION_GROUPS: Array<{
+  id: "operacao" | "delivery" | "crm" | "erp";
+  title: string;
+  titleColorClass: string;
+  activeCardClass: string;
+}> = [
+  {
+    id: "operacao",
+    title: "Geral & Atendimento",
+    titleColorClass: "text-cyan-400",
+    activeCardClass: "border-cyan-500/40 bg-cyan-950/25 text-white",
+  },
+  {
+    id: "delivery",
+    title: "Delivery & Motoboy",
+    titleColorClass: "text-amber-400",
+    activeCardClass: "border-amber-500/40 bg-amber-950/25 text-white",
+  },
+  {
+    id: "crm",
+    title: "CRM — Sub-páginas",
+    titleColorClass: "text-purple-400",
+    activeCardClass: "border-purple-500/40 bg-purple-950/25 text-white",
+  },
+  {
+    id: "erp",
+    title: "ERP — Sub-páginas",
+    titleColorClass: "text-emerald-400",
+    activeCardClass: "border-emerald-500/40 bg-emerald-950/25 text-white",
+  },
+];
+
+function getUserInitialModuleKeys(user: any): TenantModuleKey[] {
+  if (Array.isArray(user?.userModules)) {
+    return extractUserAllowedModules(user.userModules);
+  }
+  return extractUserAllowedModules(user?.permissions ?? []);
+}
+
 function PermissoesTab({ client, onRefresh }: { client: any; onRefresh: () => void }) {
   const users = client.users ?? [];
-  const [expandedUser, setExpandedUser] = useState<string>(users?.[0]?.id ?? "");
-  const [editingPermissions, setEditingPermissions] = useState<Record<string, string[]>>({});
-  const [nicheProfile, setNicheProfile] = useState<TenantNicheProfile>((client.nicheProfile as TenantNicheProfile) || "personalizado");
-  const [enabledModules, setEnabledModules] = useState<TenantModuleKey[]>(resolveTenantEnabledModules(client.nicheProfile, client.enabledModules));
+  const [selectedUserId, setSelectedUserId] = useState<string>(users?.[0]?.id ?? "");
+  const [editingUserModules, setEditingUserModules] = useState<Record<string, TenantModuleKey[]>>({});
+  const [nicheProfile, setNicheProfile] = useState<TenantNicheProfile>(
+    (client.nicheProfile as TenantNicheProfile) || "personalizado",
+  );
+  const [enabledModules, setEnabledModules] = useState<TenantModuleKey[]>(
+    resolveTenantEnabledModules(client.nicheProfile, client.enabledModules),
+  );
   const [hasModuleChanges, setHasModuleChanges] = useState(false);
+
+  useEffect(() => {
+    if (!hasModuleChanges) {
+      setNicheProfile((client.nicheProfile as TenantNicheProfile) || "personalizado");
+      setEnabledModules(resolveTenantEnabledModules(client.nicheProfile, client.enabledModules));
+    }
+  }, [client.clientId, client.nicheProfile, client.enabledModules, hasModuleChanges]);
+
+  useEffect(() => {
+    if (users.length > 0 && !users.some((u: any) => u.id === selectedUserId)) {
+      setSelectedUserId(users[0].id);
+    }
+  }, [users, selectedUserId]);
 
   const updateClientInfo = trpc.megaadmin.updateClientInfo.useMutation({
     onSuccess() {
-      toast.success("Nicho e módulos do tenant atualizados com sucesso!");
+      toast.success("Módulos da empresa salvos com sucesso!");
       setHasModuleChanges(false);
       onRefresh();
     },
-    onError(err) { toast.error(err.message); },
-  });
-
-  const toggleModule = trpc.megaadmin.toggleModule.useMutation({
-    onSuccess() { onRefresh(); },
-    onError(err) { toast.error(err.message); },
+    onError(err) {
+      toast.error(err.message);
+    },
   });
 
   const updatePermissions = trpc.megaadmin.updateUserPermissions.useMutation({
-    onSuccess() {
-      toast.success("Permissões atualizadas com sucesso!");
-      setEditingPermissions({});
+    onSuccess(_data, variables) {
+      toast.success("Permissões individuais do usuário salvas com sucesso!");
+      setEditingUserModules((prev) => {
+        const next = { ...prev };
+        delete next[variables.userId];
+        return next;
+      });
       onRefresh();
     },
-    onError(err) { toast.error(err.message); },
+    onError(err) {
+      toast.error(err.message);
+    },
   });
 
-  const activeModules: string[] = client.modules ?? [];
+  const selectedUser = users.find((u: any) => u.id === selectedUserId) ?? null;
+
+  const getDraftModulesForUser = (user: any): TenantModuleKey[] => {
+    if (!user) return [];
+    if (editingUserModules[user.id] !== undefined) {
+      return editingUserModules[user.id];
+    }
+    return getUserInitialModuleKeys(user);
+  };
+
+  const selectedUserDraftModules = selectedUser ? getDraftModulesForUser(selectedUser) : [];
+  const selectedUserEffectiveModules = resolveEffectiveUserModules(enabledModules, selectedUserDraftModules);
+  const hasSelectedUserChanges = selectedUser ? editingUserModules[selectedUser.id] !== undefined : false;
+
+  const toggleUserModule = (userId: string, key: TenantModuleKey) => {
+    if (!enabledModules.includes(key)) return;
+    const user = users.find((u: any) => u.id === userId);
+    if (!user) return;
+    const current = getDraftModulesForUser(user);
+    const next = current.includes(key)
+      ? current.filter((item) => item !== key)
+      : [...current, key];
+    setEditingUserModules((prev) => ({ ...prev, [userId]: next }));
+  };
+
+  const setUserGroupModules = (userId: string, groupKeys: TenantModuleKey[], enable: boolean) => {
+    const user = users.find((u: any) => u.id === userId);
+    if (!user) return;
+    const allowedInCompany = groupKeys.filter((k) => enabledModules.includes(k));
+    const current = getDraftModulesForUser(user);
+    const allowedSet = new Set(allowedInCompany);
+    const next = enable
+      ? Array.from(new Set([...current, ...allowedInCompany]))
+      : current.filter((k) => !allowedSet.has(k));
+    setEditingUserModules((prev) => ({ ...prev, [userId]: next }));
+  };
 
   return (
-    <div className="space-y-8">
-      {/* Seção: Nicho & Matriz de Módulos da Empresa */}
+    <div className="space-y-8 pb-10">
+      {/* BLOCO 1: Módulos da Empresa (Teto do Tenant) */}
       <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-6">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h4 className="text-lg font-bold text-white">Nicho & Módulos da Empresa (CRM / ERP)</h4>
-            <p className="text-sm text-slate-400 mt-1">Configure o nicho de atuação e quais telas e submódulos este tenant pode ver.</p>
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-300 mb-2">
+              <Building2 className="h-3.5 w-3.5" />
+              Nível 1 • Teto da Empresa
+            </div>
+            <h4 className="text-lg font-bold text-white">Módulos & Sub-páginas Contratados pela Empresa</h4>
+            <p className="text-sm text-slate-400 mt-1">
+              Define quais recursos ficam disponíveis para esta empresa. O acesso individual de cada usuário é configurado abaixo.
+            </p>
           </div>
-          {hasModuleChanges && (
-            <button
-              onClick={() => {
-                updateClientInfo.mutate({
-                  clientId: client.clientId,
-                  nicheProfile,
-                  enabledModules,
-                });
-              }}
-              disabled={updateClientInfo.isPending}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 hover:opacity-90 disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" />
-              {updateClientInfo.isPending ? "Salvando..." : "Salvar Configuração de Módulos"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              updateClientInfo.mutate({
+                clientId: client.clientId,
+                nicheProfile,
+                enabledModules,
+              });
+            }}
+            disabled={!hasModuleChanges || updateClientInfo.isPending}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Save className="h-4 w-4" />
+            {updateClientInfo.isPending ? "Salvando..." : "Salvar Módulos da Empresa"}
+          </button>
         </div>
 
         <TenantNicheModuleMatrix
@@ -610,114 +710,240 @@ function PermissoesTab({ client, onRefresh }: { client: any; onRefresh: () => vo
         />
       </div>
 
-      {/* Seção: Permissões por Usuário */}
-      <div>
+      {/* BLOCO 2: Permissões Individuais por Usuário (Subconjunto da Empresa) */}
+      <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-6">
         <div className="mb-6">
-          <h4 className="text-lg font-bold text-white">Permissões por Usuário</h4>
-          <p className="text-sm text-slate-400 mt-2">Gerencie o acesso de cada usuário aos módulos do sistema.</p>
+          <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-cyan-300 mb-2">
+            <Shield className="h-3.5 w-3.5" />
+            Nível 2 • Subconjunto Individual
+          </div>
+          <h4 className="text-lg font-bold text-white">Permissões Individuais por Usuário (Subconjunto da Empresa)</h4>
+          <p className="text-sm text-slate-400 mt-1">
+            Cada usuário acessa exclusivamente a interseção entre os módulos ativos da empresa acima e as permissões liberadas abaixo — inclusive usuários com papel Administrador.
+          </p>
         </div>
 
         {users.length === 0 ? (
-          <div className="rounded-xl border border-slate-700 bg-slate-900/50 p-6 text-center">
-            <p className="text-sm text-slate-400">Nenhum usuário cadastrado. Adicione usuários na aba "Usuários" para configurar permissões.</p>
+          <div className="rounded-xl border border-slate-700 bg-slate-900/60 p-6 text-center">
+            <p className="text-sm text-slate-400">
+              Nenhum usuário cadastrado. Adicione usuários na aba &quot;Usuários&quot; para configurar permissões individuais.
+            </p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {users.map((user: any) => (
-              <div key={user.id} className="rounded-lg border border-slate-700 bg-slate-900/50 p-4 flex items-center justify-between hover:border-blue-500 hover:shadow-md transition">
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-white truncate">{user.name}</p>
-                  <p className="text-xs text-slate-400 truncate">{user.email}</p>
-                </div>
-                <button
-                  onClick={() => setExpandedUser(expandedUser === user.id ? "" : user.id)}
-                  className="ml-3 p-2 rounded-lg hover:bg-blue-900/30 transition text-slate-400 hover:text-blue-400 flex-shrink-0"
-                  title="Configurar permissões"
-                >
-                  <Settings className="h-4 w-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Painel de Edição de Permissões */}
-        {expandedUser && users.find((u: any) => u.id === expandedUser) && (
-          <div className="mt-6 rounded-xl border border-slate-700 bg-slate-900/50 p-6">
-            <div className="mb-6 flex items-center justify-between">
-              <div>
-                <p className="text-sm font-semibold text-white">Permissões de {users.find((u: any) => u.id === expandedUser)?.name}</p>
-                <p className="text-xs text-slate-400 mt-1">Selecione os módulos que este usuário pode acessar.</p>
-              </div>
-              <button
-                onClick={() => setExpandedUser("")}
-                className="p-1 rounded hover:bg-slate-800 transition"
-              >
-                <X className="h-4 w-4 text-slate-400" />
-              </button>
-            </div>
+          <div className="space-y-6">
+            {/* Seletor de Usuário */}
             <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-              {ALL_MODULES.map((mod) => {
-                const user = users.find((u: any) => u.id === expandedUser);
-                // Normalizar permissões do backend (hífen) para underscore antes de comparar com ALL_MODULES
-                const rawPermissions = editingPermissions[expandedUser] ?? user?.permissions ?? [];
-                const currentPermissions = normalizeModuleNamesToAdmin(rawPermissions);
-                const hasPermission = currentPermissions.includes(mod) || (mod === "conversas" && currentPermissions.includes("atendimento_ativo"));
-                const blockedByCompany = !isUserPermissionAllowedByTenant(mod, enabledModules);
+              {users.map((user: any) => {
+                const isSelected = selectedUserId === user.id;
+                const userEffectiveCount = resolveEffectiveUserModules(
+                  enabledModules,
+                  getDraftModulesForUser(user),
+                ).length;
+                const hasPendingDraft = editingUserModules[user.id] !== undefined;
+
                 return (
-                  <label key={mod} className={`flex items-center gap-3 p-3 rounded-lg bg-slate-800/50 hover:bg-slate-800 cursor-pointer transition border ${blockedByCompany ? "border-amber-500/40 opacity-80" : "border-slate-700 hover:border-blue-500"}`} title={blockedByCompany ? "Módulo desabilitado no nível da empresa: o usuário não verá este item no MegaDesk." : undefined}>
-                    <input
-                      type="checkbox"
-                      checked={hasPermission}
-                      onChange={(e) => {
-                        let newPermissions = e.target.checked
-                          ? [...currentPermissions.filter((p: string) => p !== mod), mod]
-                          : currentPermissions.filter((p: string) => p !== mod);
-                        if (mod === "conversas") {
-                          newPermissions = e.target.checked
-                            ? [...newPermissions.filter((p: string) => p !== "atendimento_ativo"), "atendimento_ativo"]
-                            : newPermissions.filter((p: string) => p !== "atendimento_ativo");
-                        }
-                        setEditingPermissions((prev) => ({ ...prev, [expandedUser]: newPermissions }));
-                      }}
-                      className="rounded border-slate-600 bg-slate-700 text-blue-500 focus:ring-blue-500/50"
-                    />
-                    <span className="text-sm text-slate-300">{(MODULE_LABELS as Record<string, string>)[mod] ?? mod}</span>
-                    {blockedByCompany && (
-                      <span className="ml-auto rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                        Bloqueado pela empresa
-                      </span>
+                  <button
+                    key={user.id}
+                    type="button"
+                    onClick={() => setSelectedUserId(user.id)}
+                    className={cn(
+                      "rounded-xl border p-4 text-left transition flex items-start justify-between gap-3",
+                      isSelected
+                        ? "border-cyan-400/70 bg-cyan-950/30 ring-1 ring-cyan-400/40"
+                        : "border-white/10 bg-slate-950/40 hover:border-white/25 hover:bg-slate-900/70",
                     )}
-                  </label>
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-semibold text-white truncate">{user.name}</p>
+                        {hasPendingDraft && (
+                          <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" title="Alterações não salvas" />
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400 truncate mt-0.5">{user.email}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+                          {ROLE_LABELS[user.role] ?? user.role}
+                        </span>
+                        <span className="rounded-md border border-cyan-400/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-200">
+                          {userEffectiveCount} de {enabledModules.length} liberados
+                        </span>
+                      </div>
+                    </div>
+                    <Settings className={cn("h-4 w-4 shrink-0 mt-0.5", isSelected ? "text-cyan-300" : "text-slate-500")} />
+                  </button>
                 );
               })}
             </div>
-            <p className="text-xs text-slate-400 mt-3">
-              Home, Configurações, Ajuda, Notificações e Preferências Visuais são ativas por padrão para todos os usuários.
-            </p>
-            {/* Botões de Ação */}
-            <div className="mt-6 flex gap-3 justify-end">
-              <button
-                onClick={() => setExpandedUser("")}
-                className="px-4 py-2 rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 transition"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={() => {
-                  const newPermissions = editingPermissions[expandedUser] ?? users.find((u: any) => u.id === expandedUser)?.permissions ?? [];
-                  updatePermissions.mutate({
-                    clientId: client.clientId,
-                    userId: expandedUser,
-                    permissions: newPermissions,
-                  });
-                }}
-                disabled={updatePermissions.isPending}
-                className="px-4 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition disabled:opacity-50"
-              >
-                {updatePermissions.isPending ? "Salvando..." : "Salvar Permissões"}
-              </button>
-            </div>
+
+            {/* Matriz Granular do Usuário Selecionado */}
+            {selectedUser && (
+              <div className="rounded-2xl border border-white/10 bg-slate-950/50 p-5 space-y-6">
+                {/* Cabeçalho + Contador + Ações Rápidas */}
+                <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+                  <div>
+                    <p className="text-base font-semibold text-white">
+                      {selectedUserEffectiveModules.length} de {enabledModules.length} módulos da empresa liberados para{" "}
+                      <span className="text-cyan-300">{selectedUser.name}</span>
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {selectedUser.email} • {ROLE_LABELS[selectedUser.role] ?? selectedUser.role}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={updatePermissions.isPending || enabledModules.length === 0}
+                      onClick={() =>
+                        setEditingUserModules((prev) => ({
+                          ...prev,
+                          [selectedUser.id]: [...enabledModules],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-900/40 disabled:opacity-50"
+                    >
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      Liberar Tudo da Empresa para este Usuário
+                    </button>
+                    <button
+                      type="button"
+                      disabled={updatePermissions.isPending}
+                      onClick={() =>
+                        setEditingUserModules((prev) => ({
+                          ...prev,
+                          [selectedUser.id]: [],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/10 hover:text-red-300 disabled:opacity-50"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Desmarcar Tudo
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4 Grupos de Módulos & Sub-páginas */}
+                <div className="space-y-6">
+                  {USER_PERMISSION_GROUPS.map((group) => {
+                    const groupItems = MODULE_CATALOG.filter((m) => m.group === group.id);
+                    const groupKeys = groupItems.map((m) => m.key);
+                    const companyEnabledInGroup = groupKeys.filter((k) => enabledModules.includes(k));
+                    const userActiveInGroup = companyEnabledInGroup.filter((k) =>
+                      selectedUserEffectiveModules.includes(k),
+                    );
+                    const allGroupChecked =
+                      companyEnabledInGroup.length > 0 &&
+                      userActiveInGroup.length === companyEnabledInGroup.length;
+
+                    return (
+                      <div key={group.id}>
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <h5 className={`text-xs font-semibold uppercase tracking-wider ${group.titleColorClass}`}>
+                            {group.title} ({userActiveInGroup.length}/{companyEnabledInGroup.length} da empresa)
+                          </h5>
+                          {companyEnabledInGroup.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={updatePermissions.isPending}
+                              onClick={() =>
+                                setUserGroupModules(selectedUser.id, groupKeys, !allGroupChecked)
+                              }
+                              className="text-[11px] font-medium text-slate-400 hover:text-white transition"
+                            >
+                              {allGroupChecked ? "Desmarcar grupo" : "Liberar grupo inteiro"}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                          {groupItems.map((mod) => {
+                            const isActiveInCompany = enabledModules.includes(mod.key);
+                            const isChecked = isActiveInCompany && selectedUserEffectiveModules.includes(mod.key);
+
+                            return (
+                              <label
+                                key={mod.key}
+                                title={
+                                  !isActiveInCompany
+                                    ? "Inativo na empresa: habilite este módulo no Bloco 1 para liberá-lo aos usuários."
+                                    : mod.description
+                                }
+                                className={cn(
+                                  "flex items-start gap-3 rounded-xl border p-3 transition",
+                                  !isActiveInCompany
+                                    ? "border-white/5 bg-slate-900/30 text-slate-500 opacity-60 cursor-not-allowed"
+                                    : isChecked
+                                      ? `${group.activeCardClass} cursor-pointer`
+                                      : "border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 cursor-pointer",
+                                )}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  disabled={!isActiveInCompany || updatePermissions.isPending}
+                                  onChange={() => toggleUserModule(selectedUser.id, mod.key)}
+                                  className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-cyan-500 focus:ring-cyan-500/40 disabled:opacity-40"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold truncate">{mod.label}</span>
+                                    {!isActiveInCompany && (
+                                      <span className="inline-flex items-center gap-1 rounded-full border border-slate-600/60 bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-400 shrink-0">
+                                        <Lock className="h-2.5 w-2.5" />
+                                        Inativo na empresa
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">{mod.description}</p>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="text-xs text-slate-400">
+                  Home, Configurações, Ajuda e Notificações permanecem acessíveis por padrão para todos os usuários ativos.
+                </p>
+
+                {/* Rodapé de Ação do Usuário */}
+                <div className="flex flex-wrap items-center justify-end gap-3 border-t border-white/10 pt-4">
+                  {hasSelectedUserChanges && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingUserModules((prev) => {
+                          const next = { ...prev };
+                          delete next[selectedUser.id];
+                          return next;
+                        })
+                      }
+                      className="rounded-xl border border-white/10 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-white/5"
+                    >
+                      Descartar Alterações
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePermissions.mutate({
+                        clientId: client.clientId,
+                        userId: selectedUser.id,
+                        permissions: selectedUserEffectiveModules,
+                      });
+                    }}
+                    disabled={updatePermissions.isPending}
+                    className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 transition disabled:opacity-50"
+                  >
+                    <Save className="h-4 w-4" />
+                    {updatePermissions.isPending ? "Salvando..." : "Salvar Permissões do Usuário"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

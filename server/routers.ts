@@ -8,7 +8,15 @@ import { decodeConversationMediaDataUrl, removeConversationMedia } from "./conve
 import { TRPCError } from "@trpc/server";
 import { router, publicProcedure, adminProcedure, megadeskProcedure } from "./_core/trpc";
 import { CONFIGURABLE_MODULES as CANONICAL_CONFIGURABLE_MODULES, COOKIE_NAME, normalizeModuleNamesToBackend, normalizeModuleNamesToAdmin } from "@shared/const";
-import { resolveTenantEnabledModules, syncLegacyClientModules } from "../shared/tenant-modules";
+import {
+  extractUserAllowedModules,
+  isTenantModuleKey,
+  isUserPermissionAllowedByTenant,
+  resolveEffectiveUserModules,
+  resolveTenantEnabledModules,
+  serializeUserPermissionsFromModules,
+  syncLegacyClientModules,
+} from "../shared/tenant-modules";
 import { loadMegaDeskStructuredState, saveMegaDeskStructuredState, persistMegaDeskClientUser, MegaDeskClientUserPersistenceError, recordMegaDeskMetric, readMegaDeskTenantObservability, type MegaDeskStructuredState, getDb, getPool, createMegaDeskBackup, listMegaDeskBackups, getMegaDeskBackupInfo, applyMegaDeskBackup } from "./db";
 import bcrypt from "bcryptjs";
 import { megaadminCredentials, megadeskDomainClientUsers } from "../drizzle/schema";
@@ -435,50 +443,80 @@ export function rolePermissions(role: MegaClient["users"][number]["role"]) {
   return map[role];
 }
 
-// Resolve permissões finais do usuário, respeitando customizações e módulos do cliente
-export function resolveUserPermissions(user: MegaClient["users"][number], clientModules?: string[]) {
+// Resolve permissões finais do usuário, respeitando customizações e módulos do cliente (Empresa ∩ Usuário)
+export function resolveUserPermissions(
+  user: MegaClient["users"][number],
+  clientModules?: string[],
+  clientEnabledModules?: string[],
+) {
   const base = ["home", "settings", "notifications"];
-  
-  // CORREÇÃO: Se o usuário tem permissões customizadas, usar APENAS as customizadas
-  // Não misturar com permissões da role
+
+  // Se o usuário tem permissões explícitas (mesmo array vazio), usar APENAS as explícitas.
+  // Nunca fazer bypass por role (inclusive admin) quando há permissões definidas.
   let finalPerms: string[];
-  
-  if (user.permissions && user.permissions.length > 0) {
-    // Permissões customizadas: normalizar para formato backend (hífen)
-    const normalizedCustomPerms = normalizeModuleNamesToBackend(user.permissions);
+
+  if (Array.isArray(user.permissions)) {
+    const normalizedCustomPerms = user.permissions.map((perm) =>
+      isTenantModuleKey(perm) ? perm : normalizeModuleNamesToBackend([perm])[0] ?? perm,
+    );
     finalPerms = [...base, ...normalizedCustomPerms];
   } else {
-    // Sem customizações: usar permissões da role
+    // Sem customizações (undefined): usar permissões padrão da role
     finalPerms = rolePermissions(user.role);
   }
 
-  // O CRM completo permanece restrito a admin/manager mesmo diante de uma
-  // permissão persistida arbitrária, sem reduzir os demais módulos já
-  // autorizados explicitamente para agent/viewer.
+  // O CRM/clientes legado no ERP permanece coerente apenas quando explicitamente autorizado
   if (user.role === "agent" || user.role === "viewer") {
     finalPerms = finalPerms.filter((permission) => permission !== "clients");
-  } else if (finalPerms.includes("erp") && !finalPerms.includes("clients")) {
-    // Clientes pertence ao ERP Essencial. Mantém compatibilidade com usuários
-    // administrativos criados antes da permissão granular "clients" existir.
+  } else if (
+    finalPerms.includes("erp") &&
+    !finalPerms.includes("clients") &&
+    !finalPerms.some((p) => p.startsWith("erp."))
+  ) {
+    // Mantém compatibilidade com usuários legados criados antes da permissão granular existir.
     finalPerms.push("clients");
   }
-  
-  // CORREÇÃO: Filtrar por módulos do cliente (respeitar o que foi liberado)
-  if (clientModules && clientModules.length > 0) {
-    // Normalizar módulos do cliente para formato backend (hífen)
-    const normalizedModules = normalizeModuleNamesToBackend(clientModules);
-    
-    // Filtra permissões para apenas as que correspondem a módulos ativados
-    const filteredPerms = finalPerms.filter(perm => {
-      // Base permissions sempre incluídas
-      if (base.includes(perm) || perm === "motoboy") return true;
-      // Permissões que correspondem a módulos ativados
-      return normalizedModules.includes(perm) || (perm === "clients" && normalizedModules.includes("erp"));
+
+  const hasCompanyGranular = Array.isArray(clientEnabledModules) && clientEnabledModules.length > 0;
+  const hasCompanyLegacy = Array.isArray(clientModules) && clientModules.length > 0;
+
+  if (hasCompanyGranular || hasCompanyLegacy) {
+    const normalizedModules = hasCompanyLegacy ? normalizeModuleNamesToBackend(clientModules) : [];
+
+    const filteredPerms = finalPerms.filter((perm) => {
+      if (base.includes(perm)) return true;
+
+      if (hasCompanyGranular) {
+        if (!isUserPermissionAllowedByTenant(perm, clientEnabledModules)) {
+          return false;
+        }
+        if (isTenantModuleKey(perm)) {
+          return true;
+        }
+      }
+
+      if (hasCompanyLegacy) {
+        if (perm === "motoboy") {
+          return hasCompanyGranular ? clientEnabledModules.includes("motoboy") : true;
+        }
+        if (isTenantModuleKey(perm)) {
+          if (perm === "atendimento") return normalizedModules.includes("conversations") || normalizedModules.includes("active-attendance");
+          if (perm === "chamados") return normalizedModules.includes("tickets");
+          if (perm === "assistente_ia") return normalizedModules.includes("ai-assistant");
+          if (perm === "rastreamento" || perm === "delivery") return normalizedModules.includes("tracking");
+          if (perm.startsWith("crm.")) return normalizedModules.includes("crm");
+          if (perm.startsWith("erp.")) return normalizedModules.includes("erp");
+          return false;
+        }
+        return normalizedModules.includes(perm) || (perm === "clients" && (normalizedModules.includes("erp") || normalizedModules.includes("crm")));
+      }
+
+      return true;
     });
-    
+
     return Array.from(new Set(filteredPerms));
   }
-  
+
   return Array.from(new Set(finalPerms));
 }
 
@@ -545,13 +583,23 @@ async function emitConversationEventBestEffort(clientId: string, event: string, 
 }
 
 export function sanitizeClient(client: MegaClient) {
+  const companyModules = resolveTenantEnabledModules(client.nicheProfile, client.enabledModules);
   return {
     ...client,
     apiToken: undefined,
     tokenHint: tokenHint(client.apiToken),
     nicheProfile: client.nicheProfile ?? "personalizado",
-    enabledModules: resolveTenantEnabledModules(client.nicheProfile, client.enabledModules),
-    users: client.users.map((user) => sanitizeMegaAdminUser({ ...user, permissions: resolveUserPermissions(user, client.modules) })),
+    enabledModules: companyModules,
+    users: client.users.map((user) => {
+      const resolvedPermissions = resolveUserPermissions(user, client.modules, companyModules);
+      const userModules = extractUserAllowedModules(user.permissions ?? resolvedPermissions);
+      const effectiveModules = resolveEffectiveUserModules(companyModules, resolvedPermissions);
+      return {
+        ...sanitizeMegaAdminUser({ ...user, permissions: resolvedPermissions }),
+        userModules,
+        effectiveModules,
+      };
+    }),
   };
 }
 
@@ -1044,22 +1092,29 @@ export const appRouter = router({
       if (!user) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Usuário não encontrado neste cliente." });
       }
-      // CORREÇÃO: Normalizar permissões recebidas do MegaAdmin (underscore → hífen)
-      let normalizedPermissions = normalizeModuleNamesToBackend(input.permissions);
-      if (normalizedPermissions.includes("conversations") && !normalizedPermissions.includes("active-attendance")) {
-        normalizedPermissions.push("active-attendance");
-      } else if (!normalizedPermissions.includes("conversations")) {
-        normalizedPermissions = normalizedPermissions.filter((p) => p !== "active-attendance");
-      }
+      // Normalizar e serializar permissões individuais (chaves granulares + tokens legados sincronizados)
+      const companyModules = resolveTenantEnabledModules(client.nicheProfile, client.enabledModules);
+      const selectedGranularModules = extractUserAllowedModules(input.permissions);
+      const normalizedPermissions = serializeUserPermissionsFromModules(selectedGranularModules);
       const updatedUser = { ...user, permissions: normalizedPermissions };
       const auditEntry = makeAudit("MegaAdmin", `Permissões atualizadas para usuário ${updatedUser.email}`, client.clientId);
       await persistExistingClientUser(client, user.id, { permissions: normalizedPermissions }, auditEntry);
       Object.assign(user, updatedUser);
       appendAudit(auditEntry);
       await persistSyncState();
-      // Retornar permissões resolvidas (sem misturar com role)
-      const resolvedPermissions = resolveUserPermissions(updatedUser, client.modules);
-      return { ok: true, user: sanitizeMegaAdminUser({ ...updatedUser, permissions: resolvedPermissions }) };
+      const resolvedPermissions = resolveUserPermissions(updatedUser, client.modules, companyModules);
+      const effectiveModules = resolveEffectiveUserModules(companyModules, resolvedPermissions);
+      return {
+        ok: true,
+        companyModules,
+        userPermissions: selectedGranularModules,
+        effectiveModules,
+        user: {
+          ...sanitizeMegaAdminUser({ ...updatedUser, permissions: resolvedPermissions }),
+          userModules: selectedGranularModules,
+          effectiveModules,
+        },
+      };
     }),
     deleteClient: adminProcedure
       .input(z.object({ clientId: z.string(), reason: z.enum(TENANT_QUARANTINE_REASONS) }))
@@ -2079,7 +2134,10 @@ export const appRouter = router({
         }
         const { tenant: client, user } = matches[0];
         const { expiresAt } = await createOperationalSession({ userId: user.id, clientId: client.clientId }, ctx.res, ctx.req);
-        const permissions = resolveUserPermissions(user, client.modules);
+        const companyModules = resolveTenantEnabledModules(client.nicheProfile, client.enabledModules);
+        const permissions = resolveUserPermissions(user, client.modules, companyModules);
+        const effectiveModules = resolveEffectiveUserModules(companyModules, permissions);
+        const userPermissions = extractUserAllowedModules(user.permissions ?? permissions);
         audit("MegaDesk", "Login realizado", client.clientId);
         await persistSyncState();
         return {
@@ -2094,7 +2152,10 @@ export const appRouter = router({
             plan: client.plan,
             modules: client.modules,
             nicheProfile: client.nicheProfile ?? "personalizado",
-            enabledModules: resolveTenantEnabledModules(client.nicheProfile, client.enabledModules),
+            companyModules,
+            userPermissions,
+            effectiveModules,
+            enabledModules: effectiveModules,
             expiresAt: expiresAt.getTime(),
           },
         };
@@ -2109,7 +2170,14 @@ export const appRouter = router({
           audit("MegaDesk", "Refresh negado por identidade ou estado inválido", ctx.tenantId, false);
           throw new TRPCError({ code: "UNAUTHORIZED", message: "Sessão expirada. Faça login novamente." });
         }
-        const permissions = resolveUserPermissions({ ...user, role: ctx.operationalUserRole, permissions: ctx.operationalPermissions }, client.modules);
+        const companyModules = resolveTenantEnabledModules(client.nicheProfile, client.enabledModules);
+        const permissions = resolveUserPermissions(
+          { ...user, role: ctx.operationalUserRole, permissions: user.permissions ?? ctx.operationalPermissions },
+          client.modules,
+          companyModules,
+        );
+        const effectiveModules = resolveEffectiveUserModules(companyModules, permissions);
+        const userPermissions = extractUserAllowedModules(user.permissions ?? permissions);
         return {
           ok: true,
           session: {
@@ -2122,7 +2190,10 @@ export const appRouter = router({
             plan: client.plan,
             modules: client.modules,
             nicheProfile: client.nicheProfile ?? "personalizado",
-            enabledModules: resolveTenantEnabledModules(client.nicheProfile, client.enabledModules),
+            companyModules,
+            userPermissions,
+            effectiveModules,
+            enabledModules: effectiveModules,
           },
         };
       }),
