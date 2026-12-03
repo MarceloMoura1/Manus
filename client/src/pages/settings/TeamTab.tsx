@@ -1,16 +1,23 @@
 import React, { useState } from 'react';
 import { trpc } from '@/lib/trpc';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
 import {
-  Users, Shield, Key, UserPlus, UserX, Trash2, Edit2, Loader2,
-  Lock, Eye, EyeOff, CheckCircle2, AlertTriangle, AlertCircle, Save, Check
+  Users, UserPlus, Trash2, Edit2, Loader2, Lock
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  TeamMemberFormModal,
+  type TeamMemberRoleOption,
+  type TeamMemberSubmitPayload,
+} from '@/components/TeamMemberFormModal';
+import {
+  ALL_MODULE_KEYS,
+  MODULE_CATALOG,
+  hasDeliveryFeature,
+  resolveEffectiveUserModules,
+  type TenantModuleKey,
+} from '@shared/tenant-modules';
 
 export const AVAILABLE_PERMISSIONS = [
   { key: 'conversations', label: 'Atendimento' },
@@ -79,18 +86,6 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
   // Estados de modais
   const [showAddUser, setShowAddUser] = useState(false);
   const [editingUser, setEditingUser] = useState<TeamUser | null>(null);
-  const [editPassword, setEditPassword] = useState('');
-  const [showEditPassword, setShowEditPassword] = useState(false);
-
-  // Estado para novo usuário
-  const [newUser, setNewUser] = useState({
-    name: '',
-    email: '',
-    password: '',
-    role: 'agent' as 'admin' | 'manager' | 'agent' | 'viewer',
-    permissions: defaultPermsByRole['agent'],
-  });
-  const [showNewPassword, setShowNewPassword] = useState(false);
 
   // Queries
   const { data: clientInfo } = trpc.megadeskSettings.getClientInfo.useQuery(
@@ -115,13 +110,6 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
       toast.success('Usuário adicionado com sucesso!');
       invalidateTeamQueries();
       setShowAddUser(false);
-      setNewUser({
-        name: '',
-        email: '',
-        password: '',
-        role: 'agent',
-        permissions: defaultPermsByRole['agent'],
-      });
     },
     onError: (err) => toast.error(err.message || 'Erro ao adicionar usuário.'),
   });
@@ -131,7 +119,6 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
       toast.success('Usuário atualizado com sucesso!');
       invalidateTeamQueries();
       setEditingUser(null);
-      setEditPassword('');
     },
     onError: (err) => toast.error(err.message || 'Erro ao atualizar usuário.'),
   });
@@ -161,26 +148,39 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
 
   const activeUsers = users.filter((u) => u.status === 'active');
   const maxUsers = clientInfo?.maxUsers ?? 5;
-
-  const handleRoleChangeForNew = (role: 'admin' | 'manager' | 'agent' | 'viewer') => {
-    setNewUser((p) => ({ ...p, role, permissions: defaultPermsByRole[role] ?? [] }));
-  };
+  const companyModules: TenantModuleKey[] = (clientInfo?.companyModules as TenantModuleKey[] | undefined) ?? [...ALL_MODULE_KEYS];
+  const hasDelivery = hasDeliveryFeature(clientInfo?.nicheProfile, companyModules);
 
   const handleOpenAddUser = () => {
-    setNewUser({
-      name: '',
-      email: '',
-      password: '',
-      role: 'agent',
-      permissions: defaultPermsByRole['agent'],
-    });
-    setShowNewPassword(false);
     setShowAddUser(true);
   };
 
-  const handleRoleChangeForEdit = (role: 'admin' | 'manager' | 'agent' | 'viewer') => {
+  const handleCreateSubmit = async (payload: TeamMemberSubmitPayload) => {
+    await addMutation.mutateAsync({
+      clientId,
+      userRole,
+      name: payload.name,
+      email: payload.email,
+      password: payload.password ?? '',
+      role: payload.role,
+      status: payload.status,
+      permissions: payload.permissions,
+    });
+  };
+
+  const handleEditSubmit = async (payload: TeamMemberSubmitPayload) => {
     if (!editingUser) return;
-    setEditingUser((p) => (p ? { ...p, role, permissions: defaultPermsByRole[role] ?? [] } : null));
+    await updateMutation.mutateAsync({
+      clientId,
+      userRole,
+      userId: editingUser.userId,
+      name: payload.name,
+      email: payload.email,
+      role: payload.role,
+      status: payload.status,
+      permissions: payload.permissions,
+      password: payload.password || undefined,
+    });
   };
 
   const handleDeleteUser = (user: TeamUser) => {
@@ -291,20 +291,30 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
                         </div>
                         <p className="text-xs text-slate-500 truncate mt-0.5">{user.email}</p>
 
-                        {/* Badges de permissões */}
-                        <div className="flex flex-wrap gap-1 mt-2">
-                          {user.permissions
-                            .filter((perm) => perm !== 'active-attendance')
-                            .slice(0, 6)
-                            .map((perm) => {
-                              const p = AVAILABLE_PERMISSIONS.find((ap) => ap.key === perm);
-                              return p ? (
-                                <span key={perm} className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                  {p.label}
+                        {/* Badges de permissões efetivas (Empresa ∩ Usuário) */}
+                        {(() => {
+                          const effective = resolveEffectiveUserModules(companyModules, user.permissions);
+                          return (
+                            <div className="flex flex-wrap items-center gap-1 mt-2">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-cyan-50 text-cyan-700 border border-cyan-200 dark:bg-cyan-950/50 dark:text-cyan-300 dark:border-cyan-800">
+                                {effective.length} de {companyModules.length} módulos
+                              </span>
+                              {effective.slice(0, 5).map((modKey) => {
+                                const mod = MODULE_CATALOG.find((m) => m.key === modKey);
+                                return mod ? (
+                                  <span key={modKey} className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                    {mod.label}
+                                  </span>
+                                ) : null;
+                              })}
+                              {effective.length > 5 && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                                  +{effective.length - 5}
                                 </span>
-                              ) : null;
-                            })}
-                        </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -317,8 +327,6 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
                         title="Editar usuário completo"
                         onClick={() => {
                           setEditingUser({ ...user });
-                          setEditPassword('');
-                          setShowEditPassword(false);
                         }}
                       >
                         <Edit2 className="w-3.5 h-3.5" /> Editar
@@ -341,382 +349,46 @@ export function TeamTab({ clientId, userRole }: { clientId: string; userRole: st
         </div>
       )}
 
-      {/* ─── MODAL COMPLETO DE EDIÇÃO DE USUÁRIO ─────────────────────────────── */}
-      <Dialog open={!!editingUser} onOpenChange={(open) => { if (!open) setEditingUser(null); }}>
-        <DialogContent className="sm:max-w-lg bg-white border border-slate-200 shadow-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-slate-900">
-              <Edit2 className="w-5 h-5 text-blue-600" />
-              Editar Usuário — {editingUser?.name}
-            </DialogTitle>
-          </DialogHeader>
+      {/* ─── MODAL UNIFICADO: EDITAR USUÁRIO ─────────────────────────────────── */}
+      <TeamMemberFormModal
+        open={Boolean(editingUser)}
+        mode="edit"
+        initialData={
+          editingUser
+            ? {
+                userId: editingUser.userId,
+                name: editingUser.name,
+                email: editingUser.email,
+                role: (editingUser.permissions?.some((p) => String(p).toLowerCase() === 'motoboy')
+                  ? 'motoboy'
+                  : editingUser.role) as TeamMemberRoleOption,
+                status: editingUser.status,
+                permissions: editingUser.permissions,
+              }
+            : null
+        }
+        companyModules={companyModules}
+        showMotoboyOption={hasDelivery}
+        isSubmitting={updateMutation.isPending}
+        isDeleting={deleteMutation.isPending}
+        onOpenChange={(open) => {
+          if (!open) setEditingUser(null);
+        }}
+        onSubmit={handleEditSubmit}
+        onDelete={editingUser ? () => handleDeleteUser(editingUser) : undefined}
+      />
 
-          {editingUser && (
-            <div className="space-y-4 py-2 text-slate-800">
-              {/* Nome completo */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  Nome Completo *
-                </label>
-                <Input
-                  value={editingUser.name}
-                  onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })}
-                  placeholder="Nome do usuário"
-                />
-              </div>
-
-              {/* E-mail (com validação de unicidade) */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                  E-mail *
-                </label>
-                <Input
-                  type="email"
-                  value={editingUser.email}
-                  onChange={(e) => setEditingUser({ ...editingUser, email: e.target.value })}
-                  placeholder="usuario@empresa.com"
-                />
-              </div>
-
-              {/* Cargo e Status */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                    Cargo / Papel
-                  </label>
-                  <Select
-                    value={editingUser.role}
-                    onValueChange={(v) => handleRoleChangeForEdit(v as any)}
-                  >
-                    <SelectTrigger className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 text-slate-900 dark:text-slate-100">
-                      {Object.entries(ROLE_LABELS).map(([k, v]) => (
-                        <SelectItem key={k} value={k} className="hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-slate-900 dark:text-slate-100">{v}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                    Status
-                  </label>
-                  <Select
-                    value={editingUser.status}
-                    onValueChange={(v) => setEditingUser({ ...editingUser, status: v as 'active' | 'blocked' })}
-                  >
-                    <SelectTrigger className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 text-slate-900 dark:text-slate-100">
-                      <SelectItem value="active" className="hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-slate-900 dark:text-slate-100">Ativo</SelectItem>
-                      <SelectItem value="blocked" className="hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-slate-900 dark:text-slate-100">Inativo / Bloqueado</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              {/* Redefinição de Senha (opcional) */}
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                    <Key className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Redefinir Senha (opcional)</span>
-                  </div>
-                  <span className="text-[11px] text-slate-400">Deixe em branco para manter a atual</span>
-                </div>
-                <div className="relative">
-                  <Input
-                    type={showEditPassword ? 'text' : 'password'}
-                    name="edit_user_password"
-                    autoComplete="new-password"
-                    data-lpignore="true"
-                    placeholder="Digite nova senha (mínimo 6 caracteres)"
-                    value={editPassword}
-                    onChange={(e) => setEditPassword(e.target.value)}
-                    className="pr-10 bg-white"
-                  />
-                  <button
-                    type="button"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    onClick={() => setShowEditPassword(!showEditPassword)}
-                  >
-                    {showEditPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Permissões */}
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  Permissões de Acesso
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-1">
-                  {AVAILABLE_PERMISSIONS.map((perm) => {
-                    const checked = isPermChecked(editingUser.permissions, perm.key);
-                    return (
-                      <label
-                        key={perm.key}
-                        className={`flex items-center gap-2.5 p-2.5 rounded-lg border text-xs cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-blue-50 border-blue-200 text-blue-900 dark:bg-blue-950/40 dark:border-blue-800 dark:text-blue-200'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(val) => {
-                            setEditingUser({
-                              ...editingUser,
-                              permissions: togglePermission(editingUser.permissions, perm.key, !!val),
-                            });
-                          }}
-                        />
-                        <span className="truncate font-medium">{perm.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Home, Configurações, Ajuda, Notificações e Preferências Visuais são ativas por padrão para todos os usuários.
-                </p>
-              </div>
-            </div>
-          )}
-
-          <DialogFooter className="flex flex-col sm:flex-row items-center justify-between gap-2 border-t pt-3">
-            {/* Ação de Excluir dentro do próprio modal de edição */}
-            {editingUser && (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                className="gap-1.5 w-full sm:w-auto"
-                onClick={() => handleDeleteUser(editingUser)}
-                disabled={deleteMutation.isPending || updateMutation.isPending}
-              >
-                <Trash2 className="w-3.5 h-3.5" /> Excluir Usuário
-              </Button>
-            )}
-
-            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEditingUser(null)}
-                disabled={updateMutation.isPending}
-              >
-                Cancelar
-              </Button>
-              <Button
-                size="sm"
-                className="bg-blue-600 hover:bg-blue-700 text-white gap-1.5"
-                disabled={updateMutation.isPending}
-                onClick={() => {
-                  if (!editingUser) return;
-                  if (!editingUser.name.trim()) {
-                    toast.error('Informe o nome do usuário.');
-                    return;
-                  }
-                  if (!editingUser.email.trim()) {
-                    toast.error('Informe o e-mail do usuário.');
-                    return;
-                  }
-                  if (editPassword && editPassword.trim().length < 6) {
-                    toast.error('A nova senha deve ter no mínimo 6 caracteres.');
-                    return;
-                  }
-
-                  updateMutation.mutate({
-                    clientId,
-                    userRole,
-                    userId: editingUser.userId,
-                    name: editingUser.name.trim(),
-                    email: editingUser.email.trim().toLowerCase(),
-                    role: editingUser.role,
-                    status: editingUser.status,
-                    permissions: editingUser.permissions,
-                    password: editPassword.trim() || undefined,
-                  });
-                }}
-              >
-                {updateMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                Salvar Alterações
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ─── MODAL DE ADICIONAR USUÁRIO ───────────────────────────────────────── */}
-      <Dialog open={showAddUser} onOpenChange={setShowAddUser}>
-        <DialogContent className="sm:max-w-lg bg-white border border-slate-200 shadow-2xl">
-          <form
-            autoComplete="off"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!newUser.name.trim()) { toast.error('Informe o nome do usuário.'); return; }
-              if (!newUser.email.trim()) { toast.error('Informe o e-mail do usuário.'); return; }
-              if (newUser.password.length < 6) { toast.error('A senha deve ter no mínimo 6 caracteres.'); return; }
-
-              addMutation.mutate({
-                clientId,
-                userRole,
-                name: newUser.name.trim(),
-                email: newUser.email.trim().toLowerCase(),
-                password: newUser.password,
-                role: newUser.role,
-                permissions: newUser.permissions,
-              });
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-slate-900">
-                <UserPlus className="w-5 h-5 text-purple-600" />
-                Adicionar Novo Usuário
-              </DialogTitle>
-            </DialogHeader>
-
-            {/* Injeção de Dummy Inputs de Armadilha (Engodo anti-autofill do Chrome/Chromium) */}
-            <input type="text" name="chrome_fake_user" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" autoComplete="off" />
-            <input type="password" name="chrome_fake_pass" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" autoComplete="off" />
-
-            <div className="space-y-4 py-2 text-slate-800">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                    Nome Completo *
-                  </label>
-                  <Input
-                    name="new_user_name"
-                    autoComplete="off"
-                    placeholder="Nome do usuário"
-                    value={newUser.name}
-                    onChange={(e) => setNewUser((p) => ({ ...p, name: e.target.value }))}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                    Cargo
-                  </label>
-                  <Select
-                    value={newUser.role}
-                    onValueChange={(v) => handleRoleChangeForNew(v as any)}
-                  >
-                    <SelectTrigger className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl z-50 text-slate-900 dark:text-slate-100">
-                      {Object.entries(ROLE_LABELS).map(([k, v]) => (
-                        <SelectItem key={k} value={k} className="hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer text-slate-900 dark:text-slate-100">{v}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  E-mail *
-                </label>
-                <Input
-                  type="email"
-                  name="new_user_email"
-                  autoComplete="off"
-                  data-lpignore="true"
-                  data-form-type="other"
-                  placeholder="usuario@empresa.com"
-                  value={newUser.email}
-                  onChange={(e) => setNewUser((p) => ({ ...p, email: e.target.value }))}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  Senha de Acesso *
-                </label>
-                <div className="relative">
-                  <Input
-                    type={showNewPassword ? 'text' : 'password'}
-                    name="new_user_password"
-                    autoComplete="new-password"
-                    data-lpignore="true"
-                    placeholder="Mínimo 6 caracteres"
-                    value={newUser.password}
-                    onChange={(e) => setNewUser((p) => ({ ...p, password: e.target.value }))}
-                    className="pr-10 bg-white"
-                  />
-                  <button
-                    type="button"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                    onClick={() => setShowNewPassword(!showNewPassword)}
-                  >
-                    {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  Permissões de Acesso
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-1">
-                  {AVAILABLE_PERMISSIONS.map((perm) => {
-                    const checked = isPermChecked(newUser.permissions, perm.key);
-                    return (
-                      <label
-                        key={perm.key}
-                        className={`flex items-center gap-2.5 p-2.5 rounded-lg border text-xs cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-purple-50 border-purple-200 text-purple-900 dark:bg-purple-950/40 dark:border-purple-800 dark:text-purple-200'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(val) => {
-                            setNewUser((p) => ({
-                              ...p,
-                              permissions: togglePermission(p.permissions, perm.key, !!val),
-                            }));
-                          }}
-                        />
-                        <span className="truncate font-medium">{perm.label}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Home, Configurações, Ajuda, Notificações e Preferências Visuais são ativas por padrão para todos os usuários.
-                </p>
-              </div>
-            </div>
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setShowAddUser(false)}
-                disabled={addMutation.isPending}
-              >
-                Cancelar
-              </Button>
-              <Button
-                type="submit"
-                size="sm"
-                className="bg-purple-600 hover:bg-purple-700 text-white gap-1.5"
-                disabled={addMutation.isPending}
-              >
-                {addMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-                Adicionar à Equipe
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      {/* ─── MODAL UNIFICADO: ADICIONAR USUÁRIO ──────────────────────────────── */}
+      <TeamMemberFormModal
+        open={showAddUser}
+        mode="create"
+        initialData={{ name: '', email: '', role: 'agent', status: 'active' }}
+        companyModules={companyModules}
+        showMotoboyOption={hasDelivery}
+        isSubmitting={addMutation.isPending}
+        onOpenChange={setShowAddUser}
+        onSubmit={handleCreateSubmit}
+      />
     </div>
   );
 }

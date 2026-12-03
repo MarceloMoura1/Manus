@@ -33,7 +33,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AITokenUsagePage } from "@/pages/AITokenUsagePage";
 import { cn } from "@/lib/utils";
-import { hasDeliveryFeature } from "@shared/tenant-modules";
+import {
+  hasDeliveryFeature,
+  resolveEffectiveUserModules,
+  resolveTenantEnabledModules,
+  type TenantModuleKey,
+} from "@shared/tenant-modules";
+import {
+  TeamMemberFormModal,
+  type TeamMemberRoleOption,
+  type TeamMemberStatusOption,
+  type TeamMemberSubmitPayload,
+} from "@/components/TeamMemberFormModal";
 
 export type AdminHubSubTab = "equipe" | "fluxos" | "whatsapp" | "ia_knowledge" | "ia_audit";
 
@@ -59,88 +70,92 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
   // ──────────────────────────────────────────────────────────────────────────
   // SUB-ABA 1: EQUIPE & OPERADORES
   // ──────────────────────────────────────────────────────────────────────────
+  const utils = trpc.useUtils();
+  const clientInfoQuery = trpc.megadeskSettings.getClientInfo.useQuery(
+    { clientId: tenantKey, userRole: "admin" },
+    { staleTime: 30_000 }
+  );
+
+  const companyModules: TenantModuleKey[] =
+    (clientInfoQuery.data?.companyModules as TenantModuleKey[] | undefined) ??
+    resolveTenantEnabledModules(nicheProfile, enabledModules);
+
   const teamUsersQuery = trpc.megadeskSettings.listTeamUsers.useQuery(
     { clientId: tenantKey, userRole: "admin" },
     { staleTime: 10_000 }
   );
 
+  const invalidateTeamLists = () => {
+    void teamUsersQuery.refetch();
+    void utils.team.listUsers.invalidate();
+    void utils.megadeskSettings.listTeamUsers.invalidate();
+  };
+
   const addTeamUserMutation = trpc.megadeskSettings.addTeamUser.useMutation({
     onSuccess: () => {
-      void teamUsersQuery.refetch();
+      toast.success("Operador criado com sucesso!");
+      invalidateTeamLists();
       setIsAddUserOpen(false);
-      setNewUserForm({ name: "", email: "", phone: "", password: "", role: "agent" });
+    },
+    onError: (err) => {
+      toast.error(err.message || "Não foi possível criar o operador.");
     },
   });
 
   const updateTeamUserMutation = trpc.megadeskSettings.updateTeamUser.useMutation({
     onSuccess: () => {
-      void teamUsersQuery.refetch();
+      toast.success("Operador atualizado com sucesso!");
+      invalidateTeamLists();
       setEditingUser(null);
+    },
+    onError: (err) => {
+      toast.error(err.message || "Não foi possível atualizar o operador.");
     },
   });
 
-  type TeamRoleOption = "admin" | "manager" | "agent" | "viewer" | "motoboy";
+  type TeamRoleOption = TeamMemberRoleOption;
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
-  const [newUserForm, setNewUserForm] = useState<{
-    name: string;
-    email: string;
-    phone: string;
-    password: string;
-    role: TeamRoleOption;
-  }>({
-    name: "",
-    email: "",
-    phone: "",
-    password: "",
-    role: "agent",
-  });
+  const [addUserDefaultRole, setAddUserDefaultRole] = useState<TeamRoleOption>("agent");
   const [editingUser, setEditingUser] = useState<{
     userId: string;
     name: string;
     email: string;
     role: TeamRoleOption;
-    password: string;
+    status: TeamMemberStatusOption;
+    permissions: string[];
   } | null>(null);
 
   const openAddUserModal = (defaultRole: TeamRoleOption = "agent") => {
-    setNewUserForm({ name: "", email: "", phone: "", password: "", role: defaultRole });
+    setAddUserDefaultRole(defaultRole);
     setIsAddUserOpen(true);
   };
 
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newUserForm.name || !newUserForm.email || !newUserForm.password) return;
-    try {
-      await addTeamUserMutation.mutateAsync({
-        clientId: tenantKey,
-        userRole: "admin",
-        name: newUserForm.name.trim(),
-        email: newUserForm.email.trim(),
-        phone: newUserForm.phone.trim() || undefined,
-        password: newUserForm.password,
-        role: newUserForm.role,
-      });
-    } catch (err) {
-      console.error("[AdminUnifiedHub] Falha ao criar operador:", err);
-    }
+  const handleCreateUser = async (payload: TeamMemberSubmitPayload) => {
+    await addTeamUserMutation.mutateAsync({
+      clientId: tenantKey,
+      userRole: "admin",
+      name: payload.name,
+      email: payload.email,
+      phone: payload.phone,
+      password: payload.password ?? "",
+      role: payload.role,
+      permissions: payload.permissions,
+    });
   };
 
-  const handleUpdateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingUser || !editingUser.name.trim() || !editingUser.email.trim()) return;
-    try {
-      await updateTeamUserMutation.mutateAsync({
-        clientId: tenantKey,
-        userRole: "admin",
-        targetUserId: editingUser.userId,
-        name: editingUser.name.trim(),
-        email: editingUser.email.trim(),
-        role: editingUser.role,
-        ...(editingUser.password.trim().length >= 6 ? { password: editingUser.password.trim() } : {}),
-      });
-    } catch (err) {
-      console.error("[AdminUnifiedHub] Falha ao atualizar operador:", err);
-    }
+  const handleUpdateUser = async (payload: TeamMemberSubmitPayload) => {
+    if (!editingUser) return;
+    await updateTeamUserMutation.mutateAsync({
+      clientId: tenantKey,
+      userRole: "admin",
+      targetUserId: editingUser.userId,
+      name: payload.name,
+      email: payload.email,
+      role: payload.role,
+      status: payload.status,
+      permissions: payload.permissions,
+      ...(payload.password && payload.password.length >= 6 ? { password: payload.password } : {}),
+    });
   };
 
   const handleToggleUserActive = async (user: any) => {
@@ -541,6 +556,7 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
               ) : (
                 teamUsersQuery.data?.map((user: any) => {
                   const isActive = user.status === "active";
+                  const effectiveCount = resolveEffectiveUserModules(companyModules, user.permissions ?? []).length;
                   return (
                     <div key={user.userId} className="p-4 flex items-center justify-between gap-4 hover:bg-muted/40 transition-colors">
                       <div className="min-w-0 flex items-center gap-3">
@@ -553,7 +569,13 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 flex-shrink-0">
+                      <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-semibold py-0.5 border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-800 dark:bg-cyan-950/50 dark:text-cyan-300"
+                        >
+                          {effectiveCount} de {companyModules.length} módulos
+                        </Badge>
                         <Badge
                           variant="outline"
                           className={cn(
@@ -575,7 +597,8 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
                               role: (user.isMotoboy || user.permissions?.includes("motoboy")
                                 ? "motoboy"
                                 : user.role) as TeamRoleOption,
-                              password: "",
+                              status: (user.status === "blocked" ? "blocked" : "active") as TeamMemberStatusOption,
+                              permissions: Array.isArray(user.permissions) ? user.permissions : [],
                             })
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-border bg-background hover:bg-muted text-foreground transition-colors cursor-pointer"
@@ -607,209 +630,44 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
             </div>
           </div>
 
-          {/* Modal de Criação de Operador */}
-          <Dialog open={isAddUserOpen} onOpenChange={setIsAddUserOpen}>
-            <DialogContent className="sm:max-w-md bg-card border-border">
-              <DialogHeader>
-                <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
-                  <Users className="w-4 h-4 text-blue-600" />
-                  Cadastrar Novo Operador
-                </DialogTitle>
-                <DialogDescription className="text-xs text-muted-foreground">
-                  Adicione um novo membro à equipe com acesso à plataforma.
-                </DialogDescription>
-              </DialogHeader>
+          {/* Modal Unificado: Criação de Operador / Motoboy */}
+          <TeamMemberFormModal
+            open={isAddUserOpen}
+            mode="create"
+            initialData={{ name: "", email: "", role: addUserDefaultRole, status: "active" }}
+            companyModules={companyModules}
+            showPhoneField
+            showMotoboyOption={isRestaurantNiche}
+            isSubmitting={addTeamUserMutation.isPending}
+            onOpenChange={setIsAddUserOpen}
+            onSubmit={handleCreateUser}
+          />
 
-              <form onSubmit={handleCreateUser} className="space-y-4 py-2">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-foreground">Nome Completo</Label>
-                  <Input
-                    required
-                    value={newUserForm.name}
-                    onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
-                    placeholder="Ex: Carlos Silva"
-                    className="text-xs"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-foreground">E-mail de Acesso</Label>
-                  <Input
-                    type="email"
-                    required
-                    value={newUserForm.email}
-                    onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
-                    placeholder="carlos@empresa.com.br"
-                    className="text-xs"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-foreground">Telefone (Opcional)</Label>
-                  <Input
-                    type="tel"
-                    value={newUserForm.phone}
-                    onChange={(e) => setNewUserForm({ ...newUserForm, phone: e.target.value })}
-                    placeholder="(41) 99999-0000"
-                    className="text-xs"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-foreground">Senha Provisória</Label>
-                  <Input
-                    type="password"
-                    required
-                    value={newUserForm.password}
-                    onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
-                    placeholder="••••••••"
-                    className="text-xs"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-semibold text-foreground">Perfil de Acesso</Label>
-                  <Select
-                    value={newUserForm.role}
-                    onValueChange={(val: TeamRoleOption) =>
-                      setNewUserForm({ ...newUserForm, role: val })
-                    }
-                  >
-                    <SelectTrigger className="text-xs">
-                      <SelectValue placeholder="Selecione o perfil" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="agent">Atendente (Conversas &amp; Tickets)</SelectItem>
-                      <SelectItem value="manager">Gerente / Supervisor</SelectItem>
-                      <SelectItem value="admin">Administrador Completo</SelectItem>
-                      <SelectItem value="viewer">Visualizador (Somente Leitura)</SelectItem>
-                      {isRestaurantNiche && (
-                        <SelectItem value="motoboy">🛵 Motoboy (Entregador)</SelectItem>
-                      )}
-                    </SelectContent>
-                  </Select>
-                  {newUserForm.role === "motoboy" && (
-                    <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                      Acesso mobile exclusivo: Minhas Entregas (GPS + Waze/Maps + Código 4D) e Extrato de Ganhos.
-                    </p>
-                  )}
-                </div>
-
-                <DialogFooter className="pt-3">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setIsAddUserOpen(false)}
-                    className="text-xs cursor-pointer"
-                  >
-                    Cancelar
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={addTeamUserMutation.isPending}
-                    className={cn(
-                      "text-white text-xs font-semibold cursor-pointer",
-                      newUserForm.role === "motoboy"
-                        ? "bg-emerald-600 hover:bg-emerald-700"
-                        : "bg-blue-600 hover:bg-blue-700"
-                    )}
-                  >
-                    {addTeamUserMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}
-                    {newUserForm.role === "motoboy" ? "Criar Login de Motoboy" : "Criar Operador"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
-
-          {/* Modal de Edição de Operador / Motoboy */}
-          <Dialog open={Boolean(editingUser)} onOpenChange={(open) => { if (!open) setEditingUser(null); }}>
-            <DialogContent className="sm:max-w-md bg-card border-border">
-              <DialogHeader>
-                <DialogTitle className="text-base font-bold text-foreground flex items-center gap-2">
-                  <Pencil className="w-4 h-4 text-blue-600" />
-                  Editar Usuário da Equipe
-                </DialogTitle>
-                <DialogDescription className="text-xs text-muted-foreground">
-                  Altere os dados, o cargo (inclusive Motoboy) ou redefina a senha de acesso.
-                </DialogDescription>
-              </DialogHeader>
-
-              {editingUser && (
-                <form onSubmit={handleUpdateUser} className="space-y-4 py-2">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-foreground">Nome Completo</Label>
-                    <Input
-                      required
-                      value={editingUser.name}
-                      onChange={(e) => setEditingUser({ ...editingUser, name: e.target.value })}
-                      className="text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-foreground">E-mail de Acesso</Label>
-                    <Input
-                      type="email"
-                      required
-                      value={editingUser.email}
-                      onChange={(e) => setEditingUser({ ...editingUser, email: e.target.value })}
-                      className="text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-foreground">Cargo / Perfil</Label>
-                    <Select
-                      value={editingUser.role}
-                      onValueChange={(val: TeamRoleOption) =>
-                        setEditingUser({ ...editingUser, role: val })
-                      }
-                    >
-                      <SelectTrigger className="text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="agent">Atendente</SelectItem>
-                        <SelectItem value="manager">Gerente / Supervisor</SelectItem>
-                        <SelectItem value="admin">Administrador Completo</SelectItem>
-                        <SelectItem value="viewer">Visualizador</SelectItem>
-                        {isRestaurantNiche && (
-                          <SelectItem value="motoboy">🛵 Motoboy (Entregador)</SelectItem>
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-semibold text-foreground">Nova Senha (Opcional)</Label>
-                    <Input
-                      type="password"
-                      value={editingUser.password}
-                      onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
-                      placeholder="Deixe vazio para manter a senha atual"
-                      className="text-xs"
-                    />
-                  </div>
-                  <DialogFooter className="pt-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setEditingUser(null)}
-                      className="text-xs cursor-pointer"
-                    >
-                      Cancelar
-                    </Button>
-                    <Button
-                      type="submit"
-                      disabled={updateTeamUserMutation.isPending}
-                      className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      {updateTeamUserMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}
-                      Salvar Alterações
-                    </Button>
-                  </DialogFooter>
-                </form>
-              )}
-            </DialogContent>
-          </Dialog>
+          {/* Modal Unificado: Edição de Operador / Motoboy */}
+          <TeamMemberFormModal
+            open={Boolean(editingUser)}
+            mode="edit"
+            initialData={
+              editingUser
+                ? {
+                    userId: editingUser.userId,
+                    name: editingUser.name,
+                    email: editingUser.email,
+                    role: editingUser.role,
+                    status: editingUser.status,
+                    permissions: editingUser.permissions,
+                  }
+                : null
+            }
+            companyModules={companyModules}
+            showPhoneField
+            showMotoboyOption={isRestaurantNiche}
+            isSubmitting={updateTeamUserMutation.isPending}
+            onOpenChange={(open) => {
+              if (!open) setEditingUser(null);
+            }}
+            onSubmit={handleUpdateUser}
+          />
         </div>
       )}
 

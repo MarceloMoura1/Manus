@@ -4,6 +4,10 @@ import { TRPCError } from "@trpc/server";
 import { getPool } from "../../db";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
+import {
+  extractUserAllowedModules,
+  serializeUserPermissionsFromModules,
+} from "../../../shared/tenant-modules";
 
 function requireClientAdmin(userRole: string | undefined) {
   if (userRole !== "admin") {
@@ -121,7 +125,16 @@ export const teamRouter = router({
       const isMotoboy = input.role === "motoboy";
       const persistedRole: "admin" | "manager" | "agent" | "viewer" =
         input.role === "motoboy" ? "agent" : input.role;
-      const permissions = input.permissions ?? defaultPermissionsByRole[input.role] ?? [];
+      const permissions =
+        input.permissions !== undefined
+          ? serializeUserPermissionsFromModules(
+              extractUserAllowedModules(input.permissions),
+              isMotoboy ? ["motoboy"] : undefined,
+            )
+          : serializeUserPermissionsFromModules(
+              extractUserAllowedModules(defaultPermissionsByRole[input.role] ?? []),
+              isMotoboy ? ["motoboy"] : undefined,
+            );
 
       await pool.execute(
         `INSERT INTO megadesk_domain_client_users
@@ -212,16 +225,24 @@ export const teamRouter = router({
       const values: any[] = [];
       const persistedRole: "admin" | "manager" | "agent" | "viewer" | undefined =
         input.role === "motoboy" ? "agent" : input.role;
-      let effectivePermissions: string[] | undefined = input.permissions;
+      let effectivePermissions: string[] | undefined =
+        input.permissions !== undefined
+          ? serializeUserPermissionsFromModules(
+              extractUserAllowedModules(input.permissions),
+              input.role === "motoboy" ? ["motoboy"] : undefined,
+            )
+          : undefined;
       if (input.role === "motoboy" && !effectivePermissions) {
-        effectivePermissions = ["motoboy"];
+        effectivePermissions = serializeUserPermissionsFromModules(["motoboy"], ["motoboy"]);
       } else if (input.role && input.role !== "motoboy" && !effectivePermissions) {
         let prevPerms: string[] = [];
         try {
           prevPerms = JSON.parse(existing[0].permissions_json || "[]");
         } catch {}
         if (prevPerms.some((p) => String(p).toLowerCase() === "motoboy")) {
-          effectivePermissions = defaultPermissionsByRole[input.role];
+          effectivePermissions = serializeUserPermissionsFromModules(
+            extractUserAllowedModules(defaultPermissionsByRole[input.role] ?? []),
+          );
         }
       }
 

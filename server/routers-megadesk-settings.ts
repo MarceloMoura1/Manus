@@ -10,7 +10,13 @@ import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 import { syncClientDataToDb, syncTeamUsersToDb, validateSyncIntegrity, getSyncedClientData } from "./sync-megadesk";
 import { getAiTokenUsageSummary } from "./modules/ai-usage/ai-usage.service";
-import { resolveTenantEnabledModules, ALL_MODULE_KEYS, type TenantModuleKey } from "../shared/tenant-modules";
+import {
+  resolveTenantEnabledModules,
+  extractUserAllowedModules,
+  serializeUserPermissionsFromModules,
+  ALL_MODULE_KEYS,
+  type TenantModuleKey,
+} from "../shared/tenant-modules";
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -1028,11 +1034,15 @@ export const megadeskSettingsRouter = router({
         viewer: ["home", "settings", "notifications", "tickets"],
         motoboy: ["motoboy"],
       };
-      const permissions = input.permissions
-        ? isMotoboyRole && !input.permissions.includes("motoboy")
-          ? [...input.permissions, "motoboy"]
-          : input.permissions
-        : defaultPermissions[input.role];
+      const permissions = input.permissions !== undefined
+        ? serializeUserPermissionsFromModules(
+            extractUserAllowedModules(input.permissions),
+            isMotoboyRole ? ["motoboy"] : undefined,
+          )
+        : serializeUserPermissionsFromModules(
+            extractUserAllowedModules(defaultPermissions[input.role]),
+            isMotoboyRole ? ["motoboy"] : undefined,
+          );
 
       await pool.execute(
         `INSERT INTO megadesk_domain_client_users
@@ -1131,8 +1141,12 @@ export const megadeskSettingsRouter = router({
 
       const updates: string[] = [];
       const values: any[] = [];
+      const normalizedPerms =
+        input.permissions !== undefined
+          ? serializeUserPermissionsFromModules(extractUserAllowedModules(input.permissions))
+          : undefined;
       if (input.role !== undefined) { updates.push("role = ?"); values.push(input.role); }
-      if (input.permissions !== undefined) { updates.push("permissions_json = ?"); values.push(JSON.stringify(input.permissions)); }
+      if (normalizedPerms !== undefined) { updates.push("permissions_json = ?"); values.push(JSON.stringify(normalizedPerms)); }
       if (input.status !== undefined) { updates.push("status = ?"); values.push(input.status); }
       if (updates.length === 0) return { success: true };
 
@@ -1149,7 +1163,7 @@ export const megadeskSettingsRouter = router({
           id: input.targetUserId,
           ...(input.role !== undefined ? { role: input.role } : {}),
           ...(input.status !== undefined ? { status: input.status } : {}),
-          ...(input.permissions !== undefined ? { permissions: input.permissions } : {}),
+          ...(normalizedPerms !== undefined ? { permissions: normalizedPerms } : {}),
         },
         "upsert"
       );
@@ -1263,12 +1277,18 @@ export const megadeskSettingsRouter = router({
 
       const updates: string[] = [];
       const values: any[] = [];
-      let effectivePermissions: string[] | undefined = input.permissions;
+      let effectivePermissions: string[] | undefined =
+        input.permissions !== undefined
+          ? serializeUserPermissionsFromModules(
+              extractUserAllowedModules(input.permissions),
+              input.role === "motoboy" ? ["motoboy"] : undefined,
+            )
+          : undefined;
       let persistedRole: "admin" | "manager" | "agent" | "viewer" | undefined =
         input.role === "motoboy" ? "agent" : input.role;
 
       if (input.role === "motoboy" && !effectivePermissions) {
-        effectivePermissions = ["motoboy"];
+        effectivePermissions = serializeUserPermissionsFromModules(["motoboy"], ["motoboy"]);
       } else if (input.role && input.role !== "motoboy" && !effectivePermissions) {
         let prevPerms: string[] = [];
         try {
@@ -1281,7 +1301,9 @@ export const megadeskSettingsRouter = router({
             agent: ["home", "settings", "notifications", "active-attendance", "conversations", "tickets"],
             viewer: ["home", "settings", "notifications", "tickets"],
           };
-          effectivePermissions = defaultPermissionsByRole[input.role];
+          effectivePermissions = serializeUserPermissionsFromModules(
+            extractUserAllowedModules(defaultPermissionsByRole[input.role]),
+          );
         }
       }
 
@@ -1409,12 +1431,28 @@ export const megadeskSettingsRouter = router({
       requireClientAdmin(ctx.operationalUserRole);
       const pool = getPool();
       const [rows] = await pool.execute(
-        "SELECT company, max_users, plan FROM megadesk_domain_clients WHERE client_id = ?",
+        "SELECT company, max_users, plan, niche_profile, enabled_modules FROM megadesk_domain_clients WHERE client_id = ?",
         [input.clientId]
       ) as any;
       if ((rows as any[]).length === 0) return null;
       const r = (rows as any[])[0];
-      return { company: r.company, maxUsers: r.max_users, plan: r.plan };
+      let parsedEnabledModules: unknown = null;
+      if (r.enabled_modules != null) {
+        try {
+          parsedEnabledModules = typeof r.enabled_modules === "string" ? JSON.parse(r.enabled_modules) : r.enabled_modules;
+        } catch {
+          parsedEnabledModules = null;
+        }
+      }
+      const nicheProfile = String(r.niche_profile || "personalizado");
+      const companyModules = resolveTenantEnabledModules(nicheProfile, parsedEnabledModules);
+      return {
+        company: r.company,
+        maxUsers: r.max_users,
+        plan: r.plan,
+        nicheProfile,
+        companyModules,
+      };
     }),
 
   // ════════════════════════════════════════════════════════════════════════════
