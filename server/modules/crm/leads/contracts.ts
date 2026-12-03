@@ -39,10 +39,19 @@ export const leadContactItemSchema = z.object({
 
 export type LeadContactItem = z.infer<typeof leadContactItemSchema>;
 
+export const leadStageValues = [
+  "novo",
+  "em_qualificacao",
+  "qualificado",
+  "descartado",
+] as const;
+export type LeadStage = (typeof leadStageValues)[number];
+
 export const leadListInputSchema = z.object({
   search: z.string().trim().optional(),
   origin: z.enum(leadOriginValues).optional(),
   status: z.union([z.enum(leadStatusValues), z.literal("all")]).optional().default("lead"),
+  leadStage: z.union([z.enum(leadStageValues), z.literal("all")]).optional(),
   internalResponsible: z.string().trim().optional(),
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inicial inválida (AAAA-MM-DD).").optional(),
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data final inválida (AAAA-MM-DD).").optional(),
@@ -130,6 +139,7 @@ export const leadUpdateInputSchema = z.object({
     val => (val === undefined || val === null ? "" : typeof val === "string" ? val.trim() : val),
     z.string().max(5000).optional()
   ),
+  leadStage: z.enum(leadStageValues).optional(),
   contacts: z.array(leadContactItemSchema).optional(),
 });
 
@@ -159,6 +169,7 @@ export type LeadView = {
   whatsapp: string;
   email: string | null;
   status: string;
+  leadStage?: LeadStage | "convertido";
   origin: LeadOrigin;
   internalResponsible: string;
   tags: string;

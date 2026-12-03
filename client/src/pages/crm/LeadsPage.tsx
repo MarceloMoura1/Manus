@@ -33,6 +33,8 @@ import {
   AlertCircle,
   X,
   UserPlus,
+  Trash2,
+  Ban,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -43,7 +45,39 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import type { LeadView, LeadOrigin, LeadStatus, LeadContactItem } from "../../../../server/modules/crm/leads/contracts";
+import type { LeadView, LeadOrigin, LeadStatus, LeadStage, LeadContactItem } from "../../../../server/modules/crm/leads/contracts";
+
+type LeadListFilterValue =
+  | "lead"
+  | "stage:novo"
+  | "stage:em_qualificacao"
+  | "stage:qualificado"
+  | "inativo"
+  | "ativo"
+  | "all";
+
+const LEAD_STAGE_BADGE: Record<LeadStage | "convertido", { label: string; className: string }> = {
+  novo: {
+    label: "Novo Lead",
+    className: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-800",
+  },
+  em_qualificacao: {
+    label: "Em Qualificação",
+    className: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
+  },
+  qualificado: {
+    label: "Qualificado",
+    className: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800",
+  },
+  descartado: {
+    label: "Descartado / Sem Interesse",
+    className: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800",
+  },
+  convertido: {
+    label: "Cliente Ativo",
+    className: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
+  },
+};
 
 interface LeadsPageProps {
   onNavigate?: (section: any) => void;
@@ -94,9 +128,10 @@ export function LeadsPage({
   // Filtros
   const [searchTerm, setSearchTerm] = useState("");
   const [originFilter, setOriginFilter] = useState<LeadOrigin | "all">("all");
-  const [statusFilter, setStatusFilter] = useState<LeadStatus | "all">("lead");
+  const [statusFilter, setStatusFilter] = useState<LeadListFilterValue>("lead");
   const [responsibleFilter, setResponsibleFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const pageSize = 15;
 
   // Estados dos modais
@@ -126,12 +161,26 @@ export function LeadsPage({
   const [convertDoc, setConvertDoc] = useState("");
   const [convertNotes, setConvertNotes] = useState("");
 
+  const parsedFilter = useMemo(() => {
+    if (statusFilter.startsWith("stage:")) {
+      return {
+        status: "lead" as LeadStatus,
+        leadStage: statusFilter.slice(6) as LeadStage,
+      };
+    }
+    return {
+      status: statusFilter as LeadStatus | "all",
+      leadStage: undefined,
+    };
+  }, [statusFilter]);
+
   // Query tRPC
   const utils = trpc.useUtils();
   const leadsQuery = trpc.crm.leads.list.useQuery({
     search: searchTerm || undefined,
     origin: originFilter !== "all" ? originFilter : undefined,
-    status: statusFilter,
+    status: parsedFilter.status,
+    leadStage: parsedFilter.leadStage,
     internalResponsible: responsibleFilter || undefined,
     page,
     pageSize,
@@ -207,6 +256,44 @@ export function LeadsPage({
     },
     onError: (err) => {
       toast.error(err.message || "Erro ao adicionar nota.");
+    },
+  });
+
+  const discardMutation = trpc.crm.leads.discard.useMutation({
+    onSuccess: () => {
+      toast.success("Lead movido para Descartado / Sem Interesse.");
+      utils.crm.leads.list.invalidate();
+      utils.crm.leads.summary.invalidate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao descartar lead.");
+    },
+  });
+
+  const deleteMutation = trpc.crm.leads.delete.useMutation({
+    onSuccess: (_res, vars) => {
+      toast.success("Lead excluído com sucesso.");
+      setSelectedLeadIds((prev) => prev.filter((id) => id !== vars.crmClientId));
+      utils.crm.leads.list.invalidate();
+      utils.crm.leads.summary.invalidate();
+      utils.crm.list.invalidate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao excluir lead.");
+    },
+  });
+
+  const deleteManyMutation = trpc.crm.leads.deleteMany.useMutation({
+    onSuccess: (res) => {
+      const totalRemoved = res.deletedCount + res.archivedCount;
+      toast.success(`${totalRemoved} lead(s) removido(s) com sucesso.`);
+      setSelectedLeadIds([]);
+      utils.crm.leads.list.invalidate();
+      utils.crm.leads.summary.invalidate();
+      utils.crm.list.invalidate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao excluir leads selecionados.");
     },
   });
 
@@ -420,16 +507,19 @@ export function LeadsPage({
           <select
             value={statusFilter}
             onChange={(e) => {
-              setStatusFilter(e.target.value as any);
+              setStatusFilter(e.target.value as LeadListFilterValue);
+              setSelectedLeadIds([]);
               setPage(1);
             }}
             className="rounded-xl border border-slate-200 bg-slate-50 py-2 px-3 text-xs font-medium text-slate-700 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
           >
-            <option value="lead">Status: Leads</option>
-            <option value="ativo">Status: Clientes Ativos</option>
-            <option value="inativo">Status: Inativos</option>
-            <option value="cancelado">Status: Cancelados</option>
-            <option value="all">Status: Todos</option>
+            <option value="lead">Fila Ativa: Todos os Leads</option>
+            <option value="stage:novo">Etapa: Novo Lead</option>
+            <option value="stage:em_qualificacao">Etapa: Em Qualificação</option>
+            <option value="stage:qualificado">Etapa: Qualificado</option>
+            <option value="inativo">Descartado / Sem Interesse</option>
+            <option value="ativo">Clientes Ativos</option>
+            <option value="all">Todos os Registros</option>
           </select>
 
           <select
@@ -496,17 +586,75 @@ export function LeadsPage({
         </div>
       ) : (
         <div className="space-y-3">
+          {/* Barra de Seleção em Lote */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/70">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={leads.length > 0 && leads.every((l) => selectedLeadIds.includes(l.crmClientId))}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setSelectedLeadIds(leads.map((l) => l.crmClientId));
+                  } else {
+                    setSelectedLeadIds([]);
+                  }
+                }}
+                className="h-4 w-4 rounded border-slate-300 dark:border-slate-600"
+              />
+              Selecionar todos da página ({leads.length})
+            </label>
+
+            {selectedLeadIds.length > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  {selectedLeadIds.length} selecionado(s)
+                </span>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={deleteManyMutation.isPending}
+                  onClick={() => {
+                    if (window.confirm(`Excluir permanentemente ${selectedLeadIds.length} lead(s) selecionado(s)?`)) {
+                      deleteManyMutation.mutate({ crmClientIds: selectedLeadIds });
+                    }
+                  }}
+                  className="h-7 gap-1.5 text-xs"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Excluir Selecionados
+                </Button>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 gap-3">
             {leads.map((lead) => {
               const originCfg = ORIGIN_CONFIG[lead.origin] || ORIGIN_CONFIG.outro;
               const hasContacts = lead.contacts && lead.contacts.length > 0;
+              const stageKey = lead.leadStage ?? (lead.status === "ativo" ? "convertido" : lead.status === "inativo" || lead.status === "cancelado" ? "descartado" : "novo");
+              const stageBadge = LEAD_STAGE_BADGE[stageKey];
+              const isChecked = selectedLeadIds.includes(lead.crmClientId);
 
               return (
                 <div
                   key={lead.crmClientId}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-blue-300 hover:shadow-md sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-800"
+                  className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-sm transition hover:border-blue-300 hover:shadow-md sm:flex-row sm:items-center dark:bg-slate-900 dark:hover:border-blue-800 ${
+                    isChecked ? "border-blue-400 dark:border-blue-600 ring-1 ring-blue-500/20" : "border-slate-200 dark:border-slate-800"
+                  }`}
                 >
                   <div className="flex flex-1 items-start gap-3.5">
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={(e) => {
+                        setSelectedLeadIds((prev) =>
+                          e.target.checked
+                            ? Array.from(new Set([...prev, lead.crmClientId]))
+                            : prev.filter((id) => id !== lead.crmClientId),
+                        );
+                      }}
+                      className="mt-3.5 h-4 w-4 shrink-0 rounded border-slate-300 dark:border-slate-600 cursor-pointer"
+                    />
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-400">
                       <Building2 className="h-5 w-5" />
                     </div>
@@ -516,6 +664,12 @@ export function LeadsPage({
                         <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                           {lead.companyName}
                         </h4>
+
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${stageBadge.className}`}
+                        >
+                          {stageBadge.label}
+                        </span>
 
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${originCfg.color}`}
@@ -573,7 +727,7 @@ export function LeadsPage({
                   </div>
 
                   {/* Ações do Card */}
-                  <div className="mt-4 flex shrink-0 items-center gap-2 sm:mt-0 sm:pl-4">
+                  <div className="mt-4 flex flex-wrap shrink-0 items-center gap-2 sm:mt-0 sm:pl-4">
                     <Button
                       size="sm"
                       variant="outline"
@@ -600,19 +754,22 @@ export function LeadsPage({
                       variant="outline"
                       onClick={() => openEditModal(lead)}
                       className="border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+                      title="Editar Lead"
                     >
                       <Edit3 className="h-3.5 w-3.5" />
                     </Button>
 
-                    <Button
-                      size="sm"
-                      onClick={() => openConvertModal(lead)}
-                      className="bg-emerald-600 text-white hover:bg-emerald-700"
-                      title="Converter em Cliente Ativo"
-                    >
-                      <UserCheck className="h-3.5 w-3.5 sm:mr-1.5" />
-                      <span className="hidden sm:inline">Converter</span>
-                    </Button>
+                    {lead.status === "lead" && (
+                      <Button
+                        size="sm"
+                        onClick={() => openConvertModal(lead)}
+                        className="bg-emerald-600 text-white hover:bg-emerald-700"
+                        title="Converter em Cliente Ativo"
+                      >
+                        <UserCheck className="h-3.5 w-3.5 sm:mr-1.5" />
+                        <span className="hidden sm:inline">Converter</span>
+                      </Button>
+                    )}
 
                     {onNavigate && (
                       <Button
@@ -626,6 +783,38 @@ export function LeadsPage({
                         <span className="hidden sm:inline">Oportunidade</span>
                       </Button>
                     )}
+
+                    {lead.status === "lead" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={discardMutation.isPending}
+                        onClick={() => {
+                          if (window.confirm(`Marcar "${lead.companyName}" como Descartado / Sem Interesse?`)) {
+                            discardMutation.mutate({ crmClientId: lead.crmClientId });
+                          }
+                        }}
+                        className="border-amber-200 text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-400 dark:hover:bg-amber-950/50"
+                        title="Descartar / Sem Interesse"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={deleteMutation.isPending}
+                      onClick={() => {
+                        if (window.confirm(`Excluir permanentemente o lead "${lead.companyName}"?`)) {
+                          deleteMutation.mutate({ crmClientId: lead.crmClientId });
+                        }
+                      }}
+                      className="border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                      title="Excluir Lead"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
                   </div>
                 </div>
               );

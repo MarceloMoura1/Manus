@@ -40,6 +40,7 @@ import {
   ChevronRight,
   Sparkles,
   ExternalLink,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -94,7 +95,7 @@ export function PipelinePage({
   // Filters
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedPipelineId, setSelectedPipelineId] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<"open" | "won" | "lost" | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<"open" | "won" | "lost" | "all">("open");
   const [responsibleFilter, setResponsibleFilter] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -257,6 +258,20 @@ export function PipelinePage({
     },
     onError: error => {
       toast.error(error.message || "Erro ao atualizar status da atividade.");
+    },
+  });
+
+  const deleteOpportunityMutation = trpc.crm.opportunities.delete.useMutation({
+    onSuccess: () => {
+      toast.success("Oportunidade excluída com sucesso.");
+      setIsDetailOpen(false);
+      setSelectedOpportunity(null);
+      utils.crm.opportunities.list.invalidate();
+      utils.crm.opportunities.metrics.invalidate();
+      utils.crm.opportunities.radar.invalidate();
+    },
+    onError: error => {
+      toast.error(error.message || "Erro ao excluir oportunidade.");
     },
   });
 
@@ -444,6 +459,28 @@ export function PipelinePage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Seletor de Visão do Funil */}
+          <div className="flex rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+            {(
+              [
+                { value: "open", label: "Em Andamento" },
+                { value: "won", label: "Ganhas" },
+                { value: "lost", label: "Perdidas" },
+                { value: "all", label: "Todas" },
+              ] as const
+            ).map(opt => (
+              <Button
+                key={opt.value}
+                size="sm"
+                variant={statusFilter === opt.value ? "secondary" : "ghost"}
+                onClick={() => setStatusFilter(opt.value)}
+                className="h-8 px-2.5 text-xs"
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </div>
+
           {/* View toggle */}
           <div className="flex rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
             <Button
@@ -601,16 +638,16 @@ export function PipelinePage({
           />
         </div>
 
-        <div className="w-40">
+        <div className="w-44">
           <select
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value as any)}
             className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
           >
-            <option value="all">Status: Todos</option>
-            <option value="open">Apenas Abertas</option>
-            <option value="won">Apenas Ganhas</option>
-            <option value="lost">Apenas Perdidas</option>
+            <option value="open">Visão: Em Andamento</option>
+            <option value="won">Visão: Ganhas</option>
+            <option value="lost">Visão: Perdidas</option>
+            <option value="all">Visão: Todas</option>
           </select>
         </div>
 
@@ -641,13 +678,13 @@ export function PipelinePage({
           />
         </div>
 
-        {(searchTerm || statusFilter !== "all" || responsibleFilter || dateFrom || dateTo) && (
+        {(searchTerm || statusFilter !== "open" || responsibleFilter || dateFrom || dateTo) && (
           <Button
             size="sm"
             variant="ghost"
             onClick={() => {
               setSearchTerm("");
-              setStatusFilter("all");
+              setStatusFilter("open");
               setResponsibleFilter("");
               setDateFrom("");
               setDateTo("");
@@ -844,6 +881,20 @@ export function PipelinePage({
                                 <RotateCcw className="h-3.5 w-3.5" />
                               </button>
                             )}
+
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation();
+                                if (window.confirm(`Excluir permanentemente a oportunidade "${opp.title}"?`)) {
+                                  deleteOpportunityMutation.mutate({ opportunityPublicId: opp.publicId });
+                                }
+                              }}
+                              title="Excluir Oportunidade"
+                              className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -1438,6 +1489,33 @@ export function PipelinePage({
                   </div>
                 </div>
               )}
+              {/* Rodapé do Modal de Detalhes: Excluir Oportunidade */}
+              <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-800">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={deleteOpportunityMutation.isPending}
+                  onClick={() => {
+                    if (window.confirm(`Excluir permanentemente a oportunidade "${selectedOpportunity.title}"?`)) {
+                      deleteOpportunityMutation.mutate({ opportunityPublicId: selectedOpportunity.publicId });
+                    }
+                  }}
+                  className="gap-1.5 text-xs"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Excluir Oportunidade
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setIsDetailOpen(false)}
+                  className="text-xs"
+                >
+                  Fechar
+                </Button>
+              </div>
             </div>
           )}
         </DialogContent>

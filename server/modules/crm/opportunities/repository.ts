@@ -1073,3 +1073,43 @@ export async function deleteActivity(
 
   return { success: true };
 }
+
+export async function deleteOpportunity(
+  clientId: string,
+  opportunityPublicId: string
+): Promise<{ success: boolean }> {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [rows] = await connection.query<RowDataPacket[]>(
+      `SELECT id FROM megadesk_crm_opportunities WHERE client_id = ? AND public_id = ? LIMIT 1`,
+      [clientId, opportunityPublicId]
+    );
+    if (!rows || rows.length === 0) {
+      throw new Error("Oportunidade comercial não encontrada.");
+    }
+    const opportunityId = rows[0].id;
+
+    await connection.execute(
+      `DELETE FROM megadesk_crm_activities WHERE client_id = ? AND opportunity_id = ?`,
+      [clientId, opportunityId]
+    );
+    await connection.execute(
+      `DELETE FROM megadesk_crm_opportunity_history WHERE opportunity_id = ?`,
+      [opportunityId]
+    );
+    await connection.execute(
+      `DELETE FROM megadesk_crm_opportunities WHERE client_id = ? AND id = ?`,
+      [clientId, opportunityId]
+    );
+
+    await connection.commit();
+    return { success: true };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}

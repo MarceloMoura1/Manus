@@ -45,11 +45,26 @@ export async function getLeadById(
   return lead;
 }
 
+const GENERIC_LEAD_NAMES = new Set([
+  "cliente",
+  "sem nome",
+  "lead",
+  "visitante",
+  "contato",
+  "desconhecido",
+]);
+
 export async function createLead(
   clientId: string,
   input: LeadCreateInput,
   actor: string
 ) {
+  if (GENERIC_LEAD_NAMES.has(input.companyName.trim().toLowerCase())) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Informe o nome real da empresa ou do contato (não use nomes genéricos como 'Cliente').",
+    });
+  }
   validateDocument(input.customerType, input.cpfCnpj);
 
   if (input.phone) {
@@ -203,4 +218,42 @@ export async function addLeadTimelineNote(
     console.error("[CRM Leads] Falha inesperada ao adicionar nota:", err);
     throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível registrar a nota na linha do tempo." });
   }
+}
+
+export async function discardLead(
+  clientId: string,
+  crmClientId: string,
+  actor: string,
+  reason?: string
+) {
+  try {
+    return await repo.discardLead(clientId, crmClientId, actor, reason);
+  } catch (err: any) {
+    if (err instanceof TRPCError) throw err;
+    if (err?.message === "Lead não encontrado ou sem permissão.") {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Lead não encontrado." });
+    }
+    console.error("[CRM Leads] Falha inesperada ao descartar lead:", err);
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível descartar o lead." });
+  }
+}
+
+export async function deleteLead(clientId: string, crmClientId: string) {
+  try {
+    return await repo.deleteLead(clientId, crmClientId);
+  } catch (err: any) {
+    if (err instanceof TRPCError) throw err;
+    if (err?.message === "Lead não encontrado ou sem permissão.") {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Lead não encontrado." });
+    }
+    console.error("[CRM Leads] Falha inesperada ao excluir lead:", err);
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível excluir o lead." });
+  }
+}
+
+export async function deleteLeadsBatch(clientId: string, crmClientIds: string[]) {
+  if (!Array.isArray(crmClientIds) || crmClientIds.length === 0) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Selecione ao menos um lead para excluir." });
+  }
+  return repo.deleteLeadsBatch(clientId, crmClientIds);
 }

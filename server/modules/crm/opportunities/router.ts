@@ -101,6 +101,13 @@ export const opportunitiesRouter = router({
       return service.deleteActivity(tenantId, input.activityPublicId);
     }),
 
+  delete: megadeskProcedure
+    .input(z.object({ opportunityPublicId: opportunityPublicIdSchema }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmOpportunityAccess(ctx);
+      return service.deleteOpportunity(tenantId, input.opportunityPublicId);
+    }),
+
   radar: megadeskProcedure.query(async ({ ctx }) => {
     const tenantId = requireCrmOpportunityAccess(ctx);
     const pool = (await import("../../../db")).getPool();

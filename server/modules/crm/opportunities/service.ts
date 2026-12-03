@@ -284,3 +284,26 @@ export async function deleteActivity(
     });
   }
 }
+
+export async function deleteOpportunity(
+  clientId: string,
+  opportunityPublicId: string
+): Promise<{ success: boolean }> {
+  try {
+    return await repository.deleteOpportunity(clientId, opportunityPublicId);
+  } catch (error: any) {
+    if (error instanceof TRPCError) throw error;
+    const msg = error.message || "";
+    if (msg.includes("não encontrada")) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: msg,
+      });
+    }
+    console.error("[CRM Opportunities] Erro ao excluir oportunidade:", error);
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Não foi possível excluir a oportunidade comercial.",
+    });
+  }
+}

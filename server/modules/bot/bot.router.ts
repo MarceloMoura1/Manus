@@ -250,13 +250,15 @@ export async function saveLead(
   clientId: string,
   lead: { name?: string; phone?: string; email?: string; notes?: string }
 ): Promise<{ ok: boolean; action: "created" | "updated"; lead: { crmClientId: string; name: string; phone: string; email: string } }> {
-  const name = String(lead.name || "").trim();
+  const rawName = String(lead.name || "").trim();
+  const genericNames = new Set(["cliente", "sem nome", "lead", "visitante", "contato", "desconhecido"]);
+  const name = genericNames.has(rawName.toLowerCase()) ? "" : rawName;
   const phone = String(lead.phone || "").trim();
   const email = String(lead.email || "").trim();
   const notes = String(lead.notes || "").trim();
 
   if (!phone && !name) {
-    throw new Error("Pelo menos o nome ou telefone deve ser fornecido.");
+    throw new Error("Pelo menos o nome real ou telefone deve ser fornecido.");
   }
 
   const cleanPhone = phone.replace(/\D/g, "");

@@ -74,4 +74,26 @@ export const leadsRouter = router({
       const actor = actorName(ctx);
       return service.addLeadTimelineNote(tenantId, input.crmClientId, input.note, actor);
     }),
+
+  discard: megadeskProcedure
+    .input(z.object({ crmClientId: z.string().min(1), reason: z.string().max(500).optional() }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      const actor = actorName(ctx);
+      return service.discardLead(tenantId, input.crmClientId, actor, input.reason);
+    }),
+
+  delete: megadeskProcedure
+    .input(z.object({ crmClientId: z.string().min(1) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.deleteLead(tenantId, input.crmClientId);
+    }),
+
+  deleteMany: megadeskProcedure
+    .input(z.object({ crmClientIds: z.array(z.string().min(1)).min(1).max(100) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.deleteLeadsBatch(tenantId, input.crmClientIds);
+    }),
 });

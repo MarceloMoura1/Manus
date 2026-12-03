@@ -12,6 +12,7 @@ import type {
   LeadUpdateInput,
   LeadConvertInput,
   LeadView,
+  LeadStage,
   LeadContactItem,
 } from "./contracts";
 import { addCrmTimeline, listCrmTimeline } from "../../../db-crm";
@@ -41,6 +42,19 @@ function parseContacts(raw: string | null | undefined): LeadContactItem[] {
   }
 }
 
+function deriveLeadStage(row: any): LeadStage | "convertido" {
+  if (row.status === "ativo") return "convertido";
+  if (row.status === "inativo" || row.status === "cancelado") return "descartado";
+  const tagsStr = String(row.tags || "").toLowerCase();
+  if (Number(row.open_opp_count || 0) > 0 || tagsStr.includes("etapa:qualificado")) {
+    return "qualificado";
+  }
+  if (tagsStr.includes("etapa:em_qualificacao")) {
+    return "em_qualificacao";
+  }
+  return "novo";
+}
+
 function mapRowToLeadView(row: any): LeadView {
   return {
     crmClientId: row.crm_client_id,
@@ -52,6 +66,7 @@ function mapRowToLeadView(row: any): LeadView {
     whatsapp: row.whatsapp ?? "",
     email: row.email ?? null,
     status: row.status,
+    leadStage: deriveLeadStage(row),
     origin: row.origin,
     internalResponsible: row.internal_responsible ?? "",
     tags: row.tags ?? "",
@@ -190,7 +205,23 @@ export async function listLeads(
   const whereClauses: string[] = ["client_id = ?", "lifecycle_state = 'active'"];
   const params: unknown[] = [clientId];
 
-  if (input.status && input.status !== "all") {
+  if (input.leadStage && input.leadStage !== "all") {
+    if (input.leadStage === "descartado") {
+      whereClauses.push("status IN ('inativo', 'cancelado')");
+    } else if (input.leadStage === "qualificado") {
+      whereClauses.push(
+        "(status = 'lead' AND (LOWER(COALESCE(tags, '')) LIKE '%etapa:qualificado%' OR EXISTS (SELECT 1 FROM megadesk_crm_opportunities o WHERE o.client_id = megadesk_crm_clients.client_id AND o.crm_client_id = megadesk_crm_clients.crm_client_id AND o.status = 'open')))"
+      );
+    } else if (input.leadStage === "em_qualificacao") {
+      whereClauses.push(
+        "(status = 'lead' AND LOWER(COALESCE(tags, '')) LIKE '%etapa:em_qualificacao%')"
+      );
+    } else if (input.leadStage === "novo") {
+      whereClauses.push(
+        "(status = 'lead' AND LOWER(COALESCE(tags, '')) NOT LIKE '%etapa:em_qualificacao%' AND LOWER(COALESCE(tags, '')) NOT LIKE '%etapa:qualificado%' AND NOT EXISTS (SELECT 1 FROM megadesk_crm_opportunities o WHERE o.client_id = megadesk_crm_clients.client_id AND o.crm_client_id = megadesk_crm_clients.crm_client_id AND o.status = 'open'))"
+      );
+    }
+  } else if (input.status && input.status !== "all") {
     whereClauses.push("status = ?");
     params.push(input.status);
   }
@@ -262,7 +293,11 @@ export async function listLeads(
   const [rows] = await pool.query(
     `SELECT crm_client_id, client_id, customer_type, company_name, responsible_name,
             cpf_cnpj, phone, whatsapp, email, status, origin, internal_responsible,
-            tags, observations, contacts_json, created_at, updated_at
+            tags, observations, contacts_json, created_at, updated_at,
+            (SELECT COUNT(*) FROM megadesk_crm_opportunities o
+             WHERE o.client_id = megadesk_crm_clients.client_id
+               AND o.crm_client_id = megadesk_crm_clients.crm_client_id
+               AND o.status = 'open') AS open_opp_count
      FROM megadesk_crm_clients
      WHERE ${whereSql}
      ORDER BY updated_at DESC, created_at DESC
@@ -610,6 +645,31 @@ export async function updateLead(
     params.push(input.observations);
   }
 
+  if (input.leadStage !== undefined) {
+    if (input.leadStage === "descartado") {
+      updates.push("status = 'inativo'");
+    } else {
+      if (existing.status === "inativo" || existing.status === "cancelado") {
+        updates.push("status = 'lead'");
+      }
+      const baseTags = (input.tags !== undefined ? input.tags : existing.tags || "")
+        .split(",")
+        .map((t: string) => t.trim())
+        .filter((t: string) => t && !t.toLowerCase().startsWith("etapa:"));
+      if (input.leadStage !== "novo") {
+        baseTags.push(`etapa:${input.leadStage}`);
+      }
+      const nextTags = Array.from(new Set(baseTags)).join(", ");
+      const tagsIdx = updates.indexOf("tags = ?");
+      if (tagsIdx !== -1) {
+        params[tagsIdx] = nextTags;
+      } else {
+        updates.push("tags = ?");
+        params.push(nextTags);
+      }
+    }
+  }
+
   if (input.contacts !== undefined) {
     updates.push("contacts_json = ?");
     params.push(JSON.stringify(input.contacts));
@@ -739,4 +799,108 @@ export async function addLeadTimelineNote(
     description: note,
     author: actor,
   });
+}
+
+export async function discardLead(
+  clientId: string,
+  crmClientId: string,
+  actor: string,
+  reason?: string
+): Promise<{ success: boolean }> {
+  const pool = getPool();
+  const [result] = await pool.execute(
+    `UPDATE megadesk_crm_clients
+     SET status = 'inativo', updated_at = NOW()
+     WHERE client_id = ? AND crm_client_id = ? AND lifecycle_state = 'active'`,
+    [clientId, crmClientId]
+  ) as any[];
+
+  if (((result as any)?.affectedRows ?? 0) === 0) {
+    throw new Error("Lead não encontrado ou sem permissão.");
+  }
+
+  const suffix = reason?.trim() ? ` Motivo: ${reason.trim()}` : "";
+  await addCrmTimeline(crmClientId, clientId, {
+    type: "status_change",
+    description: `Lead marcado como Descartado / Sem Interesse por ${actor}.${suffix}`,
+    author: actor,
+  });
+
+  return { success: true };
+}
+
+export async function deleteLead(
+  clientId: string,
+  crmClientId: string
+): Promise<{ success: boolean; mode: "deleted" | "archived" }> {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [rows] = await connection.execute(
+      `SELECT crm_client_id FROM megadesk_crm_clients WHERE client_id = ? AND crm_client_id = ? LIMIT 1`,
+      [clientId, crmClientId]
+    ) as any[];
+    if (!rows || rows.length === 0) {
+      throw new Error("Lead não encontrado ou sem permissão.");
+    }
+
+    const [salesRefs] = await connection.execute(
+      `SELECT COUNT(*) AS total FROM erp_sale_orders WHERE client_id = ? AND crm_client_id = ?`,
+      [clientId, crmClientId]
+    ) as any[];
+    const [oppRefs] = await connection.execute(
+      `SELECT COUNT(*) AS total FROM megadesk_crm_opportunities WHERE client_id = ? AND crm_client_id = ?`,
+      [clientId, crmClientId]
+    ) as any[];
+
+    const hasReferences =
+      Number(salesRefs?.[0]?.total ?? 0) > 0 || Number(oppRefs?.[0]?.total ?? 0) > 0;
+
+    if (hasReferences) {
+      await connection.execute(
+        `UPDATE megadesk_crm_clients
+         SET status = 'inativo', lifecycle_state = 'archived', archived_at = NOW(), updated_at = NOW()
+         WHERE client_id = ? AND crm_client_id = ?`,
+        [clientId, crmClientId]
+      );
+      await connection.commit();
+      return { success: true, mode: "archived" };
+    }
+
+    await connection.execute(
+      `DELETE FROM megadesk_crm_activities WHERE client_id = ? AND crm_client_id = ?`,
+      [clientId, crmClientId]
+    );
+    await connection.execute(
+      `DELETE FROM megadesk_crm_clients WHERE client_id = ? AND crm_client_id = ?`,
+      [clientId, crmClientId]
+    );
+
+    await connection.commit();
+    return { success: true, mode: "deleted" };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function deleteLeadsBatch(
+  clientId: string,
+  crmClientIds: string[]
+): Promise<{ success: boolean; deletedCount: number; archivedCount: number }> {
+  let deletedCount = 0;
+  let archivedCount = 0;
+  for (const id of crmClientIds) {
+    try {
+      const res = await deleteLead(clientId, id);
+      if (res.mode === "deleted") deletedCount++;
+      else archivedCount++;
+    } catch {
+      // ignore missing/invalid IDs in batch
+    }
+  }
+  return { success: true, deletedCount, archivedCount };
 }
