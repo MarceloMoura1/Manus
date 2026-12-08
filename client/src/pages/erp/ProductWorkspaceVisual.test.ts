@@ -19,7 +19,8 @@ describe("Produtos: contratos visuais e tema Claro/Escuro do workspace", () => {
     expect(productsSection).toContain("Estoque Baixo / Zerado");
     expect(productsSection).toContain("Valor Potencial em Estoque");
     expect(workspace).toContain('data-testid="products-glow-pagination"');
-    expect(workspace).toContain("bg-white px-4 py-3.5 text-slate-700 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-300");
+    expect(workspace).toContain("rounded-2xl bg-[#070E1D] border border-slate-800/90 px-6 py-4 shadow-[0_10px_30px_rgba(2,6,23,0.35)] flex flex-wrap items-center justify-between gap-4");
+    expect(workspace).toContain("rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500");
   });
 
   it("garante contraste Claro/Escuro na tabela desktop e na vitrine em grade sem texto preso em branco", () => {
