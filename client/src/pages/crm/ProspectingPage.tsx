@@ -105,7 +105,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
   const [city, setCity] = useState("Curitiba");
   const [limit, setLimit] = useState<number>(20);
   const [websiteFilter, setWebsiteFilter] = useState<WebsiteFilter>("all");
-  const [onlyWithPhone, setOnlyWithPhone] = useState<boolean>(true);
+  const [onlyWithPhone, setOnlyWithPhone] = useState<boolean>(false);
 
   // Resultados e seleção
   const [results, setResults] = useState<ProspectedPlaceView[]>([]);
@@ -942,7 +942,9 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                               </span>
                             </span>
                           ) : (
-                            <span className="text-slate-400 italic">Sem telefone</span>
+                            <span className="inline-flex items-center gap-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                              Sem telefone no Google
+                            </span>
                           )}
 
                           {item.website ? (

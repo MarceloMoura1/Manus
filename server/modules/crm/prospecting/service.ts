@@ -253,52 +253,164 @@ async function fetchFromGooglePlaces(
   return { items: collected.slice(0, limit), apiCallsCount };
 }
 
-async function fetchFromSerper(
-  query: string,
-  limit: number
-): Promise<{ items: RawProspectedPlace[]; apiCallsCount: number }> {
+export const GEO_EXPANSION_SECTORS = [
+  "Centro",
+  "Zona Norte",
+  "Zona Sul",
+  "Zona Leste",
+  "Zona Oeste",
+  "Região Metropolitana",
+] as const;
+
+export function buildGeoSectorQueries(
+  input: Pick<ProspectingSearchInput, "niche" | "city" | "state">
+): string[] {
+  const niche = input.niche.trim();
+  const city = input.city?.trim();
+  const state = input.state?.trim().toUpperCase();
+  if (!niche || (!city && !state)) return [];
+
+  const locationSuffix = [city, state].filter(Boolean).join(" ");
+  return GEO_EXPANSION_SECTORS.map(
+    (sector) => `${niche} ${sector} ${locationSuffix}`.trim()
+  );
+}
+
+function normalizeDedupText(raw: string | null | undefined): string {
+  return String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function getPlaceDedupKeys(item: Pick<RawProspectedPlace, "placeId" | "name" | "phone" | "address">): string[] {
+  const keys: string[] = [];
+  const pid = String(item.placeId || "").trim();
+  if (pid && !pid.startsWith("serper-") && !pid.startsWith("gp-")) {
+    keys.push(`id:${pid}`);
+  }
+  const normName = normalizeDedupText(item.name);
+  const digitsPhone = String(item.phone || "").replace(/\D/g, "");
+  if (normName && digitsPhone.length >= 8) {
+    keys.push(`np:${normName}|${digitsPhone.slice(-8)}`);
+  }
+  const normAddress = normalizeDedupText(item.address).slice(0, 48);
+  if (normName && normAddress) {
+    keys.push(`na:${normName}|${normAddress}`);
+  }
+  if (keys.length === 0 && normName) {
+    keys.push(`n:${normName}`);
+  }
+  return keys;
+}
+
+function matchesSearchFilters(
+  item: Pick<RawProspectedPlace, "website" | "phone">,
+  options: { websiteFilter: WebsiteFilter; onlyWithPhone: boolean }
+): boolean {
+  if (options.onlyWithPhone && !item.phone) return false;
+  const hasWebsite = Boolean(item.website && item.website.trim().length > 0);
+  if (options.websiteFilter === "with_website" && !hasWebsite) return false;
+  if (options.websiteFilter === "without_website" && hasWebsite) return false;
+  return true;
+}
+
+async function fetchFromSerper(params: {
+  query: string;
+  input: Pick<ProspectingSearchInput, "niche" | "city" | "state">;
+  limit: number;
+  websiteFilter: WebsiteFilter;
+  onlyWithPhone: boolean;
+  maxApiCalls: number;
+}): Promise<{ items: RawProspectedPlace[]; apiCallsCount: number }> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
   if (!apiKey) return { items: [], apiCallsCount: 0 };
 
   const collected: RawProspectedPlace[] = [];
-  const seenIds = new Set<string>();
-  const maxPages = Math.min(5, Math.ceil(limit / 20));
+  const seenKeys = new Set<string>();
   let apiCallsCount = 0;
 
-  for (let page = 1; page <= maxPages && collected.length < limit; page++) {
-    apiCallsCount++;
-    const response = await fetch("https://google.serper.dev/places", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-KEY": apiKey,
-      },
-      body: JSON.stringify({
-        q: query,
-        gl: "br",
-        hl: "pt-br",
-        page,
-      }),
-    });
+  const isDuplicate = (item: RawProspectedPlace): boolean => {
+    const keys = getPlaceDedupKeys(item);
+    return keys.some((k) => seenKeys.has(k));
+  };
 
-    if (!response.ok) {
-      const errText = await response.text().catch(() => "");
-      throw new Error(`Erro na API Serper.dev (${response.status}): ${errText.slice(0, 200)}`);
+  const registerItem = (item: RawProspectedPlace): boolean => {
+    if (isDuplicate(item)) return false;
+    for (const k of getPlaceDedupKeys(item)) {
+      seenKeys.add(k);
     }
+    if (
+      matchesSearchFilters(item, {
+        websiteFilter: params.websiteFilter,
+        onlyWithPhone: params.onlyWithPhone,
+      })
+    ) {
+      collected.push(item);
+    }
+    return true;
+  };
 
-    const json = (await response.json()) as { places?: unknown[] };
-    const normalized = normalizeSerperPlacesResponse(json.places || []);
-    if (normalized.length === 0) break;
+  const runSerperQueryPages = async (q: string, maxPagesForQuery: number) => {
+    for (
+      let page = 1;
+      page <= maxPagesForQuery &&
+      collected.length < params.limit &&
+      apiCallsCount < params.maxApiCalls;
+      page++
+    ) {
+      apiCallsCount++;
+      const response = await fetch("https://google.serper.dev/places", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-KEY": apiKey,
+        },
+        body: JSON.stringify({
+          q,
+          gl: "br",
+          hl: "pt-br",
+          num: 20,
+          page,
+        }),
+      });
 
-    for (const item of normalized) {
-      if (!seenIds.has(item.placeId)) {
-        seenIds.add(item.placeId);
-        collected.push(item);
+      if (!response.ok) {
+        const errText = await response.text().catch(() => "");
+        throw new Error(`Erro na API Serper.dev (${response.status}): ${errText.slice(0, 200)}`);
       }
+
+      const json = (await response.json()) as { places?: unknown[] };
+      const normalized = normalizeSerperPlacesResponse(json.places || []);
+      if (normalized.length === 0) break;
+
+      let newlyRegisteredOnPage = 0;
+      for (const item of normalized) {
+        if (registerItem(item)) {
+          newlyRegisteredOnPage++;
+        }
+      }
+      if (newlyRegisteredOnPage === 0) break;
+    }
+  };
+
+  // 1) Busca principal: até 5 páginas sequenciais (1..5)
+  await runSerperQueryPages(params.query, 5);
+
+  // 2) Expansão geográfica automática por zonas/setores quando ainda faltar para atingir o limite
+  if (collected.length < params.limit && apiCallsCount < params.maxApiCalls) {
+    const sectorQueries = buildGeoSectorQueries(params.input);
+    for (const sectorQuery of sectorQueries) {
+      if (collected.length >= params.limit || apiCallsCount >= params.maxApiCalls) {
+        break;
+      }
+      await runSerperQueryPages(sectorQuery, 3);
     }
   }
 
-  return { items: collected.slice(0, limit), apiCallsCount };
+  return { items: collected.slice(0, params.limit), apiCallsCount };
 }
 
 export async function loadExistingTenantPhoneSuffixes(clientId: string): Promise<Set<string>> {
@@ -574,18 +686,33 @@ export async function searchBusinesses(
     });
   }
 
+  const maxApiCalls = Math.min(
+    Math.max(1, quota.remainingThisMonth),
+    Math.max(12, Math.ceil(input.limit / 5))
+  );
+
   const fetched =
     provider === "google_places"
       ? await fetchFromGooglePlaces(query, input.limit)
-      : await fetchFromSerper(query, input.limit);
+      : await fetchFromSerper({
+          query,
+          input,
+          limit: input.limit,
+          websiteFilter: input.websiteFilter,
+          onlyWithPhone: input.onlyWithPhone,
+          maxApiCalls,
+        });
 
   const rawItems = fetched.items;
   const creditsUsed = Math.max(1, fetched.apiCallsCount || Math.ceil(rawItems.length / 20));
 
-  const filtered = filterProspectedPlaces(rawItems, {
-    websiteFilter: input.websiteFilter,
-    onlyWithPhone: input.onlyWithPhone,
-  });
+  const filtered =
+    provider === "serper"
+      ? rawItems
+      : filterProspectedPlaces(rawItems, {
+          websiteFilter: input.websiteFilter,
+          onlyWithPhone: input.onlyWithPhone,
+        });
 
   const existingSuffixes = await loadExistingTenantPhoneSuffixes(clientId);
 

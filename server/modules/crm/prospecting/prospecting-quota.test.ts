@@ -81,7 +81,7 @@ describe("CRM Prospecção B2B — Cota Mensal & Auditoria de Uso", () => {
         niche: "Clínicas",
         city: "Curitiba",
         state: "PR",
-        limit: 20,
+        limit: 2,
         websiteFilter: "all",
         onlyWithPhone: true,
       },
@@ -99,7 +99,7 @@ describe("CRM Prospecção B2B — Cota Mensal & Auditoria de Uso", () => {
       "Clínicas",
       "Curitiba",
       "PR",
-      20,
+      2,
       2,
       1,
     ]);
@@ -228,6 +228,104 @@ describe("CRM Prospecção B2B — Cota Mensal & Auditoria de Uso", () => {
     });
 
     expect(queriedClientIds.every((id) => id === "tenant-a" || id === "tenant-b")).toBe(true);
+  });
+
+  it("pagina sequencialmente enviando num: 20 e expande por zonas geográficas com deduplicação até atingir o limit", async () => {
+    const requestedBodies: Array<{ q: string; gl: string; hl: string; num: number; page: number }> = [];
+
+    const makePlaces = (prefix: string, start: number, count: number) =>
+      Array.from({ length: count }, (_, idx) => {
+        const n = start + idx;
+        return {
+          cid: `${prefix}-${n}`,
+          title: `Supermercado ${prefix} ${n}`,
+          category: "Supermercado",
+          phoneNumber: `(41) 99${String(n).padStart(7, "0")}`,
+          website: "",
+          address: `Rua ${prefix}, ${n} - Curitiba, PR`,
+        };
+      });
+
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      requestedBodies.push(body);
+
+      // Query principal: retorna 10 itens nas páginas 1 e 2, e 0 na página 3 (simula teto do Google)
+      if (body.q.includes(" em Curitiba")) {
+        if (body.page === 1) return { ok: true, json: async () => ({ places: makePlaces("main", 1, 10) }) };
+        if (body.page === 2) return { ok: true, json: async () => ({ places: makePlaces("main", 11, 10) }) };
+        return { ok: true, json: async () => ({ places: [] }) };
+      }
+
+      // Expansão Centro: retorna 2 duplicados da principal + 10 novos
+      if (body.q.includes("Centro")) {
+        if (body.page === 1) {
+          return {
+            ok: true,
+            json: async () => ({
+              places: [
+                ...makePlaces("main", 1, 2), // duplicados por cid
+                ...makePlaces("centro", 21, 10),
+              ],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ places: [] }) };
+      }
+
+      // Expansão Zona Norte: retorna 10 novos (atinge 40 -> para imediatamente)
+      if (body.q.includes("Zona Norte")) {
+        if (body.page === 1) {
+          return {
+            ok: true,
+            json: async () => ({
+              places: makePlaces("norte", 31, 10),
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ places: [] }) };
+      }
+
+      return { ok: true, json: async () => ({ places: [] }) };
+    });
+    globalThis.fetch = fetchMock as any;
+
+    let insertedCredits: number | null = null;
+    mockQuery.mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("monthly_prospecting_limit")) {
+        return [[{ monthly_prospecting_limit: 100 }]];
+      }
+      if (sql.includes("SUM(credits_used)")) {
+        return [[{ used_credits: 0 }]];
+      }
+      if (sql.includes("FROM megadesk_crm_clients")) {
+        return [[]];
+      }
+      if (sql.includes("INSERT INTO megadesk_crm_prospecting_usage_logs")) {
+        insertedCredits = params?.[9] ?? null;
+        return [{ insertId: 1 }];
+      }
+      return [[]];
+    });
+
+    const result = await searchBusinesses("tenant-expand", {
+      niche: "supermercados",
+      city: "Curitiba",
+      state: "PR",
+      limit: 40,
+      websiteFilter: "all",
+      onlyWithPhone: false,
+    });
+
+    expect(result.total).toBe(40);
+    // Todos os requests enviaram num: 20, gl: "br", hl: "pt-br"
+    expect(requestedBodies.every((b) => b.num === 20 && b.gl === "br" && b.hl === "pt-br")).toBe(true);
+    // 3 chamadas na principal (pág 1, 2, 3 vazia) + 2 no Centro (pág 1, 2 vazia) + 1 na Zona Norte (atingiu 40!) = 6
+    expect(requestedBodies).toHaveLength(6);
+    expect(insertedCredits).toBe(6);
+    // Confirmar que deduplicou os 2 duplicados do Centro
+    const uniqueIds = new Set(result.items.map((i) => i.placeId));
+    expect(uniqueIds.size).toBe(40);
   });
 });
 

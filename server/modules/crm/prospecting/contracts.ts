@@ -9,7 +9,7 @@ export const prospectingSearchInputSchema = z.object({
   city: z.string().trim().max(120).optional().default(""),
   limit: z.number().int().min(1).max(100).default(20),
   websiteFilter: z.enum(websiteFilterValues).default("all"),
-  onlyWithPhone: z.boolean().default(true),
+  onlyWithPhone: z.boolean().default(false),
 });
 
 export type ProspectingSearchInput = z.infer<typeof prospectingSearchInputSchema>;
