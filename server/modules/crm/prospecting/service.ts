@@ -14,11 +14,14 @@ import {
 } from "./prospecting-queue-worker";
 import type {
   EnqueueOutreachInput,
+  PrepareDirectOutreachInput,
   ProspectingImportInput,
   ProspectingSearchInput,
   ProspectingSearchResult,
   ProspectingStopReason,
   ProspectedPlaceView,
+  SavedProspectingSearchDetail,
+  SavedProspectingSearchSummary,
   ValidateWhatsappInput,
   WebsiteFilter,
 } from "./contracts";
@@ -954,13 +957,14 @@ export async function searchBusinesses(
   });
 
   const searchedTerms = terms.length > 0 ? terms : [primaryTerm];
+  const nicheSummary = searchedTerms.join(", ").slice(0, 255);
 
   await recordProspectingUsageLog({
     clientId,
     userId: actor?.userId || "operator",
     userName: actor?.userName || null,
     provider,
-    niche: searchedTerms.join(", ").slice(0, 255),
+    niche: nicheSummary,
     city: input.city || "",
     state: input.state || "",
     requestedLimit: input.limit,
@@ -968,9 +972,31 @@ export async function searchBusinesses(
     creditsUsed,
   });
 
+  const searchId = `ps-${randomUUID()}`;
+  const pool = getPool();
+  await pool.query(
+    `INSERT INTO megadesk_crm_prospecting_searches (
+       id, client_id, user_id, niche, searched_terms_json, city, state,
+       results_json, results_count, credits_used
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      searchId,
+      clientId,
+      String(actor?.userId || "operator").slice(0, 64),
+      nicheSummary,
+      JSON.stringify(searchedTerms),
+      String(input.city || "").trim().slice(0, 120),
+      String(input.state || "").trim().toUpperCase().slice(0, 16),
+      JSON.stringify(items),
+      items.length,
+      creditsUsed,
+    ]
+  );
+
   return {
     configured: true,
     provider,
+    searchId,
     query,
     items,
     total: items.length,
@@ -980,6 +1006,436 @@ export async function searchBusinesses(
       stopReason,
       uniqueFound: items.length,
     },
+  };
+}
+
+interface ExistingTenantLeadRef {
+  crmClientId: string;
+  companyName: string;
+  phone: string;
+  whatsapp: string;
+  city: string;
+  tags: string;
+}
+
+async function loadExistingTenantLeadIndex(clientId: string): Promise<{
+  bySuffix8: Map<string, ExistingTenantLeadRef>;
+  byNormName: Map<string, ExistingTenantLeadRef>;
+}> {
+  const pool = getPool();
+  const [rows] = (await pool.query(
+    `SELECT crm_client_id, company_name, phone, whatsapp, city, tags, contacts_json
+     FROM megadesk_crm_clients
+     WHERE client_id = ? AND lifecycle_state = 'active'`,
+    [clientId]
+  )) as any[];
+
+  const bySuffix8 = new Map<string, ExistingTenantLeadRef>();
+  const byNormName = new Map<string, ExistingTenantLeadRef>();
+
+  const registerPhone = (raw: string | null | undefined, ref: ExistingTenantLeadRef) => {
+    const digits = String(raw || "").replace(/\D/g, "");
+    if (digits.length >= 8) {
+      bySuffix8.set(digits.slice(-8), ref);
+    }
+  };
+
+  for (const row of rows || []) {
+    const ref: ExistingTenantLeadRef = {
+      crmClientId: String(row.crm_client_id || ""),
+      companyName: String(row.company_name || ""),
+      phone: String(row.phone || ""),
+      whatsapp: String(row.whatsapp || ""),
+      city: String(row.city || ""),
+      tags: String(row.tags || ""),
+    };
+    registerPhone(row.phone, ref);
+    registerPhone(row.whatsapp, ref);
+    const norm = normalizeDedupText(row.company_name);
+    if (norm) byNormName.set(norm, ref);
+
+    if (row.contacts_json) {
+      try {
+        const parsed =
+          typeof row.contacts_json === "string"
+            ? JSON.parse(row.contacts_json)
+            : row.contacts_json;
+        if (Array.isArray(parsed)) {
+          for (const contact of parsed) {
+            registerPhone(contact?.phone, ref);
+            registerPhone(contact?.whatsapp, ref);
+          }
+        }
+      } catch {
+        // ignore invalid json
+      }
+    }
+  }
+
+  return { bySuffix8, byNormName };
+}
+
+async function loadQueuedStatusIndex(clientId: string): Promise<{
+  bySuffix8: Map<string, string>;
+  byLeadId: Map<string, string>;
+}> {
+  const pool = getPool();
+  const [rows] = (await pool.query(
+    `SELECT lead_id, phone, status
+     FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ? AND status IN ('pending', 'sent')
+     ORDER BY created_at DESC`,
+    [clientId]
+  )) as any[];
+
+  const bySuffix8 = new Map<string, string>();
+  const byLeadId = new Map<string, string>();
+
+  for (const row of rows || []) {
+    const st = String(row.status || "");
+    const leadId = String(row.lead_id || "");
+    if (leadId && !byLeadId.has(leadId)) {
+      byLeadId.set(leadId, st);
+    }
+    const digits = String(row.phone || "").replace(/\D/g, "");
+    if (digits.length >= 8) {
+      const s8 = digits.slice(-8);
+      if (!bySuffix8.has(s8)) bySuffix8.set(s8, st);
+    }
+  }
+
+  return { bySuffix8, byLeadId };
+}
+
+function parseJsonSafe<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== "string") return (raw as T) ?? fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function listSavedProspectingSearches(
+  clientId: string
+): Promise<SavedProspectingSearchSummary[]> {
+  const pool = getPool();
+  const [rows] = (await pool.query(
+    `SELECT id, niche, searched_terms_json, city, state, results_count, credits_used, created_at, updated_at
+     FROM megadesk_crm_prospecting_searches
+     WHERE client_id = ?
+     ORDER BY created_at DESC
+     LIMIT 20`,
+    [clientId]
+  )) as any[];
+
+  return (rows || []).map((row: any) => ({
+    id: String(row.id),
+    niche: String(row.niche || ""),
+    searchedTerms: parseJsonSafe<string[]>(row.searched_terms_json, []),
+    city: String(row.city || ""),
+    state: String(row.state || ""),
+    resultsCount: Number(row.results_count ?? 0) || 0,
+    creditsUsed: Number(row.credits_used ?? 0) || 0,
+    createdAt:
+      row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at || ""),
+    updatedAt:
+      row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at || ""),
+  }));
+}
+
+export async function getSavedProspectingSearch(
+  clientId: string,
+  searchId?: string
+): Promise<SavedProspectingSearchDetail | null> {
+  const pool = getPool();
+  const [rows] = searchId
+    ? ((await pool.query(
+        `SELECT id, niche, searched_terms_json, city, state, results_json, results_count, credits_used, created_at, updated_at
+         FROM megadesk_crm_prospecting_searches
+         WHERE client_id = ? AND id = ?
+         LIMIT 1`,
+        [clientId, searchId]
+      )) as any[])
+    : ((await pool.query(
+        `SELECT id, niche, searched_terms_json, city, state, results_json, results_count, credits_used, created_at, updated_at
+         FROM megadesk_crm_prospecting_searches
+         WHERE client_id = ?
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [clientId]
+      )) as any[]);
+
+  const row = rows?.[0];
+  if (!row) return null;
+
+  const rawItems = parseJsonSafe<ProspectedPlaceView[]>(row.results_json, []);
+  const [leadIndex, queueIndex] = await Promise.all([
+    loadExistingTenantLeadIndex(clientId),
+    loadQueuedStatusIndex(clientId),
+  ]);
+
+  const items: ProspectedPlaceView[] = rawItems.map((item) => {
+    const suffix8 = item.phone ? item.phone.replace(/\D/g, "").slice(-8) : "";
+    const normName = normalizeDedupText(item.name);
+    const matchedLead =
+      (suffix8 ? leadIndex.bySuffix8.get(suffix8) : undefined) ??
+      (normName ? leadIndex.byNormName.get(normName) : undefined);
+
+    const queuedStatus =
+      (matchedLead?.crmClientId ? queueIndex.byLeadId.get(matchedLead.crmClientId) : undefined) ??
+      (suffix8 ? queueIndex.bySuffix8.get(suffix8) : undefined) ??
+      null;
+
+    const alreadyImported = Boolean(matchedLead);
+    const tagsLower = String(matchedLead?.tags || "").toLowerCase();
+    const persistedWaStatus =
+      item.whatsappStatus ??
+      (tagsLower.includes("whatsapp:ativo")
+        ? "active"
+        : tagsLower.includes("whatsapp:inativo")
+          ? "inactive"
+          : undefined);
+
+    return {
+      ...item,
+      alreadyInCrm: alreadyImported,
+      alreadyImported,
+      existingLeadId: matchedLead?.crmClientId ?? null,
+      alreadyQueued: Boolean(queuedStatus),
+      queuedStatus,
+      whatsappStatus: persistedWaStatus,
+      leadScore: typeof item.leadScore === "number" ? item.leadScore : calculateLeadScore(item),
+      matchedTerm: item.matchedTerm || String(row.niche || "").split(",")[0]?.trim() || "",
+    };
+  });
+
+  return {
+    id: String(row.id),
+    niche: String(row.niche || ""),
+    searchedTerms: parseJsonSafe<string[]>(row.searched_terms_json, []),
+    city: String(row.city || ""),
+    state: String(row.state || ""),
+    resultsCount: items.length,
+    creditsUsed: Number(row.credits_used ?? 0) || 0,
+    createdAt:
+      row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at || ""),
+    updatedAt:
+      row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at || ""),
+    items,
+  };
+}
+
+export async function deleteSavedProspectingSearch(
+  clientId: string,
+  searchId: string
+): Promise<{ deleted: boolean }> {
+  const pool = getPool();
+  const [result] = (await pool.query(
+    `DELETE FROM megadesk_crm_prospecting_searches
+     WHERE client_id = ? AND id = ?`,
+    [clientId, searchId]
+  )) as any[];
+  return { deleted: Number(result?.affectedRows ?? 0) > 0 };
+}
+
+async function persistWhatsappValidationToSavedSearch(
+  clientId: string,
+  searchId: string,
+  checkResults: Record<string, { hasWhatsapp: boolean; jid: string | null; canonicalPhone: string }>
+): Promise<void> {
+  const pool = getPool();
+  const [rows] = (await pool.query(
+    `SELECT results_json
+     FROM megadesk_crm_prospecting_searches
+     WHERE client_id = ? AND id = ?
+     LIMIT 1`,
+    [clientId, searchId]
+  )) as any[];
+
+  const row = rows?.[0];
+  if (!row) return;
+
+  const items = parseJsonSafe<ProspectedPlaceView[]>(row.results_json, []);
+  if (!Array.isArray(items) || items.length === 0) return;
+
+  let changed = false;
+  const updated = items.map((item) => {
+    const info = normalizeBrazilianPhone(item.phone);
+    if (!info.normalized) return item;
+    const found =
+      checkResults[item.phone] ??
+      checkResults[info.normalized] ??
+      Object.values(checkResults).find(
+        (v) => v.canonicalPhone.slice(-8) === info.suffix8
+      );
+    if (!found) return item;
+    changed = true;
+    return {
+      ...item,
+      whatsappStatus: found.hasWhatsapp ? ("active" as const) : ("inactive" as const),
+      whatsappJid: found.jid,
+    };
+  });
+
+  if (changed) {
+    await pool.query(
+      `UPDATE megadesk_crm_prospecting_searches
+       SET results_json = ?, updated_at = NOW()
+       WHERE client_id = ? AND id = ?`,
+      [JSON.stringify(updated), clientId, searchId]
+    );
+  }
+}
+
+export async function prepareDirectOutreachFromPlaces(
+  clientId: string,
+  input: PrepareDirectOutreachInput,
+  actor: string
+): Promise<{
+  leads: Array<{
+    crmClientId: string;
+    companyName: string;
+    phone: string;
+    whatsapp: string;
+    city: string;
+    tags: string;
+  }>;
+  importedCount: number;
+  reusedCount: number;
+  validationWarning?: string;
+}> {
+  const leadIndex = await loadExistingTenantLeadIndex(clientId);
+  const nicheClean = input.niche.trim();
+  const nicheTag = `prospeccao:${nicheClean.toLowerCase().replace(/\s+/g, "_")}`;
+
+  const preparedLeads: Array<{
+    crmClientId: string;
+    companyName: string;
+    phone: string;
+    whatsapp: string;
+    city: string;
+    tags: string;
+  }> = [];
+  const seenLeadIds = new Set<string>();
+  let importedCount = 0;
+  let reusedCount = 0;
+
+  for (const item of input.items) {
+    const phoneInfo = normalizeBrazilianPhone(item.phone);
+    const normName = normalizeDedupText(item.name);
+    const existing =
+      (phoneInfo.suffix8 ? leadIndex.bySuffix8.get(phoneInfo.suffix8) : undefined) ??
+      (normName ? leadIndex.byNormName.get(normName) : undefined);
+
+    if (existing && existing.crmClientId) {
+      if (!seenLeadIds.has(existing.crmClientId)) {
+        seenLeadIds.add(existing.crmClientId);
+        reusedCount++;
+        preparedLeads.push({
+          crmClientId: existing.crmClientId,
+          companyName: existing.companyName || item.name.trim(),
+          phone: existing.phone || phoneInfo.normalized,
+          whatsapp: existing.whatsapp || phoneInfo.normalized,
+          city: existing.city || input.city.trim(),
+          tags: existing.tags || `origem:prospeccao_google, ${nicheTag}`,
+        });
+      }
+      continue;
+    }
+
+    const noteLines: string[] = [
+      `[Prospecção B2B • Google]`,
+      item.category ? `Categoria: ${item.category}` : null,
+      item.address ? `Endereço: ${item.address}` : null,
+      `Site: ${item.website?.trim() ? item.website.trim() : "Sem site próprio"}`,
+      item.rating != null
+        ? `Avaliação Google: ★ ${item.rating.toFixed(1)}${item.userRatingCount ? ` (${item.userRatingCount} avaliações)` : ""}`
+        : null,
+      item.googleMapsUri ? `Google Maps: ${item.googleMapsUri}` : null,
+    ].filter((line): line is string => Boolean(line));
+
+    const tags = `origem:prospeccao_google, ${nicheTag}`;
+    const created = await leadsRepo.createLead(
+      clientId,
+      {
+        companyName: item.name.trim(),
+        customerType: "company",
+        responsibleName: "",
+        cpfCnpj: "",
+        phone: phoneInfo.normalized,
+        whatsapp: phoneInfo.normalized,
+        email: "",
+        origin: "prospeccao_google",
+        internalResponsible: "",
+        tags,
+        observations: noteLines.join("\n"),
+        contacts: [],
+      },
+      actor
+    );
+
+    const leadId = created.crmClientId;
+    if (!seenLeadIds.has(leadId)) {
+      seenLeadIds.add(leadId);
+      if (created.deduplicated) reusedCount++;
+      else importedCount++;
+
+      const ref: ExistingTenantLeadRef = {
+        crmClientId: leadId,
+        companyName: item.name.trim(),
+        phone: phoneInfo.normalized,
+        whatsapp: phoneInfo.normalized,
+        city: input.city.trim(),
+        tags,
+      };
+      if (phoneInfo.suffix8) leadIndex.bySuffix8.set(phoneInfo.suffix8, ref);
+      if (normName) leadIndex.byNormName.set(normName, ref);
+      preparedLeads.push(ref);
+    }
+  }
+
+  // Valida automaticamente números ainda não verificados na Evolution API
+  const unvalidatedLeads = preparedLeads.filter((l) => {
+    const t = String(l.tags || "").toLowerCase();
+    return (
+      !t.includes("whatsapp:ativo") &&
+      !t.includes("whatsapp:inativo") &&
+      String(l.whatsapp || l.phone || "").replace(/\D/g, "").length >= 10
+    );
+  });
+
+  let validationWarning: string | undefined;
+  if (unvalidatedLeads.length > 0) {
+    try {
+      const val = await validateWhatsappNumbers(clientId, {
+        phones: unvalidatedLeads.map((l) => l.whatsapp || l.phone),
+        leadIds: unvalidatedLeads.map((l) => l.crmClientId),
+        searchId: input.searchId,
+      });
+      for (const lead of preparedLeads) {
+        const info = normalizeBrazilianPhone(lead.whatsapp || lead.phone);
+        const found = val.results[lead.whatsapp] ?? val.results[info.normalized];
+        if (found) {
+          lead.tags = mergeWhatsappStatusTag(lead.tags, found.hasWhatsapp);
+          if (found.hasWhatsapp) {
+            lead.whatsapp = found.canonicalPhone;
+          }
+        }
+      }
+    } catch (err) {
+      validationWarning =
+        err instanceof Error
+          ? err.message
+          : "Não foi possível validar WhatsApp automaticamente.";
+    }
+  }
+
+  return {
+    leads: preparedLeads,
+    importedCount,
+    reusedCount,
+    validationWarning,
   };
 }
 
@@ -1163,6 +1619,10 @@ export async function validateWhatsappNumbers(
     }
   }
 
+  if (input.searchId) {
+    await persistWhatsappValidationToSavedSearch(clientId, input.searchId, results);
+  }
+
   return { results, activeCount, inactiveCount };
 }
 
@@ -1327,21 +1787,32 @@ export async function enqueueOutreachCampaign(
     [clientId, toMysqlTimestamp(dayStartUtc)]
   )) as [Array<{ sentToday: number }>, unknown];
 
+  const windowStart = input.windowStart || "08:30";
+  const windowEnd = input.windowEnd || "18:30";
+  const cadenceMode = input.cadenceMode || "distribute_window";
+  const allowSat = Boolean(input.allowSaturdayMorning);
+  const customMessages = input.customMessagesByLeadId ?? {};
+
   const sentToday = Number(sentTodayRows?.[0]?.sentToday ?? 0);
   const scheduledDates = computeStaggeredScheduleDates({
     count: eligibleLeads.length,
     startAt: now,
     sentTodayCount: sentToday,
     dailyLimit: input.dailyLimit,
-    minDelaySeconds: input.minDelaySeconds,
-    maxDelaySeconds: input.maxDelaySeconds,
-    allowSaturdayMorning: input.allowSaturdayMorning,
+    minDelaySeconds: input.minDelaySeconds ?? 60,
+    maxDelaySeconds: input.maxDelaySeconds ?? 150,
+    allowSaturdayMorning: allowSat,
+    windowStart,
+    windowEnd,
+    cadenceMode,
   });
 
   for (let i = 0; i < eligibleLeads.length; i++) {
     const lead = eligibleLeads[i];
     const scheduledAt = scheduledDates[i];
-    const messageText = interpolateOutreachTemplate(input.messageTemplate, {
+    const rawTemplate =
+      customMessages[lead.crmClientId]?.trim() || input.messageTemplate;
+    const messageText = interpolateOutreachTemplate(rawTemplate, {
       empresa: lead.companyName,
       cidade: lead.city,
       nicho: lead.niche,
@@ -1350,8 +1821,8 @@ export async function enqueueOutreachCampaign(
 
     await pool.execute(
       `INSERT INTO megadesk_crm_prospecting_queue
-       (id, client_id, user_id, lead_id, company_name, phone, message_text, status, daily_limit, scheduled_for)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+       (id, client_id, user_id, lead_id, company_name, phone, message_text, status, daily_limit, window_start, window_end, allow_saturday_morning, scheduled_for)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
       [
         `pq-${randomUUID()}`,
         clientId,
@@ -1361,6 +1832,9 @@ export async function enqueueOutreachCampaign(
         lead.phone.slice(0, 32),
         messageText,
         input.dailyLimit,
+        windowStart,
+        windowEnd,
+        allowSat ? 1 : 0,
         toMysqlTimestamp(scheduledAt),
       ]
     );

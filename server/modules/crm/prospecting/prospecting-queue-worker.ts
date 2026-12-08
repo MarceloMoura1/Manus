@@ -72,22 +72,37 @@ export function makeBrasiliaDate(
   return new Date(Date.UTC(year, month - 1, day, hour + 3, minute, second, 0));
 }
 
+export function parseWindowMinutes(
+  hhmm: string | null | undefined,
+  fallbackMinutes: number
+): number {
+  const raw = String(hhmm || "").trim();
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(raw);
+  if (!match) return fallbackMinutes;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
 export function isWithinBusinessWindow(
   date: Date,
-  allowSaturdayMorning = false
+  allowSaturdayMorning = false,
+  windowStart = "08:30",
+  windowEnd = "18:30"
 ): boolean {
   const p = getBrasiliaParts(date);
   const minutesOfDay = p.hour * 60 + p.minute;
-  const openMin = 8 * 60 + 30; // 08:30
+  const openMin = parseWindowMinutes(windowStart, 8 * 60 + 30);
+  const closeMin = Math.max(openMin + 15, parseWindowMinutes(windowEnd, 18 * 60 + 30));
 
   if (p.weekday >= 1 && p.weekday <= 5) {
-    const closeMin = 18 * 60 + 30; // 18:30
     return minutesOfDay >= openMin && minutesOfDay <= closeMin;
   }
 
   if (allowSaturdayMorning && p.weekday === 6) {
-    const satCloseMin = 12 * 60; // 12:00
-    return minutesOfDay >= openMin && minutesOfDay <= satCloseMin;
+    const satOpen = Math.max(openMin, 8 * 60 + 30);
+    const satClose = Math.min(closeMin, 12 * 60);
+    const effectiveSatOpen = satOpen <= satClose ? satOpen : openMin;
+    const effectiveSatClose = satOpen <= satClose ? satClose : Math.min(closeMin, 12 * 60);
+    return minutesOfDay >= effectiveSatOpen && minutesOfDay <= effectiveSatClose;
   }
 
   return false;
@@ -95,16 +110,24 @@ export function isWithinBusinessWindow(
 
 export function nextBusinessWindowStart(
   date: Date,
-  allowSaturdayMorning = false
+  allowSaturdayMorning = false,
+  windowStart = "08:30",
+  windowEnd = "18:30"
 ): Date {
   const p = getBrasiliaParts(date);
   const minutesOfDay = p.hour * 60 + p.minute;
+  const openMin = parseWindowMinutes(windowStart, 8 * 60 + 30);
+  const resumeMin = windowStart === "08:30" ? openMin + 5 : openMin;
+  const resumeHour = Math.floor(resumeMin / 60);
+  const resumeMinute = resumeMin % 60;
+  const closeMin = Math.max(openMin + 15, parseWindowMinutes(windowEnd, 18 * 60 + 30));
+
   const isWorkday =
     (p.weekday >= 1 && p.weekday <= 5) ||
     (allowSaturdayMorning && p.weekday === 6);
 
-  if (isWorkday && minutesOfDay < 8 * 60 + 30) {
-    return makeBrasiliaDate(p.year, p.month, p.day, 8, 35, 0);
+  if (isWorkday && minutesOfDay < openMin && resumeMin <= closeMin) {
+    return makeBrasiliaDate(p.year, p.month, p.day, resumeHour, resumeMinute, 0);
   }
 
   for (let offset = 1; offset <= 7; offset++) {
@@ -114,11 +137,11 @@ export function nextBusinessWindowStart(
       (np.weekday >= 1 && np.weekday <= 5) ||
       (allowSaturdayMorning && np.weekday === 6);
     if (valid) {
-      return makeBrasiliaDate(np.year, np.month, np.day, 8, 35, 0);
+      return makeBrasiliaDate(np.year, np.month, np.day, resumeHour, resumeMinute, 0);
     }
   }
 
-  return makeBrasiliaDate(p.year, p.month, p.day + 1, 8, 35, 0);
+  return makeBrasiliaDate(p.year, p.month, p.day + 1, resumeHour, resumeMinute, 0);
 }
 
 export function resolveGreetingForDate(
@@ -155,6 +178,39 @@ export function toMysqlTimestamp(date: Date): string {
   return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
+export function resolveCadenceDelayRange(params: {
+  count: number;
+  dailyLimit: number;
+  windowStart?: string;
+  windowEnd?: string;
+  cadenceMode?: "distribute_window" | "moderate" | "conservative";
+  minDelaySeconds?: number;
+  maxDelaySeconds?: number;
+}): { minDelaySeconds: number; maxDelaySeconds: number } {
+  if (params.cadenceMode === "moderate") {
+    return { minDelaySeconds: 60, maxDelaySeconds: 150 };
+  }
+  if (params.cadenceMode === "conservative") {
+    return { minDelaySeconds: 180, maxDelaySeconds: 300 };
+  }
+  if (params.cadenceMode === "distribute_window") {
+    const openMin = parseWindowMinutes(params.windowStart, 8 * 60 + 30);
+    const closeMin = Math.max(openMin + 15, parseWindowMinutes(params.windowEnd, 18 * 60 + 30));
+    const windowDurationSeconds = (closeMin - openMin) * 60;
+    const perDayBatch = Math.max(1, Math.min(params.count, Math.max(1, params.dailyLimit)));
+    const baseAvgSeconds =
+      perDayBatch <= 1
+        ? 90
+        : Math.max(60, Math.floor(windowDurationSeconds / perDayBatch));
+    const minDelay = Math.max(45, Math.floor(baseAvgSeconds * 0.8));
+    const maxDelay = Math.max(minDelay + 10, Math.ceil(baseAvgSeconds * 1.2));
+    return { minDelaySeconds: minDelay, maxDelaySeconds: maxDelay };
+  }
+  const minDelay = Math.max(45, params.minDelaySeconds ?? 60);
+  const maxDelay = Math.max(minDelay, params.maxDelaySeconds ?? 150);
+  return { minDelaySeconds: minDelay, maxDelaySeconds: maxDelay };
+}
+
 export function computeStaggeredScheduleDates(params: {
   count: number;
   startAt: Date;
@@ -163,18 +219,31 @@ export function computeStaggeredScheduleDates(params: {
   minDelaySeconds: number;
   maxDelaySeconds: number;
   allowSaturdayMorning?: boolean;
+  windowStart?: string;
+  windowEnd?: string;
+  cadenceMode?: "distribute_window" | "moderate" | "conservative";
   randomFn?: () => number;
 }): Date[] {
   const randomFn = params.randomFn ?? Math.random;
   const allowSat = Boolean(params.allowSaturdayMorning);
+  const windowStart = params.windowStart || "08:30";
+  const windowEnd = params.windowEnd || "18:30";
   const limit = Math.max(1, Math.min(MAX_DAILY_LIMIT, params.dailyLimit));
-  const minDelay = Math.max(45, params.minDelaySeconds);
-  const maxDelay = Math.max(minDelay, params.maxDelaySeconds);
+  const { minDelaySeconds: minDelay, maxDelaySeconds: maxDelay } =
+    resolveCadenceDelayRange({
+      count: params.count,
+      dailyLimit: limit,
+      windowStart,
+      windowEnd,
+      cadenceMode: params.cadenceMode,
+      minDelaySeconds: params.minDelaySeconds,
+      maxDelaySeconds: params.maxDelaySeconds,
+    });
 
   const schedule: Date[] = [];
-  let cursor = isWithinBusinessWindow(params.startAt, allowSat)
+  let cursor = isWithinBusinessWindow(params.startAt, allowSat, windowStart, windowEnd)
     ? new Date(params.startAt.getTime())
-    : nextBusinessWindowStart(params.startAt, allowSat);
+    : nextBusinessWindowStart(params.startAt, allowSat, windowStart, windowEnd);
 
   let currentDayKey = (() => {
     const p = getBrasiliaParts(cursor);
@@ -192,8 +261,8 @@ export function computeStaggeredScheduleDates(params: {
       cursor = new Date(cursor.getTime() + jitterSeconds * 1000);
     }
 
-    if (!isWithinBusinessWindow(cursor, allowSat)) {
-      cursor = nextBusinessWindowStart(cursor, allowSat);
+    if (!isWithinBusinessWindow(cursor, allowSat, windowStart, windowEnd)) {
+      cursor = nextBusinessWindowStart(cursor, allowSat, windowStart, windowEnd);
     }
 
     let cursorParts = getBrasiliaParts(cursor);
@@ -204,16 +273,16 @@ export function computeStaggeredScheduleDates(params: {
     }
 
     if (daySentCount >= limit) {
-      // Avança para o próximo dia útil às 08:35
+      // Avança para o próximo dia útil no início da janela configurada
       const endOfDayProbe = makeBrasiliaDate(
         cursorParts.year,
         cursorParts.month,
         cursorParts.day,
-        20,
-        0,
+        23,
+        59,
         0
       );
-      cursor = nextBusinessWindowStart(endOfDayProbe, allowSat);
+      cursor = nextBusinessWindowStart(endOfDayProbe, allowSat, windowStart, windowEnd);
       cursorParts = getBrasiliaParts(cursor);
       currentDayKey = `${cursorParts.year}-${cursorParts.month}-${cursorParts.day}`;
       daySentCount = 0;
@@ -259,6 +328,9 @@ interface PendingQueueRow {
   phone: string;
   messageText: string;
   dailyLimit: number;
+  windowStart?: string | null;
+  windowEnd?: string | null;
+  allowSaturdayMorning?: number | boolean | null;
   scheduledFor: string;
 }
 
@@ -421,6 +493,9 @@ export async function processPendingProspectingQueueOnce(
        phone,
        message_text AS messageText,
        daily_limit AS dailyLimit,
+       window_start AS windowStart,
+       window_end AS windowEnd,
+       allow_saturday_morning AS allowSaturdayMorning,
        scheduled_for AS scheduledFor
      FROM megadesk_crm_prospecting_queue
      WHERE status = 'pending'
@@ -435,14 +510,18 @@ export async function processPendingProspectingQueueOnce(
   }
 
   for (const item of pendingRows) {
-    // 1. Janela comercial (08:30–18:30 Brasília, seg–sex)
-    if (!isWithinBusinessWindow(now, false)) {
-      const nextSlot = nextBusinessWindowStart(now, false);
+    const itemWindowStart = item.windowStart || "08:30";
+    const itemWindowEnd = item.windowEnd || "18:30";
+    const itemAllowSat = Boolean(item.allowSaturdayMorning);
+
+    // 1. Janela personalizada da campanha (padrão 08:30–18:30 Brasília, seg–sex)
+    if (!isWithinBusinessWindow(now, itemAllowSat, itemWindowStart, itemWindowEnd)) {
+      const nextSlot = nextBusinessWindowStart(now, itemAllowSat, itemWindowStart, itemWindowEnd);
       await pool.execute(
         `UPDATE megadesk_crm_prospecting_queue
          SET scheduled_for = ?
-         WHERE client_id = ? AND status = 'pending' AND scheduled_for <= ?`,
-        [toMysqlTimestamp(nextSlot), item.clientId, toMysqlTimestamp(now)]
+         WHERE id = ? AND client_id = ? AND status = 'pending'`,
+        [toMysqlTimestamp(nextSlot), item.id, item.clientId]
       );
       stats.deferred++;
       continue;
@@ -464,14 +543,16 @@ export async function processPendingProspectingQueueOnce(
     const effectiveLimit = Math.min(MAX_DAILY_LIMIT, Math.max(1, item.dailyLimit || 40));
     if (sentToday >= effectiveLimit) {
       const nextDay = nextBusinessWindowStart(
-        makeBrasiliaDate(p.year, p.month, p.day, 20, 0, 0),
-        false
+        makeBrasiliaDate(p.year, p.month, p.day, 23, 59, 0),
+        itemAllowSat,
+        itemWindowStart,
+        itemWindowEnd
       );
       await pool.execute(
         `UPDATE megadesk_crm_prospecting_queue
          SET scheduled_for = ?
-         WHERE client_id = ? AND status = 'pending' AND scheduled_for <= ?`,
-        [toMysqlTimestamp(nextDay), item.clientId, toMysqlTimestamp(now)]
+         WHERE id = ? AND client_id = ? AND status = 'pending'`,
+        [toMysqlTimestamp(nextDay), item.id, item.clientId]
       );
       stats.deferred++;
       continue;

@@ -4716,6 +4716,9 @@ export const megadeskCrmProspectingQueue = mysqlTable(
       .default("pending")
       .notNull(),
     dailyLimit: int("daily_limit").default(40).notNull(),
+    windowStart: varchar("window_start", { length: 5 }).default("08:30").notNull(),
+    windowEnd: varchar("window_end", { length: 5 }).default("18:30").notNull(),
+    allowSaturdayMorning: tinyint("allow_saturday_morning").default(0).notNull(),
     scheduledFor: timestamp("scheduled_for", { mode: "string" }).notNull(),
     sentAt: timestamp("sent_at", { mode: "string" }),
     errorMessage: text("error_message"),
@@ -4773,3 +4776,37 @@ export type MegadeskCrmProspectingUsageLog =
   typeof megadeskCrmProspectingUsageLogs.$inferSelect;
 export type MegadeskCrmProspectingUsageLogInsert =
   typeof megadeskCrmProspectingUsageLogs.$inferInsert;
+
+export const megadeskCrmProspectingSearches = mysqlTable(
+  "megadesk_crm_prospecting_searches",
+  {
+    id: varchar("id", { length: 80 }).primaryKey().notNull(),
+    clientId: varchar("client_id", { length: 64 }).notNull(),
+    userId: varchar("user_id", { length: 64 }).notNull(),
+    niche: varchar("niche", { length: 255 }).notNull(),
+    searchedTermsJson: text("searched_terms_json").notNull(),
+    city: varchar("city", { length: 120 }).notNull(),
+    state: varchar("state", { length: 16 }).notNull(),
+    resultsJson: longtext("results_json").notNull(),
+    resultsCount: int("results_count").default(0).notNull(),
+    creditsUsed: int("credits_used").default(0).notNull(),
+    createdAt: timestamp("created_at", { mode: "string" })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { mode: "string" })
+      .defaultNow()
+      .onUpdateNow()
+      .notNull(),
+  },
+  table => [
+    index("idx_crm_prospecting_searches_client_created").on(
+      table.clientId,
+      table.createdAt
+    ),
+  ]
+);
+
+export type MegadeskCrmProspectingSearch =
+  typeof megadeskCrmProspectingSearches.$inferSelect;
+export type MegadeskCrmProspectingSearchInsert =
+  typeof megadeskCrmProspectingSearches.$inferInsert;

@@ -1,7 +1,10 @@
 import { router, megadeskProcedure } from "../../../_core/trpc";
 import { requireCrmLeadAccess } from "../../../crm-access";
 import {
+  deleteSavedSearchInputSchema,
   enqueueOutreachInputSchema,
+  getSavedSearchInputSchema,
+  prepareDirectOutreachInputSchema,
   prospectingImportInputSchema,
   prospectingSearchInputSchema,
   suggestSynonymsInputSchema,
@@ -43,6 +46,32 @@ export const prospectingRouter = router({
         userId: ctx.operationalUserId || ctx.userEmail || "operator",
         userName: actorName(ctx),
       });
+    }),
+
+  listSavedSearches: megadeskProcedure.query(async ({ ctx }) => {
+    const tenantId = requireCrmLeadAccess(ctx);
+    return service.listSavedProspectingSearches(tenantId);
+  }),
+
+  getSavedSearch: megadeskProcedure
+    .input(getSavedSearchInputSchema)
+    .query(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.getSavedProspectingSearch(tenantId, input?.searchId);
+    }),
+
+  deleteSavedSearch: megadeskProcedure
+    .input(deleteSavedSearchInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.deleteSavedProspectingSearch(tenantId, input.searchId);
+    }),
+
+  prepareDirectOutreach: megadeskProcedure
+    .input(prepareDirectOutreachInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.prepareDirectOutreachFromPlaces(tenantId, input, actorName(ctx));
     }),
 
   importLeads: megadeskProcedure

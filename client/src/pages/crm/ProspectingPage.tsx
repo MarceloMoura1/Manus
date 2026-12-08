@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
@@ -8,6 +8,7 @@ import {
   Clock,
   ExternalLink,
   Globe,
+  History,
   Info,
   Loader2,
   MapPin,
@@ -20,13 +21,17 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  Trash2,
   UserPlus,
   Users,
   X,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ProspectingOutreachModal } from "@/components/crm/ProspectingOutreachModal";
+import {
+  ProspectingOutreachModal,
+  type OutreachLeadCandidate,
+} from "@/components/crm/ProspectingOutreachModal";
 import type {
   ProspectedPlaceView,
   ProspectingSearchMeta,
@@ -81,7 +86,11 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
   const utils = trpc.useUtils();
   const [activeTab, setActiveTab] = useState<"search" | "queue">("search");
   const [outreachModalOpen, setOutreachModalOpen] = useState(false);
+  const [directOutreachLeads, setDirectOutreachLeads] = useState<OutreachLeadCandidate[] | null>(null);
+  const [preparingPlaceId, setPreparingPlaceId] = useState<string | null>(null);
   const [validateOnImport, setValidateOnImport] = useState(true);
+  const [activeSearchId, setActiveSearchId] = useState<string | null>(null);
+  const [hydratedSearchId, setHydratedSearchId] = useState<string | null>(null);
 
   const statusQuery = trpc.crm.prospecting.status.useQuery(undefined, {
     staleTime: 60_000,
@@ -92,6 +101,19 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     staleTime: 30_000,
     retry: false,
   });
+
+  const savedSearchesQuery = trpc.crm.prospecting.listSavedSearches.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const activeSavedSearchQuery = trpc.crm.prospecting.getSavedSearch.useQuery(
+    activeSearchId ? { searchId: activeSearchId } : undefined,
+    {
+      staleTime: 15_000,
+      retry: false,
+    }
+  );
 
   const queueStatusQuery = trpc.crm.prospecting.queueStatus.useQuery(undefined, {
     refetchInterval: activeTab === "queue" ? 10_000 : 30_000,
@@ -161,9 +183,15 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
       }
       setConfigWarning(null);
       setResults(data.items);
+      if (data.searchId) {
+        setActiveSearchId(data.searchId);
+        setHydratedSearchId(data.searchId);
+      }
       setSelectedPlaceIds([]);
       setLastImportedCount(0);
       void utils.crm.prospecting.quotaStatus.invalidate();
+      void utils.crm.prospecting.listSavedSearches.invalidate();
+      void utils.crm.prospecting.getSavedSearch.invalidate();
       if (data.items.length === 0) {
         toast.info("Nenhuma empresa encontrada com os filtros informados.");
       } else {
@@ -176,6 +204,68 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
       toast.error(err.message || "Falha ao pesquisar empresas.");
     },
   });
+
+  const deleteSavedSearchMutation = trpc.crm.prospecting.deleteSavedSearch.useMutation({
+    onSuccess: () => {
+      toast.success("Pesquisa removida do histórico.");
+      setActiveSearchId(null);
+      setHydratedSearchId(null);
+      setResults([]);
+      setHasSearched(false);
+      setSelectedPlaceIds([]);
+      void utils.crm.prospecting.listSavedSearches.invalidate();
+      void utils.crm.prospecting.getSavedSearch.invalidate();
+    },
+    onError: (err) => {
+      toast.error(err.message || "Não foi possível excluir a pesquisa salva.");
+    },
+  });
+
+  const prepareDirectOutreachMutation = trpc.crm.prospecting.prepareDirectOutreach.useMutation({
+    onSuccess: (data) => {
+      setPreparingPlaceId(null);
+      if (data.validationWarning) {
+        toast.warning(data.validationWarning);
+      }
+      if (data.leads.length === 0) {
+        toast.info("Nenhuma empresa elegível preparada para abordagem.");
+        return;
+      }
+      setDirectOutreachLeads(data.leads);
+      setOutreachModalOpen(true);
+      void utils.crm.leads.list.invalidate();
+      void utils.crm.leads.summary.invalidate();
+      void utils.crm.prospecting.getSavedSearch.invalidate();
+    },
+    onError: (err) => {
+      setPreparingPlaceId(null);
+      toast.error(err.message || "Falha ao preparar empresas para abordagem.");
+    },
+  });
+
+  // Auto-carrega última pesquisa salva (ou pesquisa selecionada no dropdown) sem gastar créditos
+  useEffect(() => {
+    const saved = activeSavedSearchQuery.data;
+    if (!saved) return;
+    if (hydratedSearchId === saved.id && results.length === saved.items.length) {
+      // Atualiza flags de status em tempo real (alreadyImported / alreadyQueued / whatsappStatus)
+      setResults(saved.items);
+      return;
+    }
+    setActiveSearchId(saved.id);
+    setHydratedSearchId(saved.id);
+    setResults(saved.items);
+    setHasSearched(true);
+    setConfigWarning(null);
+    setLastQuery(
+      [saved.niche, [saved.city, saved.state].filter(Boolean).join("/")].filter(Boolean).join(" • ")
+    );
+    if (!niche.trim() && saved.niche) {
+      setNiche(saved.niche);
+    }
+    if (saved.city) setCity(saved.city);
+    if (saved.state) setStateUf(saved.state);
+  }, [activeSavedSearchQuery.data]);
 
   const validateWhatsappMutation = trpc.crm.prospecting.validateWhatsapp.useMutation({
     onSuccess: (data) => {
@@ -223,7 +313,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
       setResults((prev) =>
         prev.map((item) =>
           importedSet.has(item.placeId) || selectedPlaceIds.includes(item.placeId)
-            ? { ...item, alreadyInCrm: true }
+            ? { ...item, alreadyInCrm: true, alreadyImported: true }
             : item
         )
       );
@@ -231,13 +321,17 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
       setLastImportedCount(data.importedCount);
       utils.crm.leads.list.invalidate();
       utils.crm.leads.summary.invalidate();
+      utils.crm.prospecting.getSavedSearch.invalidate();
 
       if (validateOnImport && data.importedCount > 0) {
         const phonesToCheck = variables.items
           .map((it) => it.phone)
           .filter((p): p is string => Boolean(p && p.replace(/\D/g, "").length >= 8));
         if (phonesToCheck.length > 0) {
-          validateWhatsappMutation.mutate({ phones: phonesToCheck });
+          validateWhatsappMutation.mutate({
+            phones: phonesToCheck,
+            searchId: activeSearchId ?? undefined,
+          });
         }
       }
 
@@ -299,9 +393,56 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
   }, [results, localSearch, localQuickFilter]);
 
   const selectableItems = useMemo(
-    () => displayedResults.filter((item) => !item.alreadyInCrm),
+    () => displayedResults.filter((item) => !item.alreadyQueued),
     [displayedResults]
   );
+
+  const selectedNewForImportCount = useMemo(
+    () =>
+      results.filter(
+        (item) =>
+          selectedPlaceIds.includes(item.placeId) &&
+          !item.alreadyInCrm &&
+          !item.alreadyImported
+      ).length,
+    [results, selectedPlaceIds]
+  );
+
+  const mapPlaceToPayload = (item: ProspectedPlaceView) => ({
+    placeId: item.placeId,
+    name: item.name,
+    phone: item.phone,
+    website: item.website,
+    address: item.address,
+    category: item.category,
+    rating: item.rating,
+    userRatingCount: item.userRatingCount,
+    googleMapsUri: item.googleMapsUri,
+  });
+
+  const handleDirectOutreachSingle = (item: ProspectedPlaceView) => {
+    setPreparingPlaceId(item.placeId);
+    prepareDirectOutreachMutation.mutate({
+      niche: item.matchedTerm || niche.trim() || "Prospecção B2B",
+      city: city.trim(),
+      searchId: activeSearchId ?? undefined,
+      items: [mapPlaceToPayload(item)],
+    });
+  };
+
+  const handleDirectOutreachBatch = () => {
+    const itemsToPrepare = results.filter((item) =>
+      selectedPlaceIds.includes(item.placeId)
+    );
+    if (itemsToPrepare.length === 0) return;
+    setPreparingPlaceId("__batch__");
+    prepareDirectOutreachMutation.mutate({
+      niche: niche.trim() || "Prospecção B2B",
+      city: city.trim(),
+      searchId: activeSearchId ?? undefined,
+      items: itemsToPrepare.map(mapPlaceToPayload),
+    });
+  };
 
   const allNewSelected =
     selectableItems.length > 0 &&
@@ -440,7 +581,10 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
             <Button
               type="button"
               size="sm"
-              onClick={() => setOutreachModalOpen(true)}
+              onClick={() => {
+                setDirectOutreachLeads(null);
+                setOutreachModalOpen(true);
+              }}
               className="gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
             >
               <Send className="h-4 w-4" />
@@ -1018,6 +1162,53 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
           </div>
         )}
 
+      {/* Seletor de Pesquisas Salvas (zero créditos) */}
+      {(savedSearchesQuery.data?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] px-4 py-3 shadow-xs">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0 flex-1">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 shrink-0">
+              <History className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              Pesquisas Salvas ({savedSearchesQuery.data?.length ?? 0})
+            </span>
+            <select
+              value={activeSearchId || savedSearchesQuery.data?.[0]?.id || ""}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setActiveSearchId(nextId || null);
+                setHydratedSearchId(null);
+                setSelectedPlaceIds([]);
+                setSearchMeta(null);
+              }}
+              className="h-9 min-w-[260px] flex-1 max-w-xl rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs font-medium text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+            >
+              {savedSearchesQuery.data?.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.niche} • {[s.city, s.state].filter(Boolean).join("/") || "Brasil"} ({s.resultsCount} empresas) —{" "}
+                  {new Date(s.createdAt).toLocaleDateString("pt-BR")}
+                </option>
+              ))}
+            </select>
+          </div>
+          {activeSearchId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={deleteSavedSearchMutation.isPending}
+              onClick={() => {
+                if (window.confirm("Excluir esta pesquisa salva do histórico?")) {
+                  deleteSavedSearchMutation.mutate({ searchId: activeSearchId });
+                }
+              }}
+              className="h-8 gap-1.5 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-300 hover:border-rose-300 hover:text-rose-600 dark:hover:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Excluir pesquisa
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* Resultados */}
       {hasSearched && !configWarning && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] shadow-sm overflow-hidden">
@@ -1031,7 +1222,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                   onChange={handleToggleSelectAllNew}
                   className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600"
                 />
-                Selecionar Todos (Novos: {selectableItems.length})
+                Selecionar Todos ({selectableItems.length})
               </label>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 • {displayedResults.length} de {results.length} resultado(s) para &quot;{lastQuery}&quot;
@@ -1057,7 +1248,10 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                       toast.info("Nenhuma empresa com telefone para validar.");
                       return;
                     }
-                    validateWhatsappMutation.mutate({ phones: targetPhones });
+                    validateWhatsappMutation.mutate({
+                      phones: targetPhones,
+                      searchId: activeSearchId ?? undefined,
+                    });
                   }}
                   className="gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-semibold"
                 >
@@ -1081,20 +1275,39 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
               </label>
 
               {selectedPlaceIds.length > 0 && (
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleImportSelected}
-                  disabled={importMutation.isPending}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold gap-1.5"
-                >
-                  {importMutation.isPending ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <UserPlus className="h-3.5 w-3.5" />
+                <>
+                  {selectedNewForImportCount > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleImportSelected}
+                      disabled={importMutation.isPending}
+                      className="border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-semibold gap-1.5"
+                    >
+                      {importMutation.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <UserPlus className="h-3.5 w-3.5" />
+                      )}
+                      Salvar em Leads ({selectedNewForImportCount})
+                    </Button>
                   )}
-                  Importar Selecionados para Leads ({selectedPlaceIds.length})
-                </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleDirectOutreachBatch}
+                    disabled={prepareDirectOutreachMutation.isPending}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold gap-1.5"
+                  >
+                    {prepareDirectOutreachMutation.isPending && preparingPlaceId === "__batch__" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    Abordar Selecionadas ({selectedPlaceIds.length})
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -1178,7 +1391,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        disabled={item.alreadyInCrm || importMutation.isPending}
+                        disabled={Boolean(item.alreadyQueued) || importMutation.isPending}
                         onChange={() => handleToggleItem(item.placeId)}
                         className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 dark:border-slate-600 text-blue-600 disabled:opacity-40 cursor-pointer"
                       />
@@ -1204,10 +1417,16 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                               {item.category}
                             </span>
                           )}
-                          {item.alreadyInCrm && (
+                          {(item.alreadyInCrm || item.alreadyImported) && (
                             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                               <CheckCircle2 className="h-3 w-3" />
-                              Já está no CRM
+                              Já em Leads
+                            </span>
+                          )}
+                          {item.alreadyQueued && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                              <Send className="h-3 w-3" />
+                              {item.queuedStatus === "sent" ? "Já Abordado" : "Na Fila"}
                             </span>
                           )}
                           {item.whatsappStatus === "active" && (
@@ -1300,6 +1519,45 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                         )}
                       </div>
                     </div>
+
+                    {/* Ações diretas da linha: Importar / Abordar */}
+                    <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                      {!(item.alreadyInCrm || item.alreadyImported) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={importMutation.isPending}
+                          onClick={() =>
+                            importMutation.mutate({
+                              niche: item.matchedTerm || niche.trim() || "Prospecção B2B",
+                              items: [mapPlaceToPayload(item)],
+                            })
+                          }
+                          className="h-8 gap-1 rounded-xl border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-400"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          Importar
+                        </Button>
+                      )}
+                      {item.phone && !item.alreadyQueued && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={prepareDirectOutreachMutation.isPending}
+                          onClick={() => handleDirectOutreachSingle(item)}
+                          className="h-8 gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                        >
+                          {prepareDirectOutreachMutation.isPending &&
+                          preparingPlaceId === item.placeId ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Send className="h-3.5 w-3.5" />
+                          )}
+                          Abordar
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -1314,19 +1572,36 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
           <span className="text-xs font-semibold text-slate-200">
             {selectedPlaceIds.length} empresa(s) selecionada(s)
           </span>
+          {selectedNewForImportCount > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleImportSelected}
+              disabled={importMutation.isPending}
+              className="border-slate-600 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold gap-1.5"
+            >
+              {importMutation.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <UserPlus className="h-3.5 w-3.5" />
+              )}
+              Salvar em Leads ({selectedNewForImportCount})
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
-            onClick={handleImportSelected}
-            disabled={importMutation.isPending}
+            onClick={handleDirectOutreachBatch}
+            disabled={prepareDirectOutreachMutation.isPending}
             className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5"
           >
-            {importMutation.isPending ? (
+            {prepareDirectOutreachMutation.isPending && preparingPlaceId === "__batch__" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <UserPlus className="h-3.5 w-3.5" />
+              <Send className="h-3.5 w-3.5" />
             )}
-            Importar Selecionados para Leads ({selectedPlaceIds.length})
+            Abordar Selecionadas ({selectedPlaceIds.length})
           </Button>
           <Button
             type="button"
@@ -1344,9 +1619,16 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
 
       <ProspectingOutreachModal
         open={outreachModalOpen}
-        onOpenChange={setOutreachModalOpen}
-        leads={importedLeadsQuery.data?.leads || []}
-        onEnqueued={() => setActiveTab("queue")}
+        onOpenChange={(nextOpen) => {
+          setOutreachModalOpen(nextOpen);
+          if (!nextOpen) setDirectOutreachLeads(null);
+        }}
+        leads={directOutreachLeads ?? importedLeadsQuery.data?.leads ?? []}
+        onEnqueued={() => {
+          setSelectedPlaceIds([]);
+          setDirectOutreachLeads(null);
+          setActiveTab("queue");
+        }}
       />
     </div>
   );

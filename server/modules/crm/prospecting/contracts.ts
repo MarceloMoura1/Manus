@@ -47,29 +47,85 @@ export type ProspectingImportInput = z.infer<typeof prospectingImportInputSchema
 export const validateWhatsappInputSchema = z.object({
   phones: z.array(z.string().trim().min(8).max(40)).min(1).max(200),
   leadIds: z.array(z.string().trim().min(1).max(80)).max(200).optional(),
+  searchId: z.string().trim().min(1).max(80).optional(),
 });
 
 export type ValidateWhatsappInput = z.infer<typeof validateWhatsappInputSchema>;
 
+export const cadenceModeValues = [
+  "distribute_window",
+  "moderate",
+  "conservative",
+] as const;
+export type OutreachCadenceMode = (typeof cadenceModeValues)[number];
+
+const HH_MM_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function hhmmToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+}
+
 export const enqueueOutreachInputSchema = z
   .object({
-    leadIds: z.array(z.string().trim().min(1).max(80)).min(1).max(100),
+    leadIds: z.array(z.string().trim().min(1).max(80)).min(1).max(200),
     messageTemplate: z
       .string()
       .trim()
       .min(5, "Informe a mensagem de abordagem (mínimo 5 caracteres).")
       .max(2000),
-    minDelaySeconds: z.number().int().min(45).max(600).default(60),
-    maxDelaySeconds: z.number().int().min(60).max(900).default(150),
+    minDelaySeconds: z.number().int().min(45).max(3600).optional().default(60),
+    maxDelaySeconds: z.number().int().min(60).max(7200).optional().default(150),
     dailyLimit: z.number().int().min(1).max(100).default(40),
     allowSaturdayMorning: z.boolean().optional().default(false),
+    windowStart: z
+      .string()
+      .regex(HH_MM_REGEX, "Horário inicial inválido (use HH:mm).")
+      .optional()
+      .default("08:30"),
+    windowEnd: z
+      .string()
+      .regex(HH_MM_REGEX, "Horário final inválido (use HH:mm).")
+      .optional()
+      .default("18:30"),
+    cadenceMode: z.enum(cadenceModeValues).optional().default("distribute_window"),
+    customMessagesByLeadId: z
+      .record(
+        z.string(),
+        z.string().trim().min(5, "A mensagem personalizada deve ter ao menos 5 caracteres.").max(2000)
+      )
+      .optional()
+      .default({}),
   })
   .refine((v) => v.maxDelaySeconds >= v.minDelaySeconds, {
     message: "O intervalo máximo deve ser maior ou igual ao mínimo.",
     path: ["maxDelaySeconds"],
+  })
+  .refine((v) => hhmmToMinutes(v.windowEnd) > hhmmToMinutes(v.windowStart), {
+    message: "O horário final da janela deve ser maior que o horário inicial.",
+    path: ["windowEnd"],
   });
 
 export type EnqueueOutreachInput = z.infer<typeof enqueueOutreachInputSchema>;
+
+export const getSavedSearchInputSchema = z
+  .object({
+    searchId: z.string().trim().min(1).max(80).optional(),
+  })
+  .optional();
+
+export const deleteSavedSearchInputSchema = z.object({
+  searchId: z.string().trim().min(1).max(80),
+});
+
+export const prepareDirectOutreachInputSchema = z.object({
+  niche: z.string().trim().min(1).max(160),
+  city: z.string().trim().max(120).optional().default(""),
+  searchId: z.string().trim().min(1).max(80).optional(),
+  items: z.array(prospectingImportItemSchema).min(1).max(200),
+});
+
+export type PrepareDirectOutreachInput = z.infer<typeof prepareDirectOutreachInputSchema>;
 
 export type ProspectingStopReason =
   | "completed"
@@ -90,6 +146,10 @@ export interface ProspectedPlaceView {
   userRatingCount: number | null;
   googleMapsUri: string;
   alreadyInCrm: boolean;
+  alreadyImported?: boolean;
+  existingLeadId?: string | null;
+  alreadyQueued?: boolean;
+  queuedStatus?: string | null;
   matchedTerm: string;
   leadScore: number;
   whatsappStatus?: "unknown" | "active" | "inactive";
@@ -97,6 +157,22 @@ export interface ProspectedPlaceView {
 }
 
 export type ProspectingPlaceItem = ProspectedPlaceView;
+
+export interface SavedProspectingSearchSummary {
+  id: string;
+  niche: string;
+  searchedTerms: string[];
+  city: string;
+  state: string;
+  resultsCount: number;
+  creditsUsed: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedProspectingSearchDetail extends SavedProspectingSearchSummary {
+  items: ProspectedPlaceView[];
+}
 
 export interface ProspectingSearchMeta {
   creditsUsed: number;
@@ -109,6 +185,7 @@ export interface ProspectingSearchResult {
   configured: boolean;
   provider: "google_places" | "serper" | "none";
   configurationMessage?: string;
+  searchId?: string;
   query: string;
   items: ProspectedPlaceView[];
   total: number;
