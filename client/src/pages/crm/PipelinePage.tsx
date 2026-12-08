@@ -441,26 +441,30 @@ export function PipelinePage({
   const isLoading = defaultPipelineQuery.isLoading || opportunitiesQuery.isLoading;
 
   return (
-    <div className="space-y-6 p-6" data-testid="pipeline-page">
-      {/* Top Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+    <div className="space-y-5 p-4 sm:p-6" data-testid="pipeline-page">
+      {/* 1. Cabeçalho Executivo Limpo */}
+      <header className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               Funil de Vendas Comercial
             </h1>
-            <Badge variant="outline" className="border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-400">
-              Kanban
-            </Badge>
+            <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+              {activePipeline?.name || "Pipeline Padrão"}
+            </span>
           </div>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            {activePipeline?.name || "Pipeline Padrão"} — Gestão visual e conversão de negócios.
+            Gestão visual de oportunidades, etapas comerciais e taxa de conversão em tempo real.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Seletor de Visão do Funil */}
-          <div className="flex rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+          {/* Pílula Única de Status */}
+          <div
+            role="group"
+            aria-label="Filtrar status das oportunidades"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
+          >
             {(
               [
                 { value: "open", label: "Em Andamento" },
@@ -469,61 +473,76 @@ export function PipelinePage({
                 { value: "all", label: "Todas" },
               ] as const
             ).map(opt => (
-              <Button
+              <button
                 key={opt.value}
-                size="sm"
-                variant={statusFilter === opt.value ? "secondary" : "ghost"}
+                type="button"
                 onClick={() => setStatusFilter(opt.value)}
-                className="h-8 px-2.5 text-xs"
+                className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                  statusFilter === opt.value
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                }`}
               >
                 {opt.label}
-              </Button>
+              </button>
             ))}
           </div>
 
-          {/* View toggle */}
-          <div className="flex rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
-            <Button
-              size="sm"
-              variant={viewMode === "kanban" ? "secondary" : "ghost"}
+          {/* Alternador Kanban / Tabela */}
+          <div
+            role="group"
+            aria-label="Modo de visualização do funil"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <button
+              type="button"
               onClick={() => setViewMode("kanban")}
-              className="h-8 gap-1.5 px-3 text-xs"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === "kanban"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              }`}
             >
               <Kanban className="h-3.5 w-3.5" />
               Kanban
-            </Button>
-            <Button
-              size="sm"
-              variant={viewMode === "table" ? "secondary" : "ghost"}
+            </button>
+            <button
+              type="button"
               onClick={() => setViewMode("table")}
-              className="h-8 gap-1.5 px-3 text-xs"
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === "table"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              }`}
             >
               <TableIcon className="h-3.5 w-3.5" />
               Tabela
-            </Button>
+            </button>
           </div>
 
+          {/* Radar de Risco */}
           <Button
             size="sm"
             variant="outline"
             onClick={() => setShowRiskRadar(v => !v)}
-            className={`h-9 gap-1.5 text-xs font-medium border ${
+            className={`h-9 gap-1.5 rounded-xl border text-xs font-semibold ${
               showRiskRadar
-                ? "bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700"
+                ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200"
                 : totalAtRisk > 0
-                ? "text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/30"
-                : "text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800"
+                ? "border-amber-300 bg-white text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:bg-slate-900 dark:text-amber-400 dark:hover:bg-amber-950/30"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
             }`}
           >
             <AlertTriangle className={`h-3.5 w-3.5 ${totalAtRisk > 0 ? "text-amber-600 dark:text-amber-400" : ""}`} />
             Radar de Risco
             {totalAtRisk > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500 text-white">
+              <span className="ml-0.5 rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
                 {totalAtRisk}
               </span>
             )}
           </Button>
 
+          {/* Atualizar (ícone) */}
           <Button
             size="sm"
             variant="outline"
@@ -533,31 +552,37 @@ export function PipelinePage({
               radarQuery.refetch();
             }}
             disabled={opportunitiesQuery.isRefetching}
-            className="h-9 gap-1.5 text-xs"
+            title="Atualizar funil"
+            aria-label="Atualizar funil"
+            className="h-9 w-9 rounded-xl border-slate-200 bg-white p-0 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${opportunitiesQuery.isRefetching ? "animate-spin" : ""}`} />
-            Atualizar
+            <RefreshCw className={`h-4 w-4 ${opportunitiesQuery.isRefetching ? "animate-spin" : ""}`} />
           </Button>
 
+          {/* CTA Primário */}
           <Button
             size="sm"
             onClick={() => handleOpenCreateModal()}
-            className="h-9 gap-1.5 bg-blue-600 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+            className="h-9 gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-blue-500"
           >
             <Plus className="h-4 w-4" />
             Nova Oportunidade
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* Metrics Bar */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
-        <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-4 dark:border-blue-900/40 dark:bg-blue-950/20">
-          <div className="flex items-center justify-between text-xs text-blue-600 dark:text-blue-400 font-medium">
-            <span>Oportunidades Abertas</span>
-            <Target className="h-4 w-4" />
+      {/* 2. 4 Cards Executivos de KPI */}
+      <section aria-label="Indicadores do funil" className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Oportunidades Abertas
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+              <Target className="h-4 w-4" />
+            </span>
           </div>
-          <div className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {formatCentsToBrl(metrics.openValueCents)}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -565,12 +590,16 @@ export function PipelinePage({
           </div>
         </div>
 
-        <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 dark:border-emerald-900/40 dark:bg-emerald-950/20">
-          <div className="flex items-center justify-between text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-            <span>Negócios Ganhos</span>
-            <CheckCircle2 className="h-4 w-4" />
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Negócios Ganhos
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
           </div>
-          <div className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {formatCentsToBrl(metrics.wonValueCents)}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -578,12 +607,16 @@ export function PipelinePage({
           </div>
         </div>
 
-        <div className="rounded-xl border border-rose-100 bg-rose-50/50 p-4 dark:border-rose-900/40 dark:bg-rose-950/20">
-          <div className="flex items-center justify-between text-xs text-rose-600 dark:text-rose-400 font-medium">
-            <span>Negócios Perdidos</span>
-            <XCircle className="h-4 w-4" />
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Negócios Perdidos
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
+              <XCircle className="h-4 w-4" />
+            </span>
           </div>
-          <div className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {formatCentsToBrl(metrics.lostValueCents)}
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -591,23 +624,27 @@ export function PipelinePage({
           </div>
         </div>
 
-        <div className="rounded-xl border border-purple-100 bg-purple-50/50 p-4 dark:border-purple-900/40 dark:bg-purple-950/20">
-          <div className="flex items-center justify-between text-xs text-purple-600 dark:text-purple-400 font-medium">
-            <span>Taxa de Conversão</span>
-            <TrendingUp className="h-4 w-4" />
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Taxa de Conversão
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400">
+              <TrendingUp className="h-4 w-4" />
+            </span>
           </div>
-          <div className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
             {conversionRate}%
           </div>
           <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Total histórico: {metrics.totalCount} oportunidades
           </div>
         </div>
-      </div>
+      </section>
 
       {/* Radar de Oportunidades e Atividades em Risco */}
       {showRiskRadar && (
-        <div className="mb-2">
+        <div>
           <RiskRadar
             onNavigate={onNavigate}
             onClientNavigate={onClientNavigate}
@@ -625,63 +662,51 @@ export function PipelinePage({
         </div>
       )}
 
-      {/* Filters Bar */}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+      {/* 3. Barra de Busca & Filtros Unificada (sem seletor duplicado/cortado) */}
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200/90 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-[#0B1120]">
+        <div className="relative min-w-[240px] flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400 dark:text-slate-500" />
           <input
             type="text"
-            placeholder="Buscar por título ou cliente..."
+            placeholder="Buscar por título, empresa ou contato..."
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+            className="h-9 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
           />
         </div>
 
-        <div className="w-44">
-          <select
-            value={statusFilter}
-            onChange={e => setStatusFilter(e.target.value as any)}
-            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
-          >
-            <option value="open">Visão: Em Andamento</option>
-            <option value="won">Visão: Ganhas</option>
-            <option value="lost">Visão: Perdidas</option>
-            <option value="all">Visão: Todas</option>
-          </select>
-        </div>
-
-        <div className="w-44">
+        <div className="relative min-w-[190px]">
+          <User className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400 dark:text-slate-500" />
           <input
             type="text"
             placeholder="Filtrar responsável..."
             value={responsibleFilter}
             onChange={e => setResponsibleFilter(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+            className="h-9 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
           />
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs text-slate-500">
-          <span>De:</span>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+          <span className="font-medium">De</span>
           <input
             type="date"
             value={dateFrom}
             onChange={e => setDateFrom(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white p-1.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+            className="h-9 rounded-xl border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
-          <span>Até:</span>
+          <span className="font-medium">Até</span>
           <input
             type="date"
             value={dateTo}
             onChange={e => setDateTo(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white p-1.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+            className="h-9 rounded-xl border border-slate-300 bg-white px-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
         </div>
 
         {(searchTerm || statusFilter !== "open" || responsibleFilter || dateFrom || dateTo) && (
           <Button
             size="sm"
-            variant="ghost"
+            variant="outline"
             onClick={() => {
               setSearchTerm("");
               setStatusFilter("open");
@@ -689,216 +714,255 @@ export function PipelinePage({
               setDateFrom("");
               setDateTo("");
             }}
-            className="h-8 text-xs text-slate-500 hover:text-slate-900"
+            className="h-9 rounded-xl border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
           >
-            Limpar Filtros
+            Limpar
           </Button>
         )}
       </div>
 
       {/* Main View Area */}
       {isLoading ? (
-        <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <RefreshCw className="h-4 w-4 animate-spin text-blue-600" />
+        <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
+          <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+            <RefreshCw className="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" />
             Carregando funil de oportunidades...
           </div>
         </div>
       ) : viewMode === "kanban" ? (
         /* Kanban Columns */
-        <div className="flex gap-4 overflow-x-auto pb-6">
+        <div className="flex items-stretch gap-4 overflow-x-auto pb-6">
           {stages.map(stage => {
             const stageOpps = opportunitiesByStage.get(stage.publicId) || [];
             const stageTotalCents = stageOpps.reduce((sum, o) => sum + o.valueCents, 0);
+            const stageColor = stage.color || "#6366F1";
 
             return (
               <div
                 key={stage.publicId}
                 onDragOver={handleDragOver}
                 onDrop={e => handleDropOnStage(e, stage.publicId)}
-                className="flex w-72 flex-shrink-0 flex-col rounded-2xl border border-slate-200 bg-slate-50/70 p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900/40"
+                style={{ borderTopColor: stageColor }}
+                className="flex min-h-[calc(100vh-350px)] w-[290px] flex-shrink-0 flex-col rounded-2xl border border-slate-200/80 border-t-[3px] bg-slate-50/90 p-3 shadow-sm dark:border-slate-800/90 dark:bg-slate-900/50"
               >
                 {/* Stage Header */}
-                <div className="flex items-center justify-between pb-2 border-b border-slate-200/80 dark:border-slate-800/80">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80 dark:border-slate-800/80">
+                  <div className="flex min-w-0 items-center gap-2">
                     <span
-                      className="h-2.5 w-2.5 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: stage.color || "#6366F1" }}
+                      className="h-2.5 w-2.5 flex-shrink-0 rounded-full ring-2 ring-white dark:ring-slate-900"
+                      style={{ backgroundColor: stageColor }}
                     />
-                    <h3 className="truncate text-xs font-bold text-slate-900 dark:text-white" title={stage.name}>
+                    <h3
+                      className="truncate text-xs font-bold text-slate-900 dark:text-slate-100"
+                      title={stage.name}
+                    >
                       {stage.name}
                     </h3>
                   </div>
-                  <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">
-                    {stage.probabilityPct}%
-                  </Badge>
+
+                  <div className="flex flex-shrink-0 items-center gap-1.5">
+                    <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {stage.probabilityPct}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenCreateModal(stage.publicId)}
+                      title={`Adicionar oportunidade em ${stage.name}`}
+                      className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:text-slate-500 dark:hover:bg-blue-950/60 dark:hover:text-blue-400"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                {/* Sub-header with metrics */}
-                <div className="flex items-center justify-between py-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>{stageOpps.length} {stageOpps.length === 1 ? "card" : "cards"}</span>
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {/* Stage Summary Line */}
+                <div className="flex items-center justify-between py-2 text-[11px]">
+                  <span className="rounded-full border border-slate-200/80 bg-white px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-600 dark:border-slate-700/80 dark:bg-slate-950/70 dark:text-slate-300">
+                    {stageOpps.length} {stageOpps.length === 1 ? "card" : "cards"}
+                  </span>
+                  <span className="font-bold tabular-nums text-slate-800 dark:text-slate-200">
                     {formatCentsToBrl(stageTotalCents)}
                   </span>
                 </div>
 
-                {/* Quick Add Button */}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => handleOpenCreateModal(stage.publicId)}
-                  className="mb-2 h-7 w-full border border-dashed border-slate-300 text-[11px] text-slate-500 hover:border-blue-400 hover:text-blue-600 dark:border-slate-700"
-                >
-                  <Plus className="mr-1 h-3 w-3" />
-                  Adicionar
-                </Button>
-
                 {/* Opportunity Cards List */}
-                <div className="flex-1 space-y-2.5 overflow-y-auto max-h-[calc(100vh-340px)] min-h-[120px] pr-0.5">
+                <div className="mt-1 flex flex-1 flex-col gap-2.5 overflow-y-auto pr-0.5">
                   {stageOpps.length === 0 ? (
-                    <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-slate-200/80 text-[11px] text-slate-400 dark:border-slate-800">
-                      Nenhuma oportunidade
+                    <div className="flex flex-1 min-h-[220px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-white/40 px-4 text-center dark:border-slate-800/80 dark:bg-slate-950/20">
+                      <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                        Nenhuma oportunidade neste estágio
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCreateModal(stage.publicId)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 shadow-sm transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500/60 dark:hover:text-blue-400"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Adicionar card
+                      </button>
                     </div>
                   ) : (
-                    stageOpps.map(opp => (
-                      <div
-                        key={opp.publicId}
-                        draggable
-                        onDragStart={e => handleDragStart(e, opp)}
-                        onClick={() => {
-                          setSelectedOpportunity(opp);
-                          setIsDetailOpen(true);
-                        }}
-                        className="group cursor-pointer rounded-xl border border-slate-200/90 bg-white p-3 shadow-sm transition-all hover:border-blue-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900"
-                      >
-                        {/* Title & Status */}
-                        <div className="flex items-start justify-between gap-1">
-                          <h4 className="text-xs font-bold text-slate-900 group-hover:text-blue-600 dark:text-white dark:group-hover:text-blue-400 line-clamp-2">
-                            {opp.title}
-                          </h4>
-                          {opp.status === "won" && (
-                            <Badge className="h-4 bg-emerald-100 text-[9px] text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                              Ganha
-                            </Badge>
-                          )}
-                          {opp.status === "lost" && (
-                            <Badge className="h-4 bg-rose-100 text-[9px] text-rose-800 dark:bg-rose-950 dark:text-rose-300">
-                              Perdida
-                            </Badge>
-                          )}
-                        </div>
-
-                        {/* Customer Link / Name */}
-                        {opp.companyName && (
-                          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-                            <Building2 className="h-3 w-3 text-slate-400 flex-shrink-0" />
-                            <span className="truncate">{opp.companyName}</span>
-                          </div>
-                        )}
-
-                        {/* Value */}
-                        <div className="mt-2.5 flex items-baseline justify-between">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white">
-                            {formatCentsToBrl(opp.valueCents)}
-                          </span>
-                          {opp.expectedCloseDate && (
-                            <div className="flex items-center gap-1 text-[10px] text-slate-500" title={`Previsão de fechamento: ${opp.expectedCloseDate}`}>
-                              <Calendar className="h-3 w-3 text-slate-400" />
-                              <span>{opp.expectedCloseDate.slice(5)}</span>
+                    stageOpps.map(opp => {
+                      const isB2bAi = opp.title.includes("[Prospecção B2B]");
+                      return (
+                        <div
+                          key={opp.publicId}
+                          draggable
+                          onDragStart={e => handleDragStart(e, opp)}
+                          onClick={() => {
+                            setSelectedOpportunity(opp);
+                            setIsDetailOpen(true);
+                          }}
+                          className="group cursor-grab active:cursor-grabbing rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition-all hover:border-blue-400/60 hover:shadow-md dark:border-slate-800 dark:bg-[#0B1120] dark:hover:border-blue-500/50"
+                        >
+                          {/* Top badges (AI Origin / Status) */}
+                          {(isB2bAi || opp.status !== "open") && (
+                            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                              {isB2bAi && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  Prospecção IA
+                                </span>
+                              )}
+                              {opp.status === "won" && (
+                                <span className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                  Ganha
+                                </span>
+                              )}
+                              {opp.status === "lost" && (
+                                <span className="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800 dark:bg-rose-500/15 dark:text-rose-300">
+                                  Perdida
+                                </span>
+                              )}
                             </div>
                           )}
-                        </div>
 
-                        {/* Footer / Responsible & Actions */}
-                        <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-800/60">
-                          <span className="truncate max-w-[120px]" title={opp.internalResponsible || "Sem responsável"}>
-                            {opp.internalResponsible || "Sem atribuição"}
-                          </span>
+                          {/* Title */}
+                          <h4 className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 transition-colors group-hover:text-blue-600 dark:text-slate-100 dark:group-hover:text-blue-400">
+                            {opp.title}
+                          </h4>
 
-                          {/* Quick stage selector menu & explicit actions */}
-                          <div className="flex items-center gap-1">
-                            <select
-                              value={opp.stagePublicId}
-                              onClick={e => e.stopPropagation()}
-                              onChange={e => handleStageTransition(opp, e.target.value)}
-                              className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[9px] text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
-                              title="Mover de estágio"
+                          {/* Customer Link / Name */}
+                          {opp.companyName && (
+                            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                              <Building2 className="h-3 w-3 flex-shrink-0 text-slate-400 dark:text-slate-500" />
+                              <span className="truncate">{opp.companyName}</span>
+                            </div>
+                          )}
+
+                          {/* Value & Close Date */}
+                          <div className="mt-3 flex items-baseline justify-between gap-2">
+                            <span className="text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                              {formatCentsToBrl(opp.valueCents)}
+                            </span>
+                            {opp.expectedCloseDate && (
+                              <div
+                                className="flex items-center gap-1 text-[10px] font-medium tabular-nums text-slate-500 dark:text-slate-400"
+                                title={`Previsão de fechamento: ${opp.expectedCloseDate}`}
+                              >
+                                <Calendar className="h-3 w-3 text-slate-400 dark:text-slate-500" />
+                                <span>{opp.expectedCloseDate.slice(5)}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Footer / Responsible & Actions */}
+                          <div className="mt-3 flex items-center justify-between gap-1.5 border-t border-slate-100 pt-2.5 text-[10px] text-slate-500 dark:border-slate-800/80 dark:text-slate-400">
+                            <span
+                              className="flex min-w-0 items-center gap-1 truncate"
+                              title={opp.internalResponsible || "Sem responsável"}
                             >
-                              {stages.map(s => (
-                                <option key={s.publicId} value={s.publicId}>
-                                  {s.name} ({s.probabilityPct}%)
-                                </option>
-                              ))}
-                            </select>
+                              <User className="h-3 w-3 flex-shrink-0 text-slate-400 dark:text-slate-500" />
+                              <span className="truncate">
+                                {opp.internalResponsible || "Sem atribuição"}
+                              </span>
+                            </span>
 
-                            {opp.status !== "won" && (
+                            {/* Quick stage selector & explicit actions */}
+                            <div className="flex flex-shrink-0 items-center gap-1">
+                              <select
+                                value={opp.stagePublicId}
+                                onClick={e => e.stopPropagation()}
+                                onChange={e => handleStageTransition(opp, e.target.value)}
+                                className="max-w-[92px] rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-medium text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                                title="Mover de estágio"
+                              >
+                                {stages.map(s => (
+                                  <option key={s.publicId} value={s.publicId}>
+                                    {s.name} ({s.probabilityPct}%)
+                                  </option>
+                                ))}
+                              </select>
+
+                              {opp.status !== "won" && (
+                                <button
+                                  type="button"
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    updateOpportunityMutation.mutate({
+                                      opportunityPublicId: opp.publicId,
+                                      status: "won",
+                                    });
+                                  }}
+                                  title="Marcar Ganha"
+                                  className="rounded-md p-1 text-emerald-600 transition-colors hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/60"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+
+                              {opp.status !== "lost" && (
+                                <button
+                                  type="button"
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    setSelectedOpportunity(opp);
+                                    setTargetLossStageId(null);
+                                    setLossReasonInput("");
+                                    setIsLossModalOpen(true);
+                                  }}
+                                  title="Marcar Perdida"
+                                  className="rounded-md p-1 text-rose-600 transition-colors hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+
+                              {opp.status !== "open" && (
+                                <button
+                                  type="button"
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    updateOpportunityMutation.mutate({
+                                      opportunityPublicId: opp.publicId,
+                                      status: "open",
+                                    });
+                                  }}
+                                  title="Reabrir Negócio"
+                                  className="rounded-md p-1 text-blue-600 transition-colors hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/60"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+
                               <button
                                 type="button"
                                 onClick={e => {
                                   e.stopPropagation();
-                                  updateOpportunityMutation.mutate({
-                                    opportunityPublicId: opp.publicId,
-                                    status: "won",
-                                  });
+                                  if (window.confirm(`Excluir permanentemente a oportunidade "${opp.title}"?`)) {
+                                    deleteOpportunityMutation.mutate({ opportunityPublicId: opp.publicId });
+                                  }
                                 }}
-                                title="Marcar Ganha"
-                                className="rounded p-0.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950"
+                                title="Excluir Oportunidade"
+                                className="rounded-md p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-slate-500 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </button>
-                            )}
-
-                            {opp.status !== "lost" && (
-                              <button
-                                type="button"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  setSelectedOpportunity(opp);
-                                  setTargetLossStageId(null);
-                                  setLossReasonInput("");
-                                  setIsLossModalOpen(true);
-                                }}
-                                title="Marcar Perdida"
-                                className="rounded p-0.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950"
-                              >
-                                <XCircle className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-
-                            {opp.status !== "open" && (
-                              <button
-                                type="button"
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  updateOpportunityMutation.mutate({
-                                    opportunityPublicId: opp.publicId,
-                                    status: "open",
-                                  });
-                                }}
-                                title="Reabrir Negócio"
-                                className="rounded p-0.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={e => {
-                                e.stopPropagation();
-                                if (window.confirm(`Excluir permanentemente a oportunidade "${opp.title}"?`)) {
-                                  deleteOpportunityMutation.mutate({ opportunityPublicId: opp.publicId });
-                                }
-                              }}
-                              title="Excluir Oportunidade"
-                              className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
@@ -907,24 +971,24 @@ export function PipelinePage({
         </div>
       ) : (
         /* Table View */
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="overflow-x-auto rounded-2xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-200 bg-slate-50/70 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+            <thead className="border-b border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
               <tr>
-                <th className="p-3">Título</th>
-                <th className="p-3">Cliente / Lead</th>
-                <th className="p-3">Estágio</th>
-                <th className="p-3">Valor</th>
-                <th className="p-3">Responsável</th>
-                <th className="p-3">Previsão</th>
-                <th className="p-3">Status</th>
-                <th className="p-3 text-right">Ações</th>
+                <th className="px-4 py-3 font-semibold">Título</th>
+                <th className="px-4 py-3 font-semibold">Cliente / Lead</th>
+                <th className="px-4 py-3 font-semibold">Estágio</th>
+                <th className="px-4 py-3 font-semibold">Valor</th>
+                <th className="px-4 py-3 font-semibold">Responsável</th>
+                <th className="px-4 py-3 font-semibold">Previsão</th>
+                <th className="px-4 py-3 font-semibold">Status</th>
+                <th className="px-4 py-3 text-right font-semibold">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {opportunities.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">
+                  <td colSpan={8} className="p-10 text-center text-slate-400 dark:text-slate-500">
                     Nenhuma oportunidade encontrada para os filtros selecionados.
                   </td>
                 </tr>
@@ -936,47 +1000,67 @@ export function PipelinePage({
                       setSelectedOpportunity(opp);
                       setIsDetailOpen(true);
                     }}
-                    className="cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    className="cursor-pointer transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
                   >
-                    <td className="p-3 font-semibold text-slate-900 dark:text-white">
-                      {opp.title}
+                    <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">
+                      <div className="flex items-center gap-2">
+                        <span>{opp.title}</span>
+                        {opp.title.includes("[Prospecção B2B]") && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                            <Sparkles className="h-2.5 w-2.5" />
+                            IA
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td className="p-3 text-slate-600 dark:text-slate-300">
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                       {opp.companyName || "—"}
                     </td>
-                    <td className="p-3">
-                      <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ backgroundColor: `${opp.stageColor || "#6366F1"}15`, color: opp.stageColor || "#6366F1" }}>
-                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: opp.stageColor || "#6366F1" }} />
+                    <td className="px-4 py-3">
+                      <span
+                        className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: `${opp.stageColor || "#6366F1"}18`,
+                          color: opp.stageColor || "#6366F1",
+                        }}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: opp.stageColor || "#6366F1" }}
+                        />
                         {opp.stageName || "—"}
                       </span>
                     </td>
-                    <td className="p-3 font-bold text-slate-900 dark:text-white">
+                    <td className="px-4 py-3 font-bold tabular-nums text-slate-900 dark:text-white">
                       {formatCentsToBrl(opp.valueCents)}
                     </td>
-                    <td className="p-3 text-slate-600 dark:text-slate-300">
+                    <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
                       {opp.internalResponsible || "—"}
                     </td>
-                    <td className="p-3 text-slate-500">
+                    <td className="px-4 py-3 tabular-nums text-slate-500 dark:text-slate-400">
                       {opp.expectedCloseDate || "—"}
                     </td>
-                    <td className="p-3">
+                    <td className="px-4 py-3">
                       {opp.status === "won" && (
-                        <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                        <Badge className="border-0 bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
                           Ganha
                         </Badge>
                       )}
                       {opp.status === "lost" && (
-                        <Badge className="bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">
+                        <Badge className="border-0 bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300">
                           Perdida
                         </Badge>
                       )}
                       {opp.status === "open" && (
-                        <Badge variant="outline" className="text-slate-600">
+                        <Badge
+                          variant="outline"
+                          className="border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                        >
                           Aberta
                         </Badge>
                       )}
                     </td>
-                    <td className="p-3 text-right">
+                    <td className="px-4 py-3 text-right">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -985,7 +1069,7 @@ export function PipelinePage({
                           setSelectedOpportunity(opp);
                           setIsDetailOpen(true);
                         }}
-                        className="h-7 text-xs"
+                        className="h-7 rounded-lg text-xs text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-blue-400"
                       >
                         Detalhes
                       </Button>
@@ -1000,10 +1084,12 @@ export function PipelinePage({
 
       {/* Modal: Nova Oportunidade */}
       <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-md rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
           <DialogHeader>
-            <DialogTitle>Nova Oportunidade Comercial</DialogTitle>
-            <DialogDescription>
+            <DialogTitle className="text-base font-bold text-slate-900 dark:text-white">
+              Nova Oportunidade Comercial
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
               Cadastre um novo negócio no funil de vendas.
             </DialogDescription>
           </DialogHeader>
@@ -1018,7 +1104,7 @@ export function PipelinePage({
                 placeholder="Ex.: Implantação Sistema CRM - Lote 1"
                 value={formTitle}
                 onChange={e => setFormTitle(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                 required
               />
             </div>
@@ -1033,7 +1119,7 @@ export function PipelinePage({
                   placeholder="0,00"
                   value={formValue}
                   onChange={e => setFormValue(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
               </div>
 
@@ -1044,7 +1130,7 @@ export function PipelinePage({
                 <select
                   value={formStageId}
                   onChange={e => setFormStageId(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   required
                 >
                   {stages.map(s => (
@@ -1063,7 +1149,7 @@ export function PipelinePage({
               <select
                 value={formCrmClientId}
                 onChange={e => setFormCrmClientId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               >
                 <option value="">Nenhum (avulso)</option>
                 {allClientsAndLeads.map(item => (
@@ -1076,13 +1162,13 @@ export function PipelinePage({
 
             {/* If lead selected, allow instant atomic conversion */}
             {allClientsAndLeads.find(c => c.crmClientId === formCrmClientId)?.isLead && (
-              <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300">
+              <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
                 <input
                   type="checkbox"
                   id="convertLead"
                   checked={formConvertLead}
                   onChange={e => setFormConvertLead(e.target.checked)}
-                  className="rounded border-amber-300"
+                  className="rounded border-amber-300 dark:border-amber-700"
                 />
                 <label htmlFor="convertLead" className="cursor-pointer">
                   Converter este <strong>Lead em Cliente Ativo</strong> agora
@@ -1100,7 +1186,7 @@ export function PipelinePage({
                   placeholder="Nome do consultor"
                   value={formResponsible}
                   onChange={e => setFormInternalResponsible(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
               </div>
 
@@ -1112,7 +1198,7 @@ export function PipelinePage({
                   type="date"
                   value={formExpectedCloseDate}
                   onChange={e => setFormExpectedCloseDate(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -1126,7 +1212,7 @@ export function PipelinePage({
                 placeholder="Detalhes sobre a negociação..."
                 value={formObservations}
                 onChange={e => setFormObservations(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
               />
             </div>
 
@@ -1135,13 +1221,14 @@ export function PipelinePage({
                 type="button"
                 variant="outline"
                 onClick={() => setIsCreateOpen(false)}
+                className="rounded-xl border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 Cancelar
               </Button>
               <Button
                 type="submit"
                 disabled={createOpportunityMutation.isPending}
-                className="bg-blue-600 text-white hover:bg-blue-700"
+                className="rounded-xl bg-blue-600 text-white hover:bg-blue-700"
               >
                 {createOpportunityMutation.isPending ? "Cadastrando..." : "Cadastrar Oportunidade"}
               </Button>
@@ -1152,42 +1239,47 @@ export function PipelinePage({
 
       {/* Modal: Detalhes da Oportunidade */}
       <Dialog open={isDetailOpen} onOpenChange={setIsDetailOpen}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
           {selectedOpportunity && (
-            <div>
+            <div className="space-y-4">
               <DialogHeader>
-                <div className="flex items-center justify-between gap-2">
-                  <DialogTitle className="text-lg font-bold">{selectedOpportunity.title}</DialogTitle>
+                <div className="flex items-center justify-between gap-2 pr-6">
+                  <DialogTitle className="text-lg font-bold text-slate-900 dark:text-white">
+                    {selectedOpportunity.title}
+                  </DialogTitle>
                   <div className="flex items-center gap-1.5">
                     {selectedOpportunity.status === "won" && (
-                      <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+                      <Badge className="border-0 bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
                         Ganha
                       </Badge>
                     )}
                     {selectedOpportunity.status === "lost" && (
-                      <Badge className="bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300">
+                      <Badge className="border-0 bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300">
                         Perdida
                       </Badge>
                     )}
                     {selectedOpportunity.status === "open" && (
-                      <Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/40">
+                      <Badge
+                        variant="outline"
+                        className="border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300"
+                      >
                         Em Andamento
                       </Badge>
                     )}
                   </div>
                 </div>
-                <DialogDescription>
+                <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
                   {selectedOpportunity.companyName ? `Cliente: ${selectedOpportunity.companyName}` : "Sem cliente vinculado"}
                 </DialogDescription>
               </DialogHeader>
 
               {/* Status Actions Bar */}
-              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/60">
-                <span className="font-semibold text-slate-500">Mudar Estágio:</span>
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/90 p-3 text-xs dark:border-slate-800 dark:bg-slate-900/60">
+                <span className="font-semibold text-slate-600 dark:text-slate-400">Mudar Estágio:</span>
                 <select
                   value={selectedOpportunity.stagePublicId}
                   onChange={e => handleStageTransition(selectedOpportunity, e.target.value)}
-                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs dark:border-slate-800 dark:bg-slate-950"
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   {stages.map(s => (
                     <option key={s.publicId} value={s.publicId}>
@@ -1206,7 +1298,7 @@ export function PipelinePage({
                           status: "won",
                         });
                       }}
-                      className="h-7 bg-emerald-600 text-[11px] text-white hover:bg-emerald-700"
+                      className="h-7 rounded-lg bg-emerald-600 text-[11px] text-white hover:bg-emerald-700"
                     >
                       <CheckCircle2 className="mr-1 h-3 w-3" />
                       Marcar Ganha
@@ -1222,7 +1314,7 @@ export function PipelinePage({
                         setLossReasonInput("");
                         setIsLossModalOpen(true);
                       }}
-                      className="h-7 border-rose-200 text-[11px] text-rose-600 hover:bg-rose-50 dark:border-rose-900"
+                      className="h-7 rounded-lg border-rose-200 bg-white text-[11px] text-rose-600 hover:bg-rose-50 dark:border-rose-900/70 dark:bg-slate-950 dark:text-rose-400 dark:hover:bg-rose-950/50"
                     >
                       <XCircle className="mr-1 h-3 w-3" />
                       Marcar Perdida
@@ -1239,7 +1331,7 @@ export function PipelinePage({
                           status: "open",
                         });
                       }}
-                      className="h-7 text-[11px]"
+                      className="h-7 rounded-lg border-slate-200 bg-white text-[11px] text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <RotateCcw className="mr-1 h-3 w-3" />
                       Reabrir
@@ -1249,13 +1341,13 @@ export function PipelinePage({
               </div>
 
               {/* Tabs Navigation */}
-              <div className="mt-4 flex border-b border-slate-200 text-xs dark:border-slate-800">
+              <div className="flex border-b border-slate-200 text-xs dark:border-slate-800">
                 <button
                   onClick={() => setDetailTab("details")}
                   className={`px-4 py-2 font-semibold transition-colors ${
                     detailTab === "details"
-                      ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
-                      : "text-slate-500 hover:text-slate-900"
+                      ? "border-b-2 border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                      : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                   }`}
                 >
                   Dados da Negociação
@@ -1264,8 +1356,8 @@ export function PipelinePage({
                   onClick={() => setDetailTab("activities")}
                   className={`px-4 py-2 font-semibold transition-colors ${
                     detailTab === "activities"
-                      ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
-                      : "text-slate-500 hover:text-slate-900"
+                      ? "border-b-2 border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                      : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                   }`}
                 >
                   Atividades & Tarefas
@@ -1274,8 +1366,8 @@ export function PipelinePage({
                   onClick={() => setDetailTab("history")}
                   className={`px-4 py-2 font-semibold transition-colors ${
                     detailTab === "history"
-                      ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
-                      : "text-slate-500 hover:text-slate-900"
+                      ? "border-b-2 border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                      : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
                   }`}
                 >
                   Histórico de Estágios
@@ -1284,36 +1376,36 @@ export function PipelinePage({
 
               {/* Tab 1: Details */}
               {detailTab === "details" && (
-                <div className="mt-4 space-y-4 text-xs">
-                  <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
                     <div>
-                      <span className="text-slate-500">Valor da Oportunidade:</span>
-                      <div className="text-base font-bold text-slate-900 dark:text-white">
+                      <span className="text-slate-500 dark:text-slate-400">Valor da Oportunidade:</span>
+                      <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900 dark:text-white">
                         {formatCentsToBrl(selectedOpportunity.valueCents)}
                       </div>
                     </div>
                     <div>
-                      <span className="text-slate-500">Previsão de Fechamento:</span>
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      <span className="text-slate-500 dark:text-slate-400">Previsão de Fechamento:</span>
+                      <div className="mt-0.5 font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                         {selectedOpportunity.expectedCloseDate || "Não definida"}
                       </div>
                     </div>
                     <div>
-                      <span className="text-slate-500">Responsável Interno:</span>
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      <span className="text-slate-500 dark:text-slate-400">Responsável Interno:</span>
+                      <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200">
                         {selectedOpportunity.internalResponsible || "Sem atribuição"}
                       </div>
                     </div>
                     <div>
-                      <span className="text-slate-500">Criada em:</span>
-                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      <span className="text-slate-500 dark:text-slate-400">Criada em:</span>
+                      <div className="mt-0.5 font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                         {selectedOpportunity.createdAt.slice(0, 10)}
                       </div>
                     </div>
                   </div>
 
                   {selectedOpportunity.lossReason && (
-                    <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-300">
+                    <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300">
                       <strong>Motivo de Perda:</strong> {selectedOpportunity.lossReason}
                     </div>
                   )}
@@ -1321,7 +1413,7 @@ export function PipelinePage({
                   {selectedOpportunity.observations && (
                     <div>
                       <h5 className="font-bold text-slate-900 dark:text-white">Observações:</h5>
-                      <p className="mt-1 whitespace-pre-wrap rounded-xl border border-slate-200 bg-white p-3 text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+                      <p className="mt-1 whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-slate-700 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
                         {selectedOpportunity.observations}
                       </p>
                     </div>
@@ -1329,7 +1421,7 @@ export function PipelinePage({
 
                   {/* Navigation shortcut to customer page */}
                   {selectedOpportunity.crmClientId && onNavigate && (
-                    <div className="flex justify-end pt-2">
+                    <div className="flex justify-end pt-1">
                       <Button
                         size="sm"
                         variant="outline"
@@ -1337,7 +1429,7 @@ export function PipelinePage({
                           setIsDetailOpen(false);
                           onNavigate("clients");
                         }}
-                        className="gap-1.5 text-xs text-blue-600 hover:text-blue-700"
+                        className="gap-1.5 rounded-xl border-slate-200 bg-white text-xs text-blue-600 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-400 dark:hover:bg-blue-950/50"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                         Abrir Cadastro do Cliente
@@ -1349,15 +1441,15 @@ export function PipelinePage({
 
               {/* Tab 2: Activities */}
               {detailTab === "activities" && (
-                <div className="mt-4 space-y-4 text-xs">
+                <div className="space-y-4 text-xs">
                   {/* Add Activity Form */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-950">
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
                     <h5 className="font-bold text-slate-900 dark:text-white">Registrar Nova Atividade</h5>
-                    <div className="mt-2 grid grid-cols-3 gap-2">
+                    <div className="mt-2.5 grid grid-cols-3 gap-2">
                       <select
                         value={activityType}
                         onChange={e => setActivityType(e.target.value as any)}
-                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-xs dark:border-slate-800 dark:bg-slate-950"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       >
                         <option value="task">Tarefa</option>
                         <option value="call">Ligação</option>
@@ -1370,7 +1462,7 @@ export function PipelinePage({
                         placeholder="Título da atividade *"
                         value={activityTitle}
                         onChange={e => setActivityTitle(e.target.value)}
-                        className="col-span-2 rounded-lg border border-slate-200 bg-white p-1.5 text-xs dark:border-slate-800 dark:bg-slate-950"
+                        className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                       />
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-2">
@@ -1378,17 +1470,17 @@ export function PipelinePage({
                         type="date"
                         value={activityDueAt}
                         onChange={e => setActivityDueAt(e.target.value)}
-                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-xs dark:border-slate-800 dark:bg-slate-950"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       />
                       <input
                         type="text"
                         placeholder="Atribuído a..."
                         value={activityAssignedTo}
                         onChange={e => setActivityAssignedTo(e.target.value)}
-                        className="rounded-lg border border-slate-200 bg-white p-1.5 text-xs dark:border-slate-800 dark:bg-slate-950"
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                       />
                     </div>
-                    <div className="mt-2 flex justify-end">
+                    <div className="mt-2.5 flex justify-end">
                       <Button
                         size="sm"
                         disabled={!activityTitle.trim() || createActivityMutation.isPending}
@@ -1402,7 +1494,7 @@ export function PipelinePage({
                             assignedTo: activityAssignedTo.trim() || "",
                           });
                         }}
-                        className="h-7 bg-blue-600 text-[11px] text-white"
+                        className="h-7 rounded-lg bg-blue-600 text-[11px] text-white hover:bg-blue-700"
                       >
                         Salvar Atividade
                       </Button>
@@ -1416,19 +1508,28 @@ export function PipelinePage({
                       activitiesQuery.data.activities.map(act => (
                         <div
                           key={act.publicId}
-                          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900"
+                          className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900/70"
                         >
                           <div>
                             <div className="flex items-center gap-2">
-                              <Badge variant="outline" className="text-[10px] capitalize">
+                              <Badge
+                                variant="outline"
+                                className="border-slate-200 bg-slate-50 text-[10px] capitalize text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                              >
                                 {act.type}
                               </Badge>
-                              <span className={`font-semibold ${act.status === "completed" ? "line-through text-slate-400" : "text-slate-900 dark:text-white"}`}>
+                              <span
+                                className={`font-semibold ${
+                                  act.status === "completed"
+                                    ? "line-through text-slate-400 dark:text-slate-500"
+                                    : "text-slate-900 dark:text-white"
+                                }`}
+                              >
                                 {act.title}
                               </span>
                             </div>
                             {act.dueAt && (
-                              <div className="mt-1 text-[11px] text-slate-500">
+                              <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                                 Vencimento: {act.dueAt.slice(0, 10)}
                               </div>
                             )}
@@ -1443,7 +1544,7 @@ export function PipelinePage({
                                   status: "completed",
                                 });
                               }}
-                              className="h-7 text-xs text-emerald-600 hover:text-emerald-700"
+                              className="h-7 rounded-lg text-xs text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-950/60"
                             >
                               <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
                               Concluir
@@ -1452,7 +1553,7 @@ export function PipelinePage({
                         </div>
                       ))
                     ) : (
-                      <p className="text-slate-400">Nenhuma atividade registrada.</p>
+                      <p className="text-slate-400 dark:text-slate-500">Nenhuma atividade registrada.</p>
                     )}
                   </div>
                 </div>
@@ -1460,35 +1561,36 @@ export function PipelinePage({
 
               {/* Tab 3: History (Append-only) */}
               {detailTab === "history" && (
-                <div className="mt-4 space-y-3 text-xs">
+                <div className="space-y-3 text-xs">
                   <h5 className="font-bold text-slate-900 dark:text-white">Linha do Tempo de Estágios</h5>
                   <div className="space-y-2">
                     {historyQuery.data?.history && historyQuery.data.history.length > 0 ? (
                       historyQuery.data.history.map(item => (
                         <div
                           key={item.publicId}
-                          className="flex items-start gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60"
+                          className="flex items-start gap-3 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60"
                         >
-                          <History className="mt-0.5 h-4 w-4 text-slate-400 flex-shrink-0" />
+                          <History className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-400 dark:text-slate-500" />
                           <div className="flex-1">
                             <div className="font-semibold text-slate-800 dark:text-slate-200">
                               {item.notes || "Movimentação de estágio"}
                             </div>
-                            <div className="mt-1 text-[11px] text-slate-500">
+                            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
                               Por: <strong>{item.author}</strong> em {item.createdAt.slice(0, 19).replace("T", " ")}
                             </div>
                           </div>
-                          <div className="font-bold text-slate-900 dark:text-white">
+                          <div className="font-bold tabular-nums text-slate-900 dark:text-white">
                             {formatCentsToBrl(item.toValueCents)}
                           </div>
                         </div>
                       ))
                     ) : (
-                      <p className="text-slate-400">Sem histórico registrado.</p>
+                      <p className="text-slate-400 dark:text-slate-500">Sem histórico registrado.</p>
                     )}
                   </div>
                 </div>
               )}
+
               {/* Rodapé do Modal de Detalhes: Excluir Oportunidade */}
               <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-800">
                 <Button
@@ -1501,7 +1603,7 @@ export function PipelinePage({
                       deleteOpportunityMutation.mutate({ opportunityPublicId: selectedOpportunity.publicId });
                     }
                   }}
-                  className="gap-1.5 text-xs"
+                  className="gap-1.5 rounded-xl text-xs"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   Excluir Oportunidade
@@ -1511,7 +1613,7 @@ export function PipelinePage({
                   size="sm"
                   variant="outline"
                   onClick={() => setIsDetailOpen(false)}
-                  className="text-xs"
+                  className="rounded-xl border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   Fechar
                 </Button>
@@ -1523,10 +1625,12 @@ export function PipelinePage({
 
       {/* Modal: Motivo de Perda */}
       <Dialog open={isLossModalOpen} onOpenChange={setIsLossModalOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="max-w-sm rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
           <DialogHeader>
-            <DialogTitle>Marcar como Oportunidade Perdida</DialogTitle>
-            <DialogDescription>
+            <DialogTitle className="text-base font-bold text-slate-900 dark:text-white">
+              Marcar como Oportunidade Perdida
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
               Informe o motivo de perda para fins de histórico e inteligência comercial.
             </DialogDescription>
           </DialogHeader>
@@ -1541,7 +1645,7 @@ export function PipelinePage({
                 placeholder="Ex.: Preço superior ao concorrente, timing desfavorável, descontinuidade do projeto..."
                 value={lossReasonInput}
                 onChange={e => setLossReasonInput(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs focus:border-rose-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                 required
               />
             </div>
@@ -1552,13 +1656,14 @@ export function PipelinePage({
               type="button"
               variant="outline"
               onClick={() => setIsLossModalOpen(false)}
+              className="rounded-xl border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               Cancelar
             </Button>
             <Button
               type="button"
               onClick={handleConfirmLoss}
-              className="bg-rose-600 text-white hover:bg-rose-700"
+              className="rounded-xl bg-rose-600 text-white hover:bg-rose-700"
             >
               Confirmar Perda
             </Button>

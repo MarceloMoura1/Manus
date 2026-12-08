@@ -49,18 +49,20 @@ export function RiskRadar({
 
   if (isLoading) {
     return (
-      <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse flex items-center justify-center py-8">
-        <RefreshCw className="w-5 h-5 text-indigo-600 animate-spin mr-2" />
-        <span className="text-xs text-slate-500">Varrendo oportunidades e atividades em risco...</span>
+      <div className="flex animate-pulse items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-4 py-8 shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
+        <RefreshCw className="mr-2 h-5 w-5 animate-spin text-indigo-600 dark:text-indigo-400" />
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          Varrendo oportunidades e atividades em risco...
+        </span>
       </div>
     );
   }
 
   if (totalAtRisk === 0) {
     return (
-      <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 dark:border-emerald-900 dark:bg-emerald-950/20 flex items-center justify-between">
+      <div className="flex items-center justify-between rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 shadow-sm dark:border-emerald-900/60 dark:bg-emerald-950/20">
         <div className="flex items-center gap-3">
-          <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+          <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
           <div>
             <h4 className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
               Radar Comercial: Nenhuma demanda em risco no momento
@@ -70,33 +72,38 @@ export function RiskRadar({
             </p>
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => refetch()} className="h-7 text-xs text-emerald-700">
-          <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? "animate-spin" : ""}`} />
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => refetch()}
+          className="h-7 rounded-lg text-xs text-emerald-700 hover:bg-emerald-100/70 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
         </Button>
       </div>
     );
   }
 
   return (
-    <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/40 dark:border-amber-900/60 dark:bg-amber-950/20 space-y-3">
+    <div className="space-y-3 rounded-2xl border border-amber-200/90 bg-amber-50/50 p-4 shadow-sm dark:border-amber-900/60 dark:bg-amber-950/20">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
         <div className="flex items-center gap-2">
-          <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+          <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400" />
           <h4 className="text-sm font-bold text-slate-900 dark:text-white">
             Radar de Risco Comercial ({totalAtRisk} demandas necessitam de atenção)
           </h4>
         </div>
 
         {/* Filter Buckets */}
-        <div className="flex items-center gap-1 bg-white/80 dark:bg-slate-900/80 p-0.5 rounded-lg border border-amber-200 dark:border-amber-900">
+        <div className="flex items-center gap-1 rounded-xl border border-amber-200/90 bg-white p-0.5 dark:border-amber-900/60 dark:bg-[#0B1120]">
           <button
             type="button"
             onClick={() => setActiveBucket("stalled")}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all ${
+            className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
               activeBucket === "stalled"
                 ? "bg-amber-500 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
             }`}
           >
             Parados 7d+ ({stalled.length})
@@ -104,10 +111,10 @@ export function RiskRadar({
           <button
             type="button"
             onClick={() => setActiveBucket("overdue")}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all ${
+            className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
               activeBucket === "overdue"
                 ? "bg-rose-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
             }`}
           >
             Tarefas Atrasadas ({overdue.length})
@@ -115,10 +122,10 @@ export function RiskRadar({
           <button
             type="button"
             onClick={() => setActiveBucket("no_step")}
-            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all ${
+            className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-all ${
               activeBucket === "no_step"
                 ? "bg-indigo-600 text-white shadow-sm"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
             }`}
           >
             Sem Próximo Passo ({noStep.length})
@@ -127,38 +134,41 @@ export function RiskRadar({
       </div>
 
       {/* Items List */}
-      <div className="space-y-2 max-h-60 overflow-y-auto">
+      <div className="max-h-60 space-y-2 overflow-y-auto">
         {activeBucket === "stalled" &&
           stalled.map((deal) => (
             <div
               key={deal.publicId}
-              className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs shadow-sm"
+              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white p-3 text-xs shadow-sm dark:border-slate-800 dark:bg-[#0B1120]"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-900 dark:text-white truncate">
+                  <span className="truncate font-bold text-slate-900 dark:text-white">
                     {deal.title}
                   </span>
-                  <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-amber-600 border-amber-300">
+                  <Badge
+                    variant="outline"
+                    className="border-amber-300 bg-amber-50 px-1.5 py-0 text-[10px] text-amber-700 dark:border-amber-700/70 dark:bg-amber-950/40 dark:text-amber-300"
+                  >
                     Parado há {deal.daysStalled} dias
                   </Badge>
                 </div>
-                <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-0.5">
-                  <span>Estágio: <strong>{deal.stageName}</strong></span>
+                <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Estágio: <strong className="text-slate-700 dark:text-slate-200">{deal.stageName}</strong></span>
                   {deal.companyName && <span>Cliente: {deal.companyName}</span>}
-                  <span>Valor: {formatMoney(deal.valueCents)}</span>
+                  <span className="tabular-nums">Valor: {formatMoney(deal.valueCents)}</span>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-shrink-0 items-center gap-1.5">
                 {onQuickTask && (
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => onQuickTask(deal.publicId)}
-                    className="h-7 text-[11px] gap-1"
+                    className="h-7 gap-1 rounded-lg border-slate-200 bg-white text-[11px] text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
-                    <Plus className="w-3 h-3" /> Agendar Ação
+                    <Plus className="h-3 w-3" /> Agendar Ação
                   </Button>
                 )}
                 {onNavigate && (
@@ -166,7 +176,7 @@ export function RiskRadar({
                     size="sm"
                     variant="ghost"
                     onClick={() => onNavigate("pipeline")}
-                    className="h-7 text-[11px] text-indigo-600"
+                    className="h-7 rounded-lg text-[11px] text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
                   >
                     Ir ao Funil
                   </Button>
@@ -179,31 +189,31 @@ export function RiskRadar({
           overdue.map((act) => (
             <div
               key={act.publicId}
-              className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs shadow-sm"
+              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white p-3 text-xs shadow-sm dark:border-slate-800 dark:bg-[#0B1120]"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-900 dark:text-white truncate">
+                  <span className="truncate font-bold text-slate-900 dark:text-white">
                     {act.title}
                   </span>
-                  <Badge variant="destructive" className="text-[10px] py-0 px-1.5">
+                  <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">
                     Atrasada há {act.daysOverdue} dia(s)
                   </Badge>
                 </div>
-                <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-0.5">
+                <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
                   {act.opportunityTitle && <span>Deal: {act.opportunityTitle}</span>}
                   {act.companyName && <span>Cliente: {act.companyName}</span>}
                   {act.assignedTo && <span>Resp: {act.assignedTo}</span>}
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-shrink-0 items-center gap-1.5">
                 {onNavigate && (
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => onNavigate("activities")}
-                    className="h-7 text-[11px] gap-1"
+                    className="h-7 gap-1 rounded-lg border-slate-200 bg-white text-[11px] text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     Concluir / Remarcar
                   </Button>
@@ -216,33 +226,36 @@ export function RiskRadar({
           noStep.map((deal) => (
             <div
               key={deal.publicId}
-              className="flex items-center justify-between p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs shadow-sm"
+              className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/90 bg-white p-3 text-xs shadow-sm dark:border-slate-800 dark:bg-[#0B1120]"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-900 dark:text-white truncate">
+                  <span className="truncate font-bold text-slate-900 dark:text-white">
                     {deal.title}
                   </span>
-                  <Badge variant="outline" className="text-[10px] py-0 px-1.5 text-indigo-600 border-indigo-200">
+                  <Badge
+                    variant="outline"
+                    className="border-indigo-200 bg-indigo-50 px-1.5 py-0 text-[10px] text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300"
+                  >
                     Sem follow-up futuro
                   </Badge>
                 </div>
-                <div className="text-[11px] text-slate-500 flex items-center gap-3 mt-0.5">
-                  <span>Estágio: <strong>{deal.stageName}</strong></span>
+                <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>Estágio: <strong className="text-slate-700 dark:text-slate-200">{deal.stageName}</strong></span>
                   {deal.companyName && <span>Cliente: {deal.companyName}</span>}
-                  <span>Valor: {formatMoney(deal.valueCents)}</span>
+                  <span className="tabular-nums">Valor: {formatMoney(deal.valueCents)}</span>
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-shrink-0 items-center gap-1.5">
                 {onQuickTask && (
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => onQuickTask(deal.publicId)}
-                    className="h-7 text-[11px] gap-1 bg-indigo-50 border-indigo-200 text-indigo-700"
+                    className="h-7 gap-1 rounded-lg border-indigo-200 bg-indigo-50 text-[11px] text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300 dark:hover:bg-indigo-950/70"
                   >
-                    <Plus className="w-3 h-3" /> Agendar Próximo Passo
+                    <Plus className="h-3 w-3" /> Agendar Próximo Passo
                   </Button>
                 )}
               </div>
