@@ -7,6 +7,10 @@ import { getPool } from "./db";
 import { readConversationHistory } from "./conversation-legacy-history";
 import { isSafeConversationMediaMime, publicConversationMediaMetadata, safeConversationMediaFileName } from "./conversation-media-storage";
 import { normalizeProviderMessageReference } from "./conversation-provider-reference";
+import { executeConversationMessageEdit } from "./conversation-message-edit";
+import { evoUpdateMessage } from "./evolution/client";
+import { instanceNameFor } from "./evolution/session-store";
+import { emitOperationalTenantEventAsync } from "./modules/whatsapp/socket/whatsapp.socket";
 
 const id = z.string().min(1).max(80);
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inv\u00e1lida.");
@@ -433,7 +437,7 @@ export const conversationsRouter = router({
     .query(async ({ input, ctx }) => {
       requireConversationAccess(ctx);
       const [rows] = await getPool().execute(
-        `SELECT m.message_id AS id, m.sender, m.message AS text, m.timestamp, m.status, m.direction,
+        `SELECT m.message_id AS id, m.sender, m.message AS text, m.timestamp, m.edited_at AS editedAt, m.status, m.direction,
          m.message_type AS type, m.client_attempt_id AS clientAttemptId, m.external_message_id AS externalMessageId,
          COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(m.sender_name_snapshot), '')) AS agentName,
          m.media_reference AS mediaReference, m.provider_message_reference AS providerMessageReference,
@@ -510,7 +514,7 @@ export const conversationsRouter = router({
     ) as any[];
     if (!conversations.length) throw new TRPCError({ code: "NOT_FOUND", message: "Atendimento não encontrado." });
     const [rows] = await getPool().execute(
-      `SELECT m.message_id AS id, m.sender, m.message AS text, m.timestamp, m.status, m.direction,
+      `SELECT m.message_id AS id, m.sender, m.message AS text, m.timestamp, m.edited_at AS editedAt, m.status, m.direction,
        m.message_type AS type, m.client_attempt_id AS clientAttemptId, m.external_message_id AS externalMessageId,
        COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(m.sender_name_snapshot), '')) AS agentName,
        m.media_reference AS mediaReference, m.provider_message_reference AS providerMessageReference,
@@ -678,5 +682,33 @@ export const conversationsRouter = router({
           { chamadoId: input.chamadoId });
         await connection.commit(); return { ok: true };
       } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
+    }),
+
+  editMessage: megadeskProcedure
+    .input(
+      z.object({
+        conversationId: id,
+        messageId: id,
+        text: z.string().trim().min(1, "A mensagem não pode ficar vazia.").max(4096),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      requireConversationAccess(ctx);
+      return executeConversationMessageEdit(
+        getPool(),
+        {
+          clientId: ctx.tenantId,
+          conversationId: input.conversationId,
+          messageId: input.messageId,
+          text: input.text,
+        },
+        {
+          evoUpdateMessage,
+          instanceNameFor,
+          emitEvent: async (clientId, event, payload) => {
+            await emitOperationalTenantEventAsync(clientId, event, payload);
+          },
+        }
+      );
     }),
 });

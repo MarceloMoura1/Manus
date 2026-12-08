@@ -127,6 +127,7 @@ import {
   MapPin as MapPinIcon,
   Phone as PhoneIcon,
   Paperclip,
+  Pencil,
   Reply,
   LogOut,
   RotateCcw,
@@ -1843,6 +1844,27 @@ function DashboardPage({
   );
 }
 
+const WHATSAPP_EDIT_WINDOW_MS = 15 * 60 * 1000;
+const LEADING_OPERATOR_HEADER_RE = /^\*([^*\r\n]{1,120})\*(\r?\n){1,2}/;
+
+function stripOperatorHeaderForEdit(text: string): string {
+  const raw = String(text ?? "");
+  const match = raw.match(LEADING_OPERATOR_HEADER_RE);
+  return match ? raw.slice(match[0].length) : raw;
+}
+
+function canEditConversationMessage(msg: any, isAgent: boolean): boolean {
+  if (!isAgent) return false;
+  if (msg?.pending || msg?.optimistic) return false;
+  if (msg?.direction && msg.direction !== "outbound") return false;
+  const type = String(msg?.type || "text").toLowerCase();
+  if (type !== "text") return false;
+  if (!msg?.id || !msg?.externalMessageId) return false;
+  const ts = msg?.timestamp ? new Date(msg.timestamp).getTime() : Number.NaN;
+  if (Number.isNaN(ts)) return false;
+  return Date.now() - ts <= WHATSAPP_EDIT_WINDOW_MS;
+}
+
 type ConversationMessageItemProps = {
   msg: any;
   idx: number;
@@ -1854,6 +1876,7 @@ type ConversationMessageItemProps = {
   style?: React.CSSProperties;
   selectedConvId: string;
   selectReplyTarget: (msg: any) => void;
+  selectEditTarget?: (msg: any) => void;
 };
 
 function ConversationMessageItem({
@@ -1867,6 +1890,7 @@ function ConversationMessageItem({
   style,
   selectedConvId,
   selectReplyTarget,
+  selectEditTarget,
 }: ConversationMessageItemProps) {
   const [hovered, setHovered] = React.useState(false);
 
@@ -1878,6 +1902,7 @@ function ConversationMessageItem({
   const isShortText = msgType === 'text' && msgText.trim().length <= 72;
   const messageId = typeof msg.id === 'string' ? msg.id : '';
   const canReply = Boolean(messageId) && !msg.pending;
+  const canEdit = Boolean(selectEditTarget) && canEditConversationMessage(msg, isAgent);
 
   const renderContent = () => {
     if (msgType === 'image') {
@@ -1986,6 +2011,15 @@ function ConversationMessageItem({
           {isAgent && <p className="mb-1.5 text-xs font-bold text-white">{operatorDisplayName(msg)}</p>}
           {renderContent()}
           <div data-testid="conversation-message-metadata" className={`mt-2 flex items-center justify-end gap-1.5 text-xs ${isAgent ? 'text-blue-100' : 'text-slate-400'}`}>
+            {msg.editedAt && (
+              <span
+                data-testid="conversation-message-edited-badge"
+                className={cn("italic text-[11px] opacity-85", isAgent ? "text-blue-100/90" : "text-slate-400 dark:text-slate-500")}
+                title={`Editada às ${formatConversationTime(msg.editedAt)}`}
+              >
+                Editada
+              </span>
+            )}
             <span>{msgTime}</span>
             {receipt && (
               <span
@@ -2004,24 +2038,36 @@ function ConversationMessageItem({
             )}
           </div>
         </div>
-        {canReply && (
+        {(canReply || canEdit) && (
           <div
             className={cn(
-              'mt-1 flex transition-opacity duration-150',
+              'mt-1 flex items-center gap-3 transition-opacity duration-150',
               isAgent ? 'justify-end' : 'justify-start',
               hovered
                 ? 'opacity-100 pointer-events-auto visible'
                 : 'opacity-0 pointer-events-none invisible group-hover/bubble:visible group-hover/bubble:opacity-100 group-hover/bubble:pointer-events-auto'
             )}
           >
-            <button
-              type="button"
-              data-testid="conversation-reply-action"
-              onClick={() => selectReplyTarget(msg)}
-              className="cursor-pointer select-none text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded px-1"
-            >
-              <Reply className="h-3.5 w-3.5" aria-hidden="true" />Responder
-            </button>
+            {canEdit && selectEditTarget && (
+              <button
+                type="button"
+                data-testid="conversation-edit-action"
+                onClick={() => selectEditTarget(msg)}
+                className="cursor-pointer select-none text-xs text-slate-400 hover:text-blue-600 dark:hover:text-blue-300 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />Editar
+              </button>
+            )}
+            {canReply && (
+              <button
+                type="button"
+                data-testid="conversation-reply-action"
+                onClick={() => selectReplyTarget(msg)}
+                className="cursor-pointer select-none text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded px-1"
+              >
+                <Reply className="h-3.5 w-3.5" aria-hidden="true" />Responder
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -2115,9 +2161,16 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const messageElementRefs = React.useRef(new Map<string, HTMLDivElement>());
   const [highlightedMessageId, setHighlightedMessageId] = React.useState<string | null>(null);
   const replyTargetRef = React.useRef<ConversationReplyPreview | null>(null);
+  const [editTarget, setEditTarget] = React.useState<{
+    messageId: string;
+    originalText: string;
+    previewText: string;
+  } | null>(null);
+  const [isSavingEdit, setIsSavingEdit] = React.useState(false);
+  const messageInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => { replyTargetRef.current = replyTarget; }, [replyTarget]);
-  React.useEffect(() => { setReplyTarget(null); }, [selectedConversation]);
+  React.useEffect(() => { setReplyTarget(null); setEditTarget(null); }, [selectedConversation]);
 
   React.useEffect(() => {
     if (!attendanceLaunch || attendanceLaunch === handledAttendanceLaunch.current) return;
@@ -2155,6 +2208,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const transferConversationMutation = trpc.conversations.transfer.useMutation();
   const sendMessageMutation = trpc.megadesk.sendMessage.useMutation();
   const sendAttachmentMutation = trpc.megadesk.sendAttachment.useMutation();
+  const editMessageMutation = trpc.conversations.editMessage.useMutation();
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToastMessage({ message, type });
@@ -2399,6 +2453,32 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       void utils.conversations.counts.invalidate();
     });
     socket.on('conversation:message', () => { void utils.conversations.list.invalidate(); });
+    socket.on('conversation:message_edited', (data: { clientId?: string; conversationId?: string; messageId?: string; externalMessageId?: string; text?: string; message?: string; editedAt?: string }) => {
+      if (data?.clientId && data.clientId !== clientId) return;
+      const targetConvId = data?.conversationId || selectedConversation || '';
+      if (targetConvId && (data?.messageId || data?.externalMessageId)) {
+        utils.conversations.messages.setData(
+          { conversationId: targetConvId, limit: 200 },
+          (old: any) => {
+            if (!old?.messages) return old;
+            return {
+              ...old,
+              messages: old.messages.map((m: any) => {
+                const match = (data.messageId && m.id === data.messageId)
+                  || (data.externalMessageId && (m.externalMessageId === data.externalMessageId || m.id === data.externalMessageId));
+                if (match) {
+                  const updatedText = data.text ?? data.message ?? m.text;
+                  return { ...m, text: updatedText, message: updatedText, editedAt: data.editedAt ?? new Date().toISOString() };
+                }
+                return m;
+              }),
+            };
+          }
+        );
+      }
+      void utils.conversations.messages.invalidate();
+      void utils.conversations.list.invalidate();
+    });
     socket.on('conversation:receipt', (data: { clientId?: string; messageId?: string; externalMessageId?: string; status?: string }) => {
       if (data?.clientId && data.clientId !== clientId) return;
       if (data?.externalMessageId || data?.messageId) {
@@ -2767,8 +2847,71 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
 
   const selectReplyTarget = React.useCallback((message: Record<string, any>) => {
     const preview = messageReplyPreview(message);
-    if (preview) setReplyTarget(preview);
+    if (preview) {
+      setEditTarget(null);
+      setReplyTarget(preview);
+    }
   }, []);
+
+  const selectEditTarget = React.useCallback((message: Record<string, any>) => {
+    if (!message?.id) return;
+    const rawText = String(message.text ?? message.message ?? '');
+    const editableText = stripOperatorHeaderForEdit(rawText);
+    setReplyTarget(null);
+    setAttachment(null);
+    setEditTarget({
+      messageId: String(message.id),
+      originalText: rawText,
+      previewText: editableText.slice(0, 140),
+    });
+    setMessageInput(editableText);
+    window.setTimeout(() => messageInputRef.current?.focus(), 0);
+  }, []);
+
+  const cancelEditTarget = React.useCallback(() => {
+    setEditTarget(null);
+    setMessageInput('');
+  }, []);
+
+  const submitEditedMessage = React.useCallback(async () => {
+    if (!selectedConv || !editTarget || isSavingEdit) return;
+    const trimmed = messageInput.trim();
+    if (!trimmed) {
+      showToast('A mensagem não pode ficar vazia.', 'error');
+      return;
+    }
+    setIsSavingEdit(true);
+    try {
+      const result = await editMessageMutation.mutateAsync({
+        conversationId: selectedConv.id,
+        messageId: editTarget.messageId,
+        text: trimmed,
+      });
+      utils.conversations.messages.setData(
+        { conversationId: selectedConv.id, limit: 200 },
+        (old: any) => {
+          if (!old?.messages) return old;
+          return {
+            ...old,
+            messages: old.messages.map((m: any) =>
+              m.id === result.messageId
+                ? { ...m, text: result.text, message: result.message, editedAt: result.editedAt }
+                : m
+            ),
+          };
+        }
+      );
+      setEditTarget(null);
+      setMessageInput('');
+      await refetchMessages();
+      void utils.conversations.list.invalidate();
+      showToast('Mensagem editada com sucesso!', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Erro ao editar mensagem.', 'error');
+    } finally {
+      setIsSavingEdit(false);
+    }
+  }, [editMessageMutation, editTarget, isSavingEdit, messageInput, refetchMessages, selectedConv, utils.conversations.list, utils.conversations.messages]);
 
   const jumpToQuotedMessage = React.useCallback((messageId: string) => {
     const element = messageElementRefs.current.get(messageId);
@@ -3190,6 +3333,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                           style={conversationMessageBubbleStyle(isAgent ? "outgoing" : "incoming", conversationBackground)}
                           selectedConvId={selectedConv.id}
                           selectReplyTarget={selectReplyTarget}
+                          selectEditTarget={selectEditTarget}
                         />
                       );
                     })}
@@ -3221,6 +3365,24 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                   <span>WhatsApp desconectado. Vá em <strong>Configurações → WhatsApp</strong> para reconectar.</span>
                 </div>
               )}
+              {editTarget && (
+                <div data-testid="conversation-composer-edit" className="mb-3 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-slate-700 group-data-[theme=dark]:border-blue-500/40 group-data-[theme=dark]:bg-blue-500/15 group-data-[theme=dark]:text-slate-200">
+                  <Pencil className="h-4 w-4 shrink-0 text-blue-600 group-data-[theme=dark]:text-blue-300" aria-hidden="true" />
+                  <div className="min-w-0 flex-1 border-l-2 border-blue-400 pl-2.5">
+                    <p className="truncate text-xs font-bold text-blue-800 group-data-[theme=dark]:text-blue-200">Editando mensagem</p>
+                    <p className="truncate text-xs text-slate-600 group-data-[theme=dark]:text-slate-300">{editTarget.previewText}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={cancelEditTarget}
+                    aria-label="Cancelar edição"
+                    title="Cancelar edição (Esc)"
+                    className="rounded-lg px-2 py-1 text-xs font-medium text-slate-600 hover:bg-white hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:bg-slate-800 group-data-[theme=dark]:hover:text-slate-100"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              )}
               {replyTarget && (
                 <div data-testid="conversation-composer-quote" className="mb-3 flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 p-3 text-slate-700 group-data-[theme=dark]:border-violet-500/40 group-data-[theme=dark]:bg-violet-500/15 group-data-[theme=dark]:text-slate-200">
                   <Reply className="h-4 w-4 shrink-0 text-violet-700 group-data-[theme=dark]:text-violet-300" aria-hidden="true" />
@@ -3240,7 +3402,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
               )}
               <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
                 <input ref={attachmentInputRef} type="file" className="hidden" accept={outboundAttachmentAccept} onChange={(e) => { const file = e.target.files?.[0]; if (file) prepareAttachment(file); e.currentTarget.value = ''; }} />
-                <button type="button" title="Adicionar anexo" disabled={waConnected === false || isSendingMessage || isAudioBusy || isRecordingAudio} onClick={() => attachmentInputRef.current?.click()} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Paperclip className="h-5 w-5" /></button>
+                <button type="button" title="Adicionar anexo" disabled={waConnected === false || isSendingMessage || isSavingEdit || Boolean(editTarget) || isAudioBusy || isRecordingAudio} onClick={() => attachmentInputRef.current?.click()} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Paperclip className="h-5 w-5" /></button>
                 {isRecordingAudio ? (
                   <div className="order-first flex w-full items-center gap-2 sm:order-none sm:w-auto" role="group" aria-label="Controles da gravação de áudio">
                     <button type="button" title="Cancelar gravação" aria-label="Cancelar gravação" onClick={() => finishAudioRecording('cancel')} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-red-200 bg-red-50 text-red-600 transition hover:border-red-300 hover:bg-red-100"><X className="h-5 w-5" /></button>
@@ -3253,41 +3415,53 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                     {audioRecordingPhase === 'requesting_permission' ? 'Aguardando microfone…' : audioRecordingPhase === 'sending' ? 'Enviando áudio…' : 'Finalizando áudio…'}
                   </div>
                 ) : (
-                  <button type="button" title="Gravar áudio" aria-label="Gravar áudio" disabled={waConnected === false || isSendingMessage || !selectedConversation} onClick={startAudioRecording} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Mic className="h-5 w-5" /></button>
+                  <button type="button" title="Gravar áudio" aria-label="Gravar áudio" disabled={waConnected === false || isSendingMessage || isSavingEdit || Boolean(editTarget) || !selectedConversation} onClick={startAudioRecording} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Mic className="h-5 w-5" /></button>
                 )}
                 <div className="relative min-w-0 flex-[1_1_10rem]">
                   <input
+                    ref={messageInputRef}
                     type="text"
-                    placeholder={waConnected === false ? 'WhatsApp desconectado...' : 'Digite sua mensagem...'}
+                    placeholder={waConnected === false ? 'WhatsApp desconectado...' : editTarget ? 'Edite sua mensagem e pressione Enter para salvar...' : 'Digite sua mensagem...'}
                     value={messageInput}
-                    disabled={waConnected === false || isAudioBusy || isRecordingAudio}
+                    disabled={waConnected === false || isAudioBusy || isRecordingAudio || isSavingEdit}
                     onChange={(e) => setMessageInput(e.target.value)}
-                    onPaste={(e) => { const file = Array.from(e.clipboardData.files).find(item => item.type.startsWith('image/')); if (file) { e.preventDefault(); prepareAttachment(file); } }}
+                    onPaste={(e) => { if (editTarget) return; const file = Array.from(e.clipboardData.files).find(item => item.type.startsWith('image/')); if (file) { e.preventDefault(); prepareAttachment(file); } }}
                     onKeyDown={async (e) => {
+                      if (e.key === 'Escape' && editTarget) {
+                        e.preventDefault();
+                        cancelEditTarget();
+                        return;
+                      }
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
-                        await sendCurrentMessage();
+                        if (editTarget) {
+                          await submitEditedMessage();
+                        } else {
+                          await sendCurrentMessage();
+                        }
                       }
                     }}
                     className={cn(
                       'w-full rounded-2xl border bg-slate-50 px-4 py-3 pr-12 text-sm transition-all placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:placeholder:text-slate-500 group-data-[theme=dark]:focus:bg-slate-800',
-                      waConnected === false ? 'border-red-200 bg-red-50 cursor-not-allowed opacity-60 group-data-[theme=dark]:border-red-500/40 group-data-[theme=dark]:bg-red-500/15' : 'border-slate-200 group-data-[theme=dark]:border-slate-700'
+                      waConnected === false ? 'border-red-200 bg-red-50 cursor-not-allowed opacity-60 group-data-[theme=dark]:border-red-500/40 group-data-[theme=dark]:bg-red-500/15' : editTarget ? 'border-blue-400 ring-1 ring-blue-300 group-data-[theme=dark]:border-blue-500 group-data-[theme=dark]:ring-blue-500/40' : 'border-slate-200 group-data-[theme=dark]:border-slate-700'
                     )}
                   />
                 </div>
                 <button
-                  disabled={waConnected === false || isSendingMessage || isAudioBusy || isRecordingAudio || (!messageInput.trim() && !attachment)}
-                  onClick={sendCurrentMessage}
-                  aria-label="Enviar mensagem"
-                  title="Enviar mensagem"
+                  disabled={waConnected === false || isSendingMessage || isSavingEdit || isAudioBusy || isRecordingAudio || (!messageInput.trim() && !attachment)}
+                  onClick={() => { if (editTarget) { void submitEditedMessage(); } else { void sendCurrentMessage(); } }}
+                  aria-label={editTarget ? "Salvar edição" : "Enviar mensagem"}
+                  title={editTarget ? "Salvar edição" : "Enviar mensagem"}
                   className={cn(
                     'w-11 h-11 text-white rounded-2xl flex items-center justify-center transition-all duration-200 flex-shrink-0',
                     waConnected === false
                       ? 'bg-slate-300 cursor-not-allowed'
-                      : 'bg-gradient-to-br from-blue-500 to-violet-600 hover:shadow-lg hover:scale-105'
+                      : editTarget
+                        ? 'bg-gradient-to-br from-emerald-500 to-teal-600 hover:shadow-lg hover:scale-105'
+                        : 'bg-gradient-to-br from-blue-500 to-violet-600 hover:shadow-lg hover:scale-105'
                   )}
                 >
-                  <Send className="w-4 h-4" />
+                  {isSavingEdit ? <Loader2 className="w-4 h-4 animate-spin" /> : editTarget ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                 </button>
               </div>
               <div className="flex items-center justify-between mt-2 ml-1">

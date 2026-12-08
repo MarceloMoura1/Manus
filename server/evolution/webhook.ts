@@ -328,6 +328,172 @@ type ReceiptUpdateDependencies = {
   now?: () => Date;
 };
 
+export interface EvolutionMessageEditEvent {
+  externalMessageId: string;
+  newText: string;
+}
+
+function extractEditedTextFromMessagePayload(payload: unknown): string {
+  if (!isEvolutionMessageRecord(payload)) return "";
+  const content = unwrapEvolutionMessageContent(payload);
+  const text =
+    (typeof content.conversation === "string" && content.conversation) ||
+    (typeof content.extendedTextMessage?.text === "string" && content.extendedTextMessage.text) ||
+    (typeof content.imageMessage?.caption === "string" && content.imageMessage.caption) ||
+    (typeof content.videoMessage?.caption === "string" && content.videoMessage.caption) ||
+    (typeof content.documentMessage?.caption === "string" && content.documentMessage.caption) ||
+    "";
+  return text.trim();
+}
+
+function isProtocolEditType(type: unknown): boolean {
+  return type === 14 || type === "14" || String(type ?? "").toUpperCase() === "MESSAGE_EDIT";
+}
+
+export function extractEvolutionMessageEdit(item: unknown): EvolutionMessageEditEvent | null {
+  if (!isEvolutionMessageRecord(item)) return null;
+
+  const fallbackId =
+    (typeof item.key?.id === "string" && item.key.id.trim()) ||
+    (typeof item.keyId === "string" && item.keyId.trim()) ||
+    (typeof item.id === "string" && item.id.trim()) ||
+    "";
+
+  // Candidate containers where Evolution / Baileys places edited message payloads
+  const messageContainers: Record<string, any>[] = [];
+  if (isEvolutionMessageRecord(item.message)) messageContainers.push(unwrapEvolutionMessageContent(item.message));
+  if (isEvolutionMessageRecord(item.update?.message)) messageContainers.push(unwrapEvolutionMessageContent(item.update.message));
+  if (isEvolutionMessageRecord(item.editedMessage)) messageContainers.push({ editedMessage: item.editedMessage });
+  if (isEvolutionMessageRecord(item.protocolMessage)) messageContainers.push({ protocolMessage: item.protocolMessage });
+
+  for (const container of messageContainers) {
+    // 1. Direct protocolMessage with type 14 / MESSAGE_EDIT
+    if (isEvolutionMessageRecord(container.protocolMessage) && isProtocolEditType(container.protocolMessage.type)) {
+      const targetId =
+        (typeof container.protocolMessage.key?.id === "string" && container.protocolMessage.key.id.trim()) ||
+        fallbackId;
+      const newText = extractEditedTextFromMessagePayload(container.protocolMessage.editedMessage);
+      if (targetId && newText) {
+        return { externalMessageId: targetId, newText };
+      }
+    }
+
+    // 2. editedMessage wrapper (may contain message.protocolMessage or direct message text)
+    if (isEvolutionMessageRecord(container.editedMessage)) {
+      const inner = isEvolutionMessageRecord(container.editedMessage.message)
+        ? unwrapEvolutionMessageContent(container.editedMessage.message)
+        : unwrapEvolutionMessageContent(container.editedMessage);
+
+      if (isEvolutionMessageRecord(inner.protocolMessage)) {
+        const targetId =
+          (typeof inner.protocolMessage.key?.id === "string" && inner.protocolMessage.key.id.trim()) ||
+          fallbackId;
+        const newText = extractEditedTextFromMessagePayload(inner.protocolMessage.editedMessage);
+        if (targetId && newText) {
+          return { externalMessageId: targetId, newText };
+        }
+      }
+
+      const directText = extractEditedTextFromMessagePayload(inner);
+      if (fallbackId && directText) {
+        return { externalMessageId: fallbackId, newText: directText };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function parseEvolutionMessageEdits(data: unknown): EvolutionMessageEditEvent[] {
+  const rawItems = Array.isArray(data)
+    ? data
+    : isEvolutionMessageRecord(data) && Array.isArray(data.messages)
+      ? data.messages
+      : data
+        ? [data]
+        : [];
+  const edits: EvolutionMessageEditEvent[] = [];
+  for (const item of rawItems) {
+    const parsed = extractEvolutionMessageEdit(item);
+    if (parsed) edits.push(parsed);
+  }
+  return edits;
+}
+
+export async function applyInboundEvolutionMessageEdit(
+  clientId: string,
+  integrationId: string,
+  edit: EvolutionMessageEditEvent,
+  dependencies: ReceiptUpdateDependencies = {},
+): Promise<{ applied: boolean; conversationId?: string; messageId?: string }> {
+  const execute = dependencies.execute ?? (async (sql: string, values: unknown[]) => (
+    getPool().execute(sql, values) as unknown as Promise<[unknown, unknown?]>
+  ));
+  const emit = dependencies.emit ?? emitToClient;
+  const now = dependencies.now ?? (() => new Date());
+  const editedDate = now();
+  const editedAtIso = editedDate.toISOString();
+
+  const [rows] = (await execute(
+    `SELECT message_id AS messageId, conversation_id AS conversationId
+     FROM megadesk_domain_conversations_messages
+     WHERE client_id = ?
+       AND provider = 'evolution'
+       AND external_message_id = ?
+       AND (integration_id = ? OR integration_id IS NULL OR integration_id = '')
+     LIMIT 1`,
+    [clientId, edit.externalMessageId, integrationId],
+  )) as [Array<{ messageId: string; conversationId: string }>, unknown?];
+
+  const found = Array.isArray(rows) ? rows[0] : undefined;
+  if (!found?.messageId || !found?.conversationId) {
+    return { applied: false };
+  }
+
+  await execute(
+    `UPDATE megadesk_domain_conversations_messages
+     SET message = ?, edited_at = ?, updated_at = NOW()
+     WHERE client_id = ? AND conversation_id = ? AND message_id = ?`,
+    [edit.newText, editedDate, clientId, found.conversationId, found.messageId],
+  );
+
+  await execute(
+    `UPDATE megadesk_domain_conversations c
+     SET c.last_message = ?, c.updated_at = NOW()
+     WHERE c.client_id = ?
+       AND c.conversation_id = ?
+       AND (
+         SELECT m2.message_id
+         FROM megadesk_domain_conversations_messages m2
+         WHERE m2.client_id = c.client_id AND m2.conversation_id = c.conversation_id
+         ORDER BY m2.timestamp DESC, m2.message_id DESC
+         LIMIT 1
+       ) = ?`,
+    [edit.newText, clientId, found.conversationId, found.messageId],
+  );
+
+  await emit(clientId, "conversation:message_edited", {
+    clientId,
+    conversationId: found.conversationId,
+    messageId: found.messageId,
+    externalMessageId: edit.externalMessageId,
+    text: edit.newText,
+    message: edit.newText,
+    editedAt: editedAtIso,
+  }).catch(() => {});
+
+  await emit(clientId, "conversation:updated", {
+    clientId,
+    conversationId: found.conversationId,
+  }).catch(() => {});
+
+  return {
+    applied: true,
+    conversationId: found.conversationId,
+    messageId: found.messageId,
+  };
+}
+
 export async function handleMessagesUpdate(
   clientId: string,
   integrationId: string,
@@ -344,6 +510,11 @@ export async function handleMessagesUpdate(
   const now = dependencies.now ?? (() => new Date());
   const webhookReceivedDate = now();
   const receivedAt = webhookReceivedDate.toISOString();
+
+  // Processar edições de mensagem recebidas via MESSAGES_UPDATE (Evolution API v2)
+  for (const edit of parseEvolutionMessageEdits(data)) {
+    await applyInboundEvolutionMessageEdit(clientId, integrationId, edit, { execute, emit, now });
+  }
 
   for (const update of parseEvolutionMessageStatusUpdates(data)) {
     const receiptInput = {
@@ -563,6 +734,15 @@ async function handleMessagesUpsert(
   let duplicate = 0;
 
   for (const msg of messages) {
+    // Interceptar edições de mensagem (protocolMessage type 14 / editedMessage)
+    // antes de ignorar fromMe ou inserir como nova mensagem duplicada.
+    const inboundEdit = extractEvolutionMessageEdit(msg);
+    if (inboundEdit) {
+      const editResult = await applyInboundEvolutionMessageEdit(clientId, instanceName, inboundEdit);
+      if (editResult.applied) persisted += 1;
+      continue;
+    }
+
     // Ignorar mensagens enviadas por nós (fromMe)
     if (msg?.key?.fromMe) continue;
 

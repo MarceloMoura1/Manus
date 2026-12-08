@@ -290,6 +290,38 @@ export async function evoSendText(
   return reference;
 }
 
+export interface EvolutionUpdateMessageParams {
+  number: string;
+  key: {
+    remoteJid: string;
+    fromMe: boolean;
+    id: string;
+    participant?: string;
+  };
+  text: string;
+}
+
+/**
+ * Edita uma mensagem de texto já enviada no WhatsApp (janela oficial de 15 min).
+ * Evolution API v2: POST /chat/updateMessage/{instance}
+ */
+export async function evoUpdateMessage(
+  instanceName: string,
+  params: EvolutionUpdateMessageParams,
+): Promise<Record<string, unknown>> {
+  const number = normalizeEvolutionRecipient(params.number);
+  return request<Record<string, unknown>>("POST", `/chat/updateMessage/${encodeURIComponent(instanceName)}`, {
+    number,
+    key: {
+      remoteJid: params.key.remoteJid,
+      fromMe: params.key.fromMe,
+      id: params.key.id,
+      ...(params.key.participant ? { participant: params.key.participant } : {}),
+    },
+    text: params.text,
+  });
+}
+
 export type EvolutionAttachmentKind = "image" | "video" | "audio" | "document" | "sticker";
 
 /** Mostra "digitando..." (composing) no WhatsApp do cliente. Best-effort. */

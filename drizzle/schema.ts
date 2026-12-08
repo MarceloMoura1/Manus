@@ -858,6 +858,7 @@ export const megadeskConversationMessages = mysqlTable(
     message: text().notNull(),
     timestamp: timestamp({ mode: "string" }).defaultNow().notNull(),
     status: varchar({ length: 40 }).notNull(),
+    editedAt: timestamp("edited_at", { mode: "string" }),
     updatedAt: timestamp("updated_at", { mode: "string" })
       .defaultNow()
       .onUpdateNow()
