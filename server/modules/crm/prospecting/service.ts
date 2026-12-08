@@ -15,6 +15,8 @@ import {
 import type {
   EnqueueOutreachInput,
   PrepareDirectOutreachInput,
+  ProspectingAiProfileInput,
+  ProspectingAiProfileView,
   ProspectingImportInput,
   ProspectingSearchInput,
   ProspectingSearchResult,
@@ -1288,6 +1290,121 @@ async function persistWhatsappValidationToSavedSearch(
   }
 }
 
+export function extractCityAndStateFromAddress(
+  address?: string | null,
+  fallbackCity?: string | null,
+  fallbackState?: string | null
+): { city: string; state: string } {
+  const cleanFallbackCity = String(fallbackCity || "").trim();
+  const cleanFallbackState = String(fallbackState || "").trim().toUpperCase().slice(0, 2);
+  const rawAddr = String(address || "").trim();
+
+  if (rawAddr) {
+    // Ex.: "Av. Sete de Setembro, 1000 - Batel, Curitiba - PR, 80250-210, Brasil"
+    const brPattern = /([^,\-–]+?)\s*[-–]\s*([A-Z]{2})(?:[,\s]+\d{5}-?\d{3})?(?:[,\s]+Brasil)?$/i;
+    const m1 = brPattern.exec(rawAddr);
+    if (m1) {
+      const parsedCity = m1[1].trim().replace(/^.*,/, "").trim();
+      const parsedState = m1[2].trim().toUpperCase();
+      if (parsedCity.length >= 2) {
+        return {
+          city: cleanFallbackCity || parsedCity,
+          state: cleanFallbackState || parsedState,
+        };
+      }
+    }
+
+    // Ex.: "Rua X, 123, Curitiba, PR"
+    const commaPattern = /,\s*([^,]{2,80}),\s*([A-Z]{2})(?:\s*,\s*Brasil)?$/i;
+    const m2 = commaPattern.exec(rawAddr);
+    if (m2) {
+      return {
+        city: cleanFallbackCity || m2[1].trim(),
+        state: cleanFallbackState || m2[2].trim().toUpperCase(),
+      };
+    }
+  }
+
+  return { city: cleanFallbackCity, state: cleanFallbackState };
+}
+
+export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
+  companyPresentation:
+    "Somos especialistas em soluções para otimizar a operação e atendimento de empresas.",
+  outreachObjective:
+    "Apresentar nossa solução, identificar demanda atual e qualificar o contato para o time comercial.",
+  toneAndRules:
+    "Tom consultivo, educado, direto e humano para WhatsApp. Mensagens curtas sem textões ou jargões.",
+  qualificationCriteria:
+    "Considerar qualificado quando houver interesse em orçamento, catálogo ou conversa com especialista (coletando nome, necessidade e cidade).",
+};
+
+export async function getProspectingAiProfile(
+  clientId: string
+): Promise<ProspectingAiProfileView> {
+  const pool = getPool();
+  const [rows] = (await pool.query(
+    `SELECT
+       company_presentation AS companyPresentation,
+       outreach_objective AS outreachObjective,
+       tone_and_rules AS toneAndRules,
+       qualification_criteria AS qualificationCriteria,
+       updated_at AS updatedAt
+     FROM megadesk_crm_prospecting_ai_profiles
+     WHERE client_id = ?
+     LIMIT 1`,
+    [clientId]
+  )) as any[];
+
+  const row = rows?.[0];
+  if (!row) {
+    return {
+      ...DEFAULT_PROSPECTING_AI_PROFILE,
+      configured: false,
+      updatedAt: null,
+    };
+  }
+
+  return {
+    companyPresentation: String(row.companyPresentation || ""),
+    outreachObjective: String(row.outreachObjective || ""),
+    toneAndRules: String(row.toneAndRules || ""),
+    qualificationCriteria: String(row.qualificationCriteria || ""),
+    configured: true,
+    updatedAt:
+      row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt || ""),
+  };
+}
+
+export async function saveProspectingAiProfile(
+  clientId: string,
+  input: ProspectingAiProfileInput
+): Promise<ProspectingAiProfileView> {
+  const pool = getPool();
+  const id = `paip-${randomUUID()}`;
+  await pool.query(
+    `INSERT INTO megadesk_crm_prospecting_ai_profiles (
+       id, client_id, company_presentation, outreach_objective, tone_and_rules, qualification_criteria
+     ) VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       company_presentation = VALUES(company_presentation),
+       outreach_objective = VALUES(outreach_objective),
+       tone_and_rules = VALUES(tone_and_rules),
+       qualification_criteria = VALUES(qualification_criteria),
+       updated_at = NOW()`,
+    [
+      id,
+      clientId,
+      input.companyPresentation.trim(),
+      input.outreachObjective.trim(),
+      input.toneAndRules.trim(),
+      input.qualificationCriteria.trim(),
+    ]
+  );
+
+  return getProspectingAiProfile(clientId);
+}
+
 export async function prepareDirectOutreachFromPlaces(
   clientId: string,
   input: PrepareDirectOutreachInput,
@@ -1324,11 +1441,27 @@ export async function prepareDirectOutreachFromPlaces(
   for (const item of input.items) {
     const phoneInfo = normalizeBrazilianPhone(item.phone);
     const normName = normalizeDedupText(item.name);
+    const resolvedLocation = extractCityAndStateFromAddress(
+      item.address,
+      item.city || input.city,
+      item.state || input.state
+    );
     const existing =
       (phoneInfo.suffix8 ? leadIndex.bySuffix8.get(phoneInfo.suffix8) : undefined) ??
       (normName ? leadIndex.byNormName.get(normName) : undefined);
 
     if (existing && existing.crmClientId) {
+      if (!existing.city && resolvedLocation.city) {
+        const pool = getPool();
+        await pool
+          .query(
+            `UPDATE megadesk_crm_clients
+             SET city = ?, state = CASE WHEN state = '' THEN ? ELSE state END, updated_at = NOW()
+             WHERE client_id = ? AND crm_client_id = ? AND city = ''`,
+            [resolvedLocation.city, resolvedLocation.state, clientId, existing.crmClientId]
+          )
+          .catch(() => {});
+      }
       if (!seenLeadIds.has(existing.crmClientId)) {
         seenLeadIds.add(existing.crmClientId);
         reusedCount++;
@@ -1337,7 +1470,7 @@ export async function prepareDirectOutreachFromPlaces(
           companyName: existing.companyName || item.name.trim(),
           phone: existing.phone || phoneInfo.normalized,
           whatsapp: existing.whatsapp || phoneInfo.normalized,
-          city: existing.city || input.city.trim(),
+          city: existing.city || resolvedLocation.city,
           tags: existing.tags || `origem:prospeccao_google, ${nicheTag}`,
         });
       }
@@ -1370,6 +1503,9 @@ export async function prepareDirectOutreachFromPlaces(
         internalResponsible: "",
         tags,
         observations: noteLines.join("\n"),
+        address: item.address?.trim() || "",
+        city: resolvedLocation.city,
+        state: resolvedLocation.state,
         contacts: [],
       },
       actor
@@ -1386,7 +1522,7 @@ export async function prepareDirectOutreachFromPlaces(
         companyName: item.name.trim(),
         phone: phoneInfo.normalized,
         whatsapp: phoneInfo.normalized,
-        city: input.city.trim(),
+        city: resolvedLocation.city,
         tags,
       };
       if (phoneInfo.suffix8) leadIndex.bySuffix8.set(phoneInfo.suffix8, ref);
@@ -1454,6 +1590,11 @@ export async function importProspectedLeads(
 
   for (const item of input.items) {
     const phoneInfo = normalizeBrazilianPhone(item.phone);
+    const resolvedLocation = extractCityAndStateFromAddress(
+      item.address,
+      item.city || input.city,
+      item.state || input.state
+    );
 
     if (phoneInfo.suffix8 && existingSuffixes.has(phoneInfo.suffix8)) {
       skippedDuplicatesCount++;
@@ -1485,6 +1626,9 @@ export async function importProspectedLeads(
         internalResponsible: "",
         tags: `origem:prospeccao_google, ${nicheTag}`,
         observations: noteLines.join("\n"),
+        address: item.address?.trim() || "",
+        city: resolvedLocation.city,
+        state: resolvedLocation.state,
         contacts: [],
       },
       actor
@@ -1652,7 +1796,7 @@ export async function enqueueOutreachCampaign(
   const uniqueLeadIds = Array.from(new Set(input.leadIds));
   const placeholders = uniqueLeadIds.map(() => "?").join(",");
   const [leadRows] = (await pool.execute(
-    `SELECT crm_client_id AS crmClientId, company_name AS companyName, phone, whatsapp, city, tags
+    `SELECT crm_client_id AS crmClientId, company_name AS companyName, phone, whatsapp, city, address, observations, tags
      FROM megadesk_crm_clients
      WHERE client_id = ? AND lifecycle_state = 'active' AND crm_client_id IN (${placeholders})`,
     [clientId, ...uniqueLeadIds]
@@ -1663,6 +1807,8 @@ export async function enqueueOutreachCampaign(
       phone: string | null;
       whatsapp: string;
       city: string;
+      address?: string;
+      observations?: string;
       tags: string;
     }>,
     unknown,
@@ -1760,11 +1906,17 @@ export async function enqueueOutreachCampaign(
       blockedSuffixes.add(phoneInfo.suffix8);
     }
 
+    const resolvedLeadLoc = extractCityAndStateFromAddress(
+      lead.address || lead.observations,
+      lead.city,
+      ""
+    );
+
     eligibleLeads.push({
       crmClientId: lead.crmClientId,
       companyName: lead.companyName,
       phone: canonicalPhone,
-      city: lead.city || "",
+      city: resolvedLeadLoc.city,
       niche: extractNicheFromLeadTags(lead.tags),
     });
   }

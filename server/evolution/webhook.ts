@@ -786,6 +786,203 @@ async function handleMessagesUpsert(
   return persisted ? "persisted" : duplicate ? "duplicate" : "ignored";
 }
 
+function formatInteractiveMenuBlock(mainParts: string[], options: string[]): string | null {
+  const cleanMain = mainParts
+    .map((p) => String(p || "").trim())
+    .filter(Boolean);
+  const cleanOptions = options
+    .map((o) => String(o || "").trim())
+    .filter(Boolean);
+
+  if (cleanMain.length === 0 && cleanOptions.length === 0) return null;
+  const headerText = cleanMain.join("\n");
+  if (cleanOptions.length === 0) return headerText;
+
+  const numbered = cleanOptions.map((opt, idx) => `${idx + 1}. ${opt}`).join("\n");
+  return headerText
+    ? `${headerText}\n\n[Opções do Menu Recebido]\n${numbered}`
+    : `[Opções do Menu Recebido]\n${numbered}`;
+}
+
+function collectButtonParamsOptions(rawParamsJson: unknown, fallbackName: unknown): string[] {
+  const collected: string[] = [];
+  if (typeof rawParamsJson === "string" && rawParamsJson.trim()) {
+    try {
+      const parsed = JSON.parse(rawParamsJson);
+      if (parsed && typeof parsed === "object") {
+        if (Array.isArray(parsed.sections)) {
+          for (const sec of parsed.sections) {
+            if (!sec || !Array.isArray(sec.rows)) continue;
+            for (const row of sec.rows) {
+              const label = String(row?.title || row?.header || row?.id || "").trim();
+              const desc = String(row?.description || "").trim();
+              if (label) {
+                collected.push(desc ? `${label} — ${desc}` : label);
+              }
+            }
+          }
+        }
+        const btnLabel = String(
+          parsed.display_text || parsed.displayText || parsed.title || parsed.text || ""
+        ).trim();
+        if (btnLabel && collected.length === 0) {
+          collected.push(btnLabel);
+        }
+      }
+    } catch {
+      // ignore invalid buttonParamsJson
+    }
+  }
+  if (collected.length === 0 && typeof fallbackName === "string" && fallbackName.trim()) {
+    const cleanName = fallbackName.trim();
+    if (!["single_select", "quick_reply", "cta_url", "cta_call", "cta_copy"].includes(cleanName)) {
+      collected.push(cleanName);
+    }
+  }
+  return collected;
+}
+
+/**
+ * Extrai texto legível e todas as opções de menus interativos do WhatsApp/Baileys
+ * (`listMessage`, `buttonsMessage`, `interactiveMessage`, `templateMessage` e respostas).
+ */
+export function extractInboundInteractiveContent(rawMessage: unknown): string | null {
+  if (!isEvolutionMessageRecord(rawMessage)) return null;
+  const content = unwrapEvolutionMessageContent(rawMessage);
+
+  // 1. listMessage (menus em lista do WhatsApp Business / bots)
+  const listMsg = content.listMessage;
+  if (isEvolutionMessageRecord(listMsg)) {
+    const mainParts = [listMsg.title, listMsg.description, listMsg.footerText];
+    const options: string[] = [];
+    if (Array.isArray(listMsg.sections)) {
+      for (const section of listMsg.sections) {
+        if (!Array.isArray(section?.rows)) continue;
+        for (const row of section.rows) {
+          const label = String(row?.title || row?.rowId || "").trim();
+          const desc = String(row?.description || "").trim();
+          if (label) {
+            options.push(desc ? `${label} — ${desc}` : label);
+          }
+        }
+      }
+    }
+    if (options.length === 0 && listMsg.buttonText) {
+      options.push(String(listMsg.buttonText));
+    }
+    return formatInteractiveMenuBlock(mainParts, options);
+  }
+
+  // 2. buttonsMessage (botões clássicos)
+  const buttonsMsg = content.buttonsMessage;
+  if (isEvolutionMessageRecord(buttonsMsg)) {
+    const mainParts = [buttonsMsg.contentText, buttonsMsg.footerText];
+    const options: string[] = [];
+    if (Array.isArray(buttonsMsg.buttons)) {
+      for (const btn of buttonsMsg.buttons) {
+        const label = String(btn?.buttonText?.displayText || btn?.buttonId || "").trim();
+        if (label) options.push(label);
+      }
+    }
+    return formatInteractiveMenuBlock(mainParts, options);
+  }
+
+  // 3. interactiveMessage (nativeFlow / body / header / footer)
+  const interactiveMsg = content.interactiveMessage;
+  if (isEvolutionMessageRecord(interactiveMsg)) {
+    const mainParts = [
+      interactiveMsg.header?.title,
+      interactiveMsg.header?.subtitle,
+      interactiveMsg.body?.text,
+      interactiveMsg.footer?.text,
+    ];
+    const options: string[] = [];
+    const flowButtons = interactiveMsg.nativeFlowMessage?.buttons;
+    if (Array.isArray(flowButtons)) {
+      for (const btn of flowButtons) {
+        options.push(...collectButtonParamsOptions(btn?.buttonParamsJson, btn?.name));
+      }
+    }
+    return formatInteractiveMenuBlock(mainParts, options);
+  }
+
+  // 4. templateMessage (hydratedTemplate / hydratedFourRowTemplate)
+  const templateMsg = content.templateMessage;
+  if (isEvolutionMessageRecord(templateMsg)) {
+    const hydrated =
+      templateMsg.hydratedTemplate || templateMsg.hydratedFourRowTemplate || templateMsg;
+    if (isEvolutionMessageRecord(hydrated)) {
+      const mainParts = [
+        hydrated.hydratedTitleText,
+        hydrated.hydratedContentText,
+        hydrated.hydratedFooterText,
+      ];
+      const options: string[] = [];
+      if (Array.isArray(hydrated.hydratedButtons)) {
+        for (const btn of hydrated.hydratedButtons) {
+          const label = String(
+            btn?.quickReplyButton?.displayText ||
+              btn?.urlButton?.displayText ||
+              btn?.callButton?.displayText ||
+              ""
+          ).trim();
+          if (label) options.push(label);
+        }
+      }
+      return formatInteractiveMenuBlock(mainParts, options);
+    }
+  }
+
+  // 5. Respostas selecionadas em menus (listResponseMessage / buttonsResponseMessage / templateButtonReplyMessage)
+  const listResp = content.listResponseMessage;
+  if (isEvolutionMessageRecord(listResp)) {
+    const parts = [
+      listResp.title,
+      listResp.description,
+      !listResp.title && listResp.singleSelectReply?.selectedRowId
+        ? `Opção: ${listResp.singleSelectReply.selectedRowId}`
+        : "",
+    ]
+      .map((p) => String(p || "").trim())
+      .filter(Boolean);
+    return parts.length ? parts.join(" — ") : null;
+  }
+
+  const btnResp = content.buttonsResponseMessage;
+  if (isEvolutionMessageRecord(btnResp)) {
+    const selected = String(
+      btnResp.selectedDisplayText || btnResp.selectedButtonId || ""
+    ).trim();
+    return selected || null;
+  }
+
+  const tplReply = content.templateButtonReplyMessage;
+  if (isEvolutionMessageRecord(tplReply)) {
+    const selected = String(tplReply.selectedDisplayText || tplReply.selectedId || "").trim();
+    return selected || null;
+  }
+
+  const interactiveResp = content.interactiveResponseMessage;
+  if (isEvolutionMessageRecord(interactiveResp)) {
+    const bodyText = String(interactiveResp.body?.text || "").trim();
+    if (bodyText) return bodyText;
+    const rawParams = interactiveResp.nativeFlowResponseMessage?.paramsJson;
+    if (typeof rawParams === "string" && rawParams.trim()) {
+      try {
+        const parsed = JSON.parse(rawParams);
+        const sel = String(
+          parsed?.title || parsed?.display_text || parsed?.id || ""
+        ).trim();
+        if (sel) return sel;
+      } catch {
+        // ignore invalid json
+      }
+    }
+  }
+
+  return null;
+}
+
 export function parseEvolutionIncomingMessage(msg: Record<string, any>): { text: string; payload: Record<string, unknown> } | null {
   const messageRoot = isEvolutionMessageRecord(msg?.message) ? msg.message : {};
   const content = unwrapEvolutionMessageContent(messageRoot);
@@ -796,8 +993,9 @@ export function parseEvolutionIncomingMessage(msg: Record<string, any>): { text:
   const sticker = content.stickerMessage;
   const contact = content.contactMessage;
   const contacts = content.contactsArrayMessage;
+  const interactiveText = extractInboundInteractiveContent(messageRoot);
   const textualContent: string = content.conversation || content.extendedTextMessage?.text ||
-    image?.caption || video?.caption || document?.caption || "";
+    image?.caption || video?.caption || document?.caption || interactiveText || "";
   const mediaNode = image || video || audio || document || sticker;
   // Na Evolution 2.3.7 com webhookBase64=true, o binário chega como irmão do
   // imageMessage/audioMessage/etc. dentro de `message.base64`.

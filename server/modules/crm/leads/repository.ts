@@ -79,6 +79,9 @@ function mapRowToLeadView(row: any): LeadView {
     internalResponsible: row.internal_responsible ?? "",
     tags: row.tags ?? "",
     observations: row.observations ?? "",
+    address: row.address ?? "",
+    city: row.city ?? "",
+    state: row.state ?? "",
     contacts: parseContacts(row.contacts_json),
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
@@ -100,6 +103,9 @@ export type ExistingCrmClientMatch = {
   internal_responsible: string | null;
   tags: string | null;
   observations: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
   contacts_json: string | null;
   created_at: Date | string;
   updated_at: Date | string;
@@ -192,7 +198,7 @@ export async function findExistingLeadOrClient(
   const sql = `
     SELECT crm_client_id, client_id, customer_type, company_name, responsible_name,
            cpf_cnpj, phone, whatsapp, email, status, origin, internal_responsible,
-           tags, observations, contacts_json, created_at, updated_at
+           tags, observations, address, city, state, contacts_json, created_at, updated_at
     FROM megadesk_crm_clients
     WHERE client_id = ? AND lifecycle_state = 'active'
       AND (${conditions.join(" OR ")})
@@ -305,7 +311,7 @@ export async function listLeads(
   const [rows] = await pool.query(
     `SELECT crm_client_id, client_id, customer_type, company_name, responsible_name,
             cpf_cnpj, phone, whatsapp, email, status, origin, internal_responsible,
-            tags, observations, contacts_json, created_at, updated_at,
+            tags, observations, address, city, state, contacts_json, created_at, updated_at,
             (SELECT COUNT(*) FROM megadesk_crm_opportunities o
              WHERE o.client_id = megadesk_crm_clients.client_id
                AND o.crm_client_id = megadesk_crm_clients.crm_client_id
@@ -366,7 +372,7 @@ export async function getLeadById(
   const [rows] = await pool.execute(
     `SELECT crm_client_id, client_id, customer_type, company_name, responsible_name,
             cpf_cnpj, phone, whatsapp, email, status, origin, internal_responsible,
-            tags, observations, contacts_json, created_at, updated_at
+            tags, observations, address, city, state, contacts_json, created_at, updated_at
      FROM megadesk_crm_clients
      WHERE client_id = ? AND crm_client_id = ?
      LIMIT 1`,
@@ -462,6 +468,21 @@ export async function createLead(
         updateParams.push(input.internalResponsible.trim());
       }
 
+      if (!existing.address && input.address?.trim()) {
+        updates.push("address = ?");
+        updateParams.push(input.address.trim().slice(0, 255));
+      }
+
+      if (!existing.city && input.city?.trim()) {
+        updates.push("city = ?");
+        updateParams.push(input.city.trim().slice(0, 120));
+      }
+
+      if (!existing.state && input.state?.trim()) {
+        updates.push("state = ?");
+        updateParams.push(input.state.trim().toUpperCase().slice(0, 2));
+      }
+
       // Merge inteligente de tags sem duplicação
       if (input.tags?.trim()) {
         const existingTags = (existing.tags || "").split(",").map(t => t.trim()).filter(Boolean);
@@ -543,8 +564,8 @@ export async function createLead(
       `INSERT INTO megadesk_crm_clients (
         crm_client_id, client_id, customer_type, company_name, responsible_name,
         cpf_cnpj, phone, whatsapp, email, status, origin, internal_responsible,
-        tags, observations, contacts_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'lead', ?, ?, ?, ?, ?, NOW(), NOW())`,
+        address, city, state, tags, observations, contacts_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'lead', ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
       [
         crmClientId,
         clientId,
@@ -557,6 +578,9 @@ export async function createLead(
         normalizedEmail,
         persistedOrigin,
         input.internalResponsible?.trim() ?? "",
+        (input.address ?? "").trim().slice(0, 255),
+        (input.city ?? "").trim().slice(0, 120),
+        (input.state ?? "").trim().toUpperCase().slice(0, 2),
         persistedTags,
         input.observations?.trim() ?? "",
         input.contacts && input.contacts.length > 0 ? JSON.stringify(input.contacts) : "",

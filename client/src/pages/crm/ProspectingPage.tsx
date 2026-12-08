@@ -3,6 +3,7 @@ import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
   AlertTriangle,
+  Bot,
   Building2,
   CheckCircle2,
   Clock,
@@ -15,6 +16,7 @@ import {
   PauseCircle,
   Phone,
   Plus,
+  Save,
   Search,
   Send,
   ShieldCheck,
@@ -84,7 +86,7 @@ const QUICK_NICHES = [
 
 export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
   const utils = trpc.useUtils();
-  const [activeTab, setActiveTab] = useState<"search" | "queue">("search");
+  const [activeTab, setActiveTab] = useState<"search" | "queue" | "ai_profile">("search");
   const [outreachModalOpen, setOutreachModalOpen] = useState(false);
   const [directOutreachLeads, setDirectOutreachLeads] = useState<OutreachLeadCandidate[] | null>(null);
   const [preparingPlaceId, setPreparingPlaceId] = useState<string | null>(null);
@@ -100,6 +102,42 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
   const quotaStatusQuery = trpc.crm.prospecting.quotaStatus.useQuery(undefined, {
     staleTime: 30_000,
     retry: false,
+  });
+
+  const aiProfileQuery = trpc.crm.prospecting.getAiProfile.useQuery(undefined, {
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const [aiPresentation, setAiPresentation] = useState("");
+  const [aiObjective, setAiObjective] = useState("");
+  const [aiToneAndRules, setAiToneAndRules] = useState("");
+  const [aiQualification, setAiQualification] = useState("");
+  const [aiProfileHydrated, setAiProfileHydrated] = useState(false);
+
+  useEffect(() => {
+    const profile = aiProfileQuery.data;
+    if (profile && !aiProfileHydrated) {
+      setAiPresentation(profile.companyPresentation);
+      setAiObjective(profile.outreachObjective);
+      setAiToneAndRules(profile.toneAndRules);
+      setAiQualification(profile.qualificationCriteria);
+      setAiProfileHydrated(true);
+    }
+  }, [aiProfileQuery.data, aiProfileHydrated]);
+
+  const saveAiProfileMutation = trpc.crm.prospecting.saveAiProfile.useMutation({
+    onSuccess: (saved) => {
+      setAiPresentation(saved.companyPresentation);
+      setAiObjective(saved.outreachObjective);
+      setAiToneAndRules(saved.toneAndRules);
+      setAiQualification(saved.qualificationCriteria);
+      void utils.crm.prospecting.getAiProfile.invalidate();
+      toast.success("Instruções da IA Comercial salvas com sucesso!");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Falha ao salvar instruções da IA Comercial.");
+    },
   });
 
   const savedSearchesQuery = trpc.crm.prospecting.listSavedSearches.useQuery(undefined, {
@@ -408,12 +446,31 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     [results, selectedPlaceIds]
   );
 
+  const extractPlaceCity = (address?: string | null, fallbackCity?: string): string => {
+    const cleanFallback = String(fallbackCity || "").trim();
+    const rawAddr = String(address || "").trim();
+    if (rawAddr) {
+      const m1 = /([^,\-–]+?)\s*[-–]\s*([A-Z]{2})(?:[,\s]+\d{5}-?\d{3})?(?:[,\s]+Brasil)?$/i.exec(rawAddr);
+      if (m1) {
+        const parsed = m1[1].trim().replace(/^.*,/, "").trim();
+        if (parsed.length >= 2) return cleanFallback || parsed;
+      }
+      const m2 = /,\s*([^,]{2,80}),\s*([A-Z]{2})(?:\s*,\s*Brasil)?$/i.exec(rawAddr);
+      if (m2) {
+        return cleanFallback || m2[1].trim();
+      }
+    }
+    return cleanFallback;
+  };
+
   const mapPlaceToPayload = (item: ProspectedPlaceView) => ({
     placeId: item.placeId,
     name: item.name,
     phone: item.phone,
     website: item.website,
     address: item.address,
+    city: extractPlaceCity(item.address, city),
+    state: stateUf,
     category: item.category,
     rating: item.rating,
     userRatingCount: item.userRatingCount,
@@ -424,7 +481,8 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     setPreparingPlaceId(item.placeId);
     prepareDirectOutreachMutation.mutate({
       niche: item.matchedTerm || niche.trim() || "Prospecção B2B",
-      city: city.trim(),
+      city: extractPlaceCity(item.address, city),
+      state: stateUf,
       searchId: activeSearchId ?? undefined,
       items: [mapPlaceToPayload(item)],
     });
@@ -439,6 +497,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     prepareDirectOutreachMutation.mutate({
       niche: niche.trim() || "Prospecção B2B",
       city: city.trim(),
+      state: stateUf,
       searchId: activeSearchId ?? undefined,
       items: itemsToPrepare.map(mapPlaceToPayload),
     });
@@ -513,17 +572,9 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
 
     importMutation.mutate({
       niche: niche.trim() || "Prospecção B2B",
-      items: itemsToImport.map((item) => ({
-        placeId: item.placeId,
-        name: item.name,
-        phone: item.phone,
-        website: item.website,
-        address: item.address,
-        category: item.category,
-        rating: item.rating,
-        userRatingCount: item.userRatingCount,
-        googleMapsUri: item.googleMapsUri,
-      })),
+      city: city.trim(),
+      state: stateUf,
+      items: itemsToImport.map((item) => mapPlaceToPayload(item)),
     });
   };
 
@@ -635,9 +686,138 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
             </span>
           )}
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("ai_profile")}
+          className={`flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            activeTab === "ai_profile"
+              ? "bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 shadow-xs"
+              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+          }`}
+        >
+          <Bot className="h-3.5 w-3.5 text-indigo-500" />
+          Personalidade da IA Comercial
+        </button>
       </div>
 
-      {activeTab === "queue" ? (
+      {activeTab === "ai_profile" ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveAiProfileMutation.mutate({
+              companyPresentation: aiPresentation,
+              outreachObjective: aiObjective,
+              toneAndRules: aiToneAndRules,
+              qualificationCriteria: aiQualification,
+            });
+          }}
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-6 shadow-sm space-y-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Bot className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                  Personalidade &amp; Diretrizes da IA Comercial (Prospecção B2B)
+                </h2>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Personalize como a IA do MegaDesk deve responder leads abordados via Prospecção B2B — incluindo navegação automática em URAs/menus numéricos do WhatsApp até chegar ao setor comercial ou de compras.
+              </p>
+            </div>
+            {aiProfileQuery.data?.configured && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3 w-3" />
+                Perfil Personalizado Ativo
+              </span>
+            )}
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                1. Apresentação da Nossa Empresa
+              </label>
+              <textarea
+                rows={4}
+                value={aiPresentation}
+                onChange={(e) => setAiPresentation(e.target.value)}
+                placeholder="Ex.: Somos a FaYerS, distribuidora especializada em insumos de manutenção e EPIs para redes de supermercados e indústrias no Paraná..."
+                className={inputClass}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Quem somos, o que vendemos/fazemos e principais diferenciais.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                2. Objetivo da Prospecção
+              </label>
+              <textarea
+                rows={4}
+                value={aiObjective}
+                onChange={(e) => setAiObjective(e.target.value)}
+                placeholder="Ex.: Identificar o comprador ou gerente responsável, entender demanda para cotação semanal e agendar envio de catálogo / proposta comercial..."
+                className={inputClass}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                O que a IA deve buscar alcançar na conversa inicial (e qual setor escolher em URAs).
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                3. Tom de Voz e Regras Comerciais
+              </label>
+              <textarea
+                rows={4}
+                value={aiToneAndRules}
+                onChange={(e) => setAiToneAndRules(e.target.value)}
+                placeholder="Ex.: Tom consultivo, cordial e direto. Nunca inventar preços sem tabela; responder com mensagens curtas de WhatsApp; respeitar menus automáticos..."
+                className={inputClass}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Estilo de comunicação, objeções frequentes e o que nunca dizer.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                4. Quando Qualificar e Transferir para Humano
+              </label>
+              <textarea
+                rows={4}
+                value={aiQualification}
+                onChange={(e) => setAiQualification(e.target.value)}
+                placeholder="Ex.: Assim que o lead informar nome do comprador, produto/demanda ou pedir tabela de preços/orçamento, qualificar no Funil e chamar nosso consultor..."
+                className={inputClass}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Critérios mínimos para mover automaticamente para o Funil de Vendas.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 pt-4">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Navegação automática em menus WhatsApp (URA) já está ativada nas diretrizes da IA B2B.
+            </span>
+            <Button
+              type="submit"
+              disabled={saveAiProfileMutation.isPending}
+              className="gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+            >
+              {saveAiProfileMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              {saveAiProfileMutation.isPending ? "Salvando..." : "Salvar Instruções da IA"}
+            </Button>
+          </div>
+        </form>
+      ) : activeTab === "queue" ? (
         <div className="space-y-5">
           {/* KPIs da Fila Segura */}
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">

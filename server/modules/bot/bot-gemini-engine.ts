@@ -448,6 +448,11 @@ export async function processCognitiveBotMessage(
 - Quando houver roteiros ativos, textos prontos ou mensagens iniciais cadastradas aplicáveis à solicitação, reproduza o texto EXATAMENTE caractere por caractere, sem parafrasear, sem inventar saudações extras e sem alterar palavras.\n\n`
       : "";
 
+    const aiProfileBlock = b2bCtx?.aiProfile
+      ? `\nPERSONALIDADE E INSTRUÇÕES COMERCIAIS DO CLIENTE:
+${b2bCtx.aiProfile.companyPresentation ? `- Identidade & Apresentação do Cliente: ${b2bCtx.aiProfile.companyPresentation}\n` : ""}${b2bCtx.aiProfile.outreachObjective ? `- Objetivo Comercial da Abordagem: ${b2bCtx.aiProfile.outreachObjective}\n` : ""}${b2bCtx.aiProfile.toneAndRules ? `- Regras e Tom de Voz: ${b2bCtx.aiProfile.toneAndRules}\n` : ""}${b2bCtx.aiProfile.qualificationCriteria ? `- Critérios para Qualificar no Funil: ${b2bCtx.aiProfile.qualificationCriteria}\n` : ""}`
+      : "";
+
     const b2bProspectingBlock = b2bCtx?.isB2bProspecting
       ? `\n\n=== CONTEXTO DE PROSPECÇÃO B2B ATIVA ===
 - Empresa prospectada: ${b2bCtx.companyName}
@@ -455,8 +460,9 @@ ${b2bCtx.niche ? `- Nicho pesquisado: ${b2bCtx.niche}\n` : ""}${b2bCtx.cityState
           b2bCtx.initialOutreachMessage
             ? `- Mensagem de abordagem inicial já enviada por nós:\n"${b2bCtx.initialOutreachMessage}"\n`
             : ""
-        }
+        }${aiProfileBlock}
 DIRETRIZES OBRIGATÓRIAS PARA RESPOSTAS DE PROSPECÇÃO B2B:
+- NAVEGAÇÃO EM MENUS AUTOMÁTICOS (URAs / BOTS): Se a empresa abordada responder com um menu automático numerado ou lista de setores (ex.: [Opções do Menu Recebido]), NUNCA repita sua apresentação nem ignore o menu. Analise as opções disponíveis e responda imediatamente escolhendo apenas o número ou o nome exato da opção mais alinhada ao objetivo da abordagem (ex.: 'Compras', 'Comercial', 'Vendas', 'Orçamentos' ou 'Informações Gerais'), para avançar até um atendente humano ou setor responsável.
 - Continue o assunto naturalmente a partir da abordagem inicial acima, com tom consultivo, direto, educado e humano (mensagens curtas de WhatsApp, sem textões ou listas longas).
 - Se o contato disser que NÃO precisa no momento, que já tem fornecedor ou não tem interesse: chame IMEDIATAMENTE \`dismiss_b2b_prospect\` com o motivo e despeça-se agradecendo de forma cordial.
 - Se o contato pedir orçamento, preço, catálogo ou demonstrar interesse real: faça no máximo 1 ou 2 perguntas rápidas para levantar necessidade/itens, data ou prazo e cidade/local. Assim que tiver o contexto mínimo, acione IMEDIATAMENTE \`qualify_b2b_prospect\` e avise que um especialista já vai enviar a proposta.`

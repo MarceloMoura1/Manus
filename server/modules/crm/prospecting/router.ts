@@ -5,6 +5,7 @@ import {
   enqueueOutreachInputSchema,
   getSavedSearchInputSchema,
   prepareDirectOutreachInputSchema,
+  prospectingAiProfileSchema,
   prospectingImportInputSchema,
   prospectingSearchInputSchema,
   suggestSynonymsInputSchema,
@@ -105,5 +106,17 @@ export const prospectingRouter = router({
     const tenantId = requireCrmLeadAccess(ctx);
     return service.cancelPendingProspectingQueue(tenantId);
   }),
+
+  getAiProfile: megadeskProcedure.query(async ({ ctx }) => {
+    const tenantId = requireCrmLeadAccess(ctx);
+    return service.getProspectingAiProfile(tenantId);
+  }),
+
+  saveAiProfile: megadeskProcedure
+    .input(prospectingAiProfileSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.saveProspectingAiProfile(tenantId, input);
+    }),
 });
 

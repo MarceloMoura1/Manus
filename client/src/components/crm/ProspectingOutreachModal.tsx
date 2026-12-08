@@ -34,7 +34,29 @@ export interface OutreachLeadCandidate {
   phone?: string | null;
   whatsapp?: string | null;
   city?: string | null;
+  address?: string | null;
+  observations?: string | null;
   tags?: string | null;
+}
+
+function resolveCandidateCity(lead: OutreachLeadCandidate): string {
+  const direct = String(lead.city || "").trim();
+  if (direct) return direct;
+  const raw = String(lead.address || lead.observations || "").trim();
+  if (raw) {
+    for (const line of raw.split(/\r?\n/)) {
+      const m1 = /([^,\-–]+?)\s*[-–]\s*([A-Z]{2})(?:[,\s]+\d{5}-?\d{3})?(?:[,\s]+Brasil)?$/i.exec(line.trim());
+      if (m1) {
+        const parsed = m1[1].trim().replace(/^.*,/, "").replace(/^Endere[çc]o:\s*/i, "").trim();
+        if (parsed.length >= 2) return parsed;
+      }
+      const m2 = /,\s*([^,]{2,80}),\s*([A-Z]{2})(?:\s*,\s*Brasil)?$/i.exec(line.trim());
+      if (m2) {
+        return m2[1].trim();
+      }
+    }
+  }
+  return "sua região";
 }
 
 interface ProspectingOutreachModalProps {
@@ -383,7 +405,7 @@ export function ProspectingOutreachModal({
     return rawMsg
       .replace(/\{saudacao\}/gi, resolveGreetingForHour(startHour))
       .replace(/\{empresa\}/gi, previewLead.companyName || "Empresa Exemplo")
-      .replace(/\{cidade\}/gi, previewLead.city?.trim() || "sua região")
+      .replace(/\{cidade\}/gi, resolveCandidateCity(previewLead))
       .replace(/\{nicho\}/gi, previewLead.nicheLabel || "seu segmento");
   }, [previewLead, template, customMessagesByLeadId, windowStart]);
 

@@ -4,6 +4,50 @@ import {
   executeQualifyB2bProspect,
   loadB2bProspectingContext,
 } from "./prospecting-triage";
+import { extractCityAndStateFromAddress } from "./service";
+
+const mockGenerateText = vi.fn();
+let mockActivePoolExecute: ((sql: string, values?: unknown[]) => Promise<any>) | null = null;
+vi.mock("ai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("ai")>();
+  return {
+    ...actual,
+    generateText: (...args: any[]) => mockGenerateText(...args),
+  };
+});
+
+vi.mock("../../bot/bot-runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../bot/bot-runtime")>();
+  return {
+    ...actual,
+    checkBotEligibility: vi.fn().mockResolvedValue({ eligible: true, reason: "ok" }),
+    deliverBotMessage: vi.fn().mockResolvedValue(undefined),
+    transferConversationToHuman: vi.fn().mockResolvedValue(undefined),
+  };
+});
+
+vi.mock("../../../db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../db")>();
+  return {
+    ...actual,
+    getPool: () => ({
+      execute: (sql: string, values?: unknown[]) =>
+        mockActivePoolExecute ? mockActivePoolExecute(sql, values) : Promise.resolve([[], []]),
+      query: (sql: string, values?: unknown[]) =>
+        mockActivePoolExecute ? mockActivePoolExecute(sql, values) : Promise.resolve([[], []]),
+    }),
+  };
+});
+
+vi.mock("../../../gemini-client", () => ({
+  getClientGeminiToken: vi.fn().mockResolvedValue("test-gemini-token"),
+}));
+
+vi.mock("../../ai-usage/ai-usage.service", () => ({
+  checkTenantAiQuota: vi.fn().mockResolvedValue({ allowed: true }),
+  recordAiTokenUsage: vi.fn().mockResolvedValue(undefined),
+  recordGeminiUsage: vi.fn().mockResolvedValue(undefined),
+}));
 
 function createTriageFakePool(options: {
   tenantId: string;
@@ -96,6 +140,20 @@ function createTriageFakePool(options: {
 
       if (/FROM megadesk_crm_stages s/i.test(sql)) {
         return [[{ stageId: 10, pipelineId: 1 }], []] as any;
+      }
+
+      if (/FROM megadesk_crm_prospecting_ai_profiles/i.test(sql)) {
+        return [
+          [
+            {
+              companyPresentation: "Somos a FaYerS, distribuidora de insumos B2B.",
+              outreachObjective: "Falar com setor de Compras para cotação semanal.",
+              toneAndRules: "Consultivo e objetivo.",
+              qualificationCriteria: "Nome do comprador e interesse em cotação.",
+            },
+          ],
+          [],
+        ] as any;
       }
 
       if (/INSERT INTO megadesk_crm_opportunities/i.test(sql)) {
@@ -243,6 +301,91 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
     const crossTenant = await loadB2bProspectingContext("tenant-beta", "conv-1", pool as any);
     expect(crossTenant.isB2bProspecting).toBe(false);
     expect(crossTenant.leadId).toBeNull();
+    expect(crossTenant.aiProfile).toBeNull();
+  });
+
+  it("carrega aiProfile em loadB2bProspectingContext e injeta perfil + diretriz de menu URA no prompt do Gemini", async () => {
+    const triagePool = createTriageFakePool({
+      tenantId: "tenant-fayers",
+      conversationId: "conv-ura-1",
+      leadId: "lead-ura-1",
+      companyName: "Supermercado Central",
+    });
+
+    const ctx = await loadB2bProspectingContext("tenant-fayers", "conv-ura-1", triagePool as any);
+    expect(ctx.aiProfile).toEqual({
+      companyPresentation: "Somos a FaYerS, distribuidora de insumos B2B.",
+      outreachObjective: "Falar com setor de Compras para cotação semanal.",
+      toneAndRules: "Consultivo e objetivo.",
+      qualificationCriteria: "Nome do comprador e interesse em cotação.",
+    });
+
+    // Extração de cidade a partir do endereço Google Maps evita fallback genérico
+    expect(
+      extractCityAndStateFromAddress("Av. Sete de Setembro, 1000 - Batel, Curitiba - PR, 80250-210, Brasil", "", "")
+    ).toEqual({ city: "Curitiba", state: "PR" });
+
+    // Verifica injeção no system prompt de processCognitiveBotMessage
+    const origGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "test-key";
+    mockGenerateText.mockResolvedValueOnce({ text: "1" });
+
+    const botPool = {
+      async execute(sql: string, values: unknown[] = []) {
+        if (/FROM megadesk_domain_clients/i.test(sql)) {
+          return [[{ niche_profile: "personalizado", enabled_modules: null }], []] as any;
+        }
+        if (/FROM megadesk_domain_bot_scripts/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_domain_conversations_messages/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_whatsapp_config/i.test(sql)) {
+          return [[{ bot_strict_literal_mode: 0 }], []] as any;
+        }
+        if (/FROM megadesk_company_settings/i.test(sql)) {
+          return [[{ company_name: "FaYerS", bot_personality_prompt: "" }], []] as any;
+        }
+        return triagePool.execute(sql, values);
+      },
+      async query(sql: string, values: unknown[] = []) {
+        return this.execute(sql, values);
+      },
+    };
+
+    mockActivePoolExecute = (sql, values) => botPool.execute(sql, values);
+    try {
+      const { processCognitiveBotMessage } = await import("../../bot/bot-gemini-engine");
+      const { deliverBotMessage } = await import("../../bot/bot-runtime");
+
+      const outcome = await processCognitiveBotMessage({
+        tenantId: "tenant-fayers",
+        conversationId: "conv-ura-1",
+        phone: "5541999998888",
+        text: "Bem-vindo!\n\n[Opções do Menu Recebido]\n1. Compras — Novos fornecedores\n2. Financeiro",
+        isB2bProspecting: true,
+      });
+
+      expect(outcome.replied).toBe(true);
+      expect(mockGenerateText).toHaveBeenCalledTimes(1);
+      const callArgs = mockGenerateText.mock.calls[0][0];
+      expect(callArgs.system).toContain("Somos a FaYerS, distribuidora de insumos B2B.");
+      expect(callArgs.system).toContain("Falar com setor de Compras para cotação semanal.");
+      expect(callArgs.system).toContain("NAVEGAÇÃO EM MENUS AUTOMÁTICOS");
+      expect(callArgs.system).toContain("[Opções do Menu Recebido]");
+      expect(deliverBotMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: "tenant-fayers",
+          conversationId: "conv-ura-1",
+          text: "1",
+        })
+      );
+    } finally {
+      mockActivePoolExecute = null;
+      if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origGemini;
+    }
   });
 });
 

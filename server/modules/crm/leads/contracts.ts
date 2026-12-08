@@ -98,6 +98,9 @@ export const leadCreateInputSchema = z.object({
     val => (val === undefined || val === null ? "" : typeof val === "string" ? val.trim() : val),
     z.string().max(5000).optional().default("")
   ),
+  address: z.string().trim().max(255).optional(),
+  city: z.string().trim().max(120).optional(),
+  state: z.string().trim().max(16).optional(),
   contacts: z.array(leadContactItemSchema).optional().default([]),
 });
 
@@ -175,6 +178,9 @@ export type LeadView = {
   internalResponsible: string;
   tags: string;
   observations: string;
+  address?: string;
+  city?: string;
+  state?: string;
   contacts: LeadContactItem[];
   createdAt: string;
   updatedAt: string;

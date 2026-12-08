@@ -4810,3 +4810,27 @@ export type MegadeskCrmProspectingSearch =
   typeof megadeskCrmProspectingSearches.$inferSelect;
 export type MegadeskCrmProspectingSearchInsert =
   typeof megadeskCrmProspectingSearches.$inferInsert;
+
+export const megadeskCrmProspectingAiProfiles = mysqlTable(
+  "megadesk_crm_prospecting_ai_profiles",
+  {
+    id: varchar("id", { length: 80 }).primaryKey().notNull(),
+    clientId: varchar("client_id", { length: 64 }).notNull(),
+    companyPresentation: text("company_presentation").notNull(),
+    outreachObjective: text("outreach_objective").notNull(),
+    toneAndRules: text("tone_and_rules").notNull(),
+    qualificationCriteria: text("qualification_criteria").notNull(),
+    updatedAt: timestamp("updated_at", { mode: "string" })
+      .defaultNow()
+      .onUpdateNow()
+      .notNull(),
+  },
+  table => [
+    uniqueIndex("uq_crm_prospecting_ai_profile_client").on(table.clientId),
+  ]
+);
+
+export type MegadeskCrmProspectingAiProfile =
+  typeof megadeskCrmProspectingAiProfiles.$inferSelect;
+export type MegadeskCrmProspectingAiProfileInsert =
+  typeof megadeskCrmProspectingAiProfiles.$inferInsert;

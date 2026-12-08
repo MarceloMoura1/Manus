@@ -6,7 +6,7 @@ vi.mock("./config", () => ({ getEvolutionWebhookSecret: () => "webhook-secret" }
 vi.mock("./session-store", () => ({ upsertSession: webhookMocks.upsertSession, instanceNameFor: (clientId: string) => `megadesk-${clientId}` }));
 vi.mock("../modules/whatsapp/socket/whatsapp.socket", () => ({ emitOperationalTenantEventAsync: webhookMocks.socketEmit }));
 
-import { canonicalEvolutionEventTimestamp, canonicalEvolutionReceiptStatus, emitToClient, evolutionMediaDownloadEnvelope, evolutionPhoneCandidates, extractEvolutionProviderName, extractEvolutionQuotedExternalMessageId, handleEvolutionWebhook, handleMessagesUpdate, normalizeEvolutionEvent, normalizeMessagesUpsertPayload, parseEvolutionIncomingMessage, parseEvolutionMessageStatusUpdates, prepareInboundConversationMedia, saveIncomingMessage, selectInboundContactName, type EvolutionRealtimeDeliveryResult } from "./webhook";
+import { canonicalEvolutionEventTimestamp, canonicalEvolutionReceiptStatus, emitToClient, evolutionMediaDownloadEnvelope, evolutionPhoneCandidates, extractEvolutionProviderName, extractEvolutionQuotedExternalMessageId, extractInboundInteractiveContent, handleEvolutionWebhook, handleMessagesUpdate, normalizeEvolutionEvent, normalizeMessagesUpsertPayload, parseEvolutionIncomingMessage, parseEvolutionMessageStatusUpdates, prepareInboundConversationMedia, saveIncomingMessage, selectInboundContactName, type EvolutionRealtimeDeliveryResult } from "./webhook";
 
 const deliveredRealtime: EvolutionRealtimeDeliveryResult = {
   attempted: true,
@@ -735,5 +735,109 @@ describe("Evolution inbound attendance lifecycle", () => {
     webhookMocks.getConnection.mockResolvedValue(connection);
     await saveIncomingMessage("tenant-a", "instance-a", "event-a", ["5541999999999"], "", "Oi", new Date());
     expect(order).toEqual(["lock", "transaction"]);
+  });
+});
+
+describe("Evolution interactive menus & buttons extraction", () => {
+  it("extrai listMessage com título, descrição e todas as opções em [Opções do Menu Recebido]", () => {
+    const raw = {
+      ephemeralMessage: {
+        message: {
+          listMessage: {
+            title: "Atendimento Supermercado Central",
+            description: "Escolha com qual setor deseja falar:",
+            buttonText: "Ver setores",
+            sections: [
+              {
+                title: "Setores",
+                rows: [
+                  { rowId: "opt-1", title: "Compras", description: "Novos fornecedores e cotações" },
+                  { rowId: "opt-2", title: "Financeiro", description: "Boletos e pagamentos" },
+                  { rowId: "opt-3", title: "RH" },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const extracted = extractInboundInteractiveContent(raw);
+    expect(extracted).toContain("Atendimento Supermercado Central");
+    expect(extracted).toContain("Escolha com qual setor deseja falar:");
+    expect(extracted).toContain("[Opções do Menu Recebido]");
+    expect(extracted).toContain("1. Compras — Novos fornecedores e cotações");
+    expect(extracted).toContain("2. Financeiro — Boletos e pagamentos");
+    expect(extracted).toContain("3. RH");
+
+    const parsed = parseEvolutionIncomingMessage({ message: raw });
+    expect(parsed).toMatchObject({
+      text: extracted,
+      payload: { type: "text" },
+    });
+  });
+
+  it("extrai buttonsMessage com contentText, footerText e todos os botões", () => {
+    const raw = {
+      buttonsMessage: {
+        contentText: "Olá! Como podemos direcionar seu contato hoje?",
+        footerText: "Selecione uma opção abaixo",
+        buttons: [
+          { buttonId: "1", buttonText: { displayText: "Comercial / Vendas" } },
+          { buttonId: "2", buttonText: { displayText: "Suporte Técnico" } },
+        ],
+      },
+    };
+
+    const parsed = parseEvolutionIncomingMessage({ message: raw });
+    expect(parsed?.payload.type).toBe("text");
+    expect(parsed?.text).toContain("Olá! Como podemos direcionar seu contato hoje?");
+    expect(parsed?.text).toContain("Selecione uma opção abaixo");
+    expect(parsed?.text).toContain("[Opções do Menu Recebido]");
+    expect(parsed?.text).toContain("1. Comercial / Vendas");
+    expect(parsed?.text).toContain("2. Suporte Técnico");
+  });
+
+  it("extrai interactiveMessage (nativeFlowMessage) com header, body e opções de buttonParamsJson", () => {
+    const raw = {
+      viewOnceMessageV2: {
+        message: {
+          interactiveMessage: {
+            header: { title: "Central B2B" },
+            body: { text: "Para agilizar, selecione o departamento:" },
+            footer: { text: "Atendimento automático" },
+            nativeFlowMessage: {
+              buttons: [
+                {
+                  name: "single_select",
+                  buttonParamsJson: JSON.stringify({
+                    title: "Selecionar Setor",
+                    sections: [
+                      {
+                        rows: [
+                          { id: "s1", title: "Orçamentos e Compras", description: "Cotar produtos" },
+                          { id: "s2", title: "Informações Gerais" },
+                        ],
+                      },
+                    ],
+                  }),
+                },
+                {
+                  name: "quick_reply",
+                  buttonParamsJson: JSON.stringify({ display_text: "Falar com Recepção" }),
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    const parsed = parseEvolutionIncomingMessage({ message: raw });
+    expect(parsed?.text).toContain("Central B2B");
+    expect(parsed?.text).toContain("Para agilizar, selecione o departamento:");
+    expect(parsed?.text).toContain("1. Orçamentos e Compras — Cotar produtos");
+    expect(parsed?.text).toContain("2. Informações Gerais");
+    expect(parsed?.text).toContain("3. Falar com Recepção");
   });
 });

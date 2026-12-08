@@ -29,6 +29,8 @@ export const prospectingImportItemSchema = z.object({
   phone: z.string().trim().max(40).optional().default(""),
   website: z.string().trim().max(500).optional().default(""),
   address: z.string().trim().max(500).optional().default(""),
+  city: z.string().trim().max(120).optional().default(""),
+  state: z.string().trim().max(16).optional().default(""),
   category: z.string().trim().max(160).optional().default(""),
   rating: z.number().nullable().optional(),
   userRatingCount: z.number().int().nullable().optional(),
@@ -39,6 +41,8 @@ export type ProspectingImportItem = z.infer<typeof prospectingImportItemSchema>;
 
 export const prospectingImportInputSchema = z.object({
   niche: z.string().trim().min(1).max(160),
+  city: z.string().trim().max(120).optional().default(""),
+  state: z.string().trim().max(16).optional().default(""),
   items: z.array(prospectingImportItemSchema).min(1).max(200),
 });
 
@@ -121,11 +125,26 @@ export const deleteSavedSearchInputSchema = z.object({
 export const prepareDirectOutreachInputSchema = z.object({
   niche: z.string().trim().min(1).max(160),
   city: z.string().trim().max(120).optional().default(""),
+  state: z.string().trim().max(16).optional().default(""),
   searchId: z.string().trim().min(1).max(80).optional(),
   items: z.array(prospectingImportItemSchema).min(1).max(200),
 });
 
 export type PrepareDirectOutreachInput = z.infer<typeof prepareDirectOutreachInputSchema>;
+
+export const prospectingAiProfileSchema = z.object({
+  companyPresentation: z.string().trim().max(3000).default(""),
+  outreachObjective: z.string().trim().max(2000).default(""),
+  toneAndRules: z.string().trim().max(2000).default(""),
+  qualificationCriteria: z.string().trim().max(2000).default(""),
+});
+
+export type ProspectingAiProfileInput = z.infer<typeof prospectingAiProfileSchema>;
+
+export interface ProspectingAiProfileView extends ProspectingAiProfileInput {
+  configured: boolean;
+  updatedAt: string | null;
+}
 
 export type ProspectingStopReason =
   | "completed"

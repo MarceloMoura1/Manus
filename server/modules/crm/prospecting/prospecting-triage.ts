@@ -3,6 +3,13 @@ import type { Pool } from "mysql2/promise";
 import { getPool } from "../../../db";
 import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
 
+export interface B2bProspectingAiProfile {
+  companyPresentation: string;
+  outreachObjective: string;
+  toneAndRules: string;
+  qualificationCriteria: string;
+}
+
 export interface B2bProspectingContext {
   isB2bProspecting: boolean;
   leadId: string | null;
@@ -10,6 +17,7 @@ export interface B2bProspectingContext {
   niche: string;
   cityState: string;
   initialOutreachMessage: string | null;
+  aiProfile: B2bProspectingAiProfile | null;
 }
 
 function extractNicheFromTags(tagsRaw: string | null | undefined): string {
@@ -74,6 +82,7 @@ export async function loadB2bProspectingContext(
       niche: "",
       cityState: "",
       initialOutreachMessage: null,
+      aiProfile: null,
     };
   }
 
@@ -157,6 +166,35 @@ export async function loadB2bProspectingContext(
     .filter(Boolean)
     .join("/");
 
+  let aiProfile: B2bProspectingAiProfile | null = null;
+  if (isB2bProspecting) {
+    try {
+      const [profileRows] = (await pool.execute(
+        `SELECT
+           company_presentation AS companyPresentation,
+           outreach_objective AS outreachObjective,
+           tone_and_rules AS toneAndRules,
+           qualification_criteria AS qualificationCriteria
+         FROM megadesk_crm_prospecting_ai_profiles
+         WHERE client_id = ?
+         LIMIT 1`,
+        [tenantId]
+      )) as [Array<B2bProspectingAiProfile>, unknown];
+
+      const row = profileRows?.[0];
+      if (row) {
+        aiProfile = {
+          companyPresentation: String(row.companyPresentation || ""),
+          outreachObjective: String(row.outreachObjective || ""),
+          toneAndRules: String(row.toneAndRules || ""),
+          qualificationCriteria: String(row.qualificationCriteria || ""),
+        };
+      }
+    } catch {
+      aiProfile = null;
+    }
+  }
+
   return {
     isB2bProspecting,
     leadId: leadRow?.crmClientId || queueRow?.leadId || conv.crmClientId || null,
@@ -169,6 +207,7 @@ export async function loadB2bProspectingContext(
     niche: extractNicheFromTags(leadRow?.tags),
     cityState,
     initialOutreachMessage: queueRow?.messageText || null,
+    aiProfile,
   };
 }
 
