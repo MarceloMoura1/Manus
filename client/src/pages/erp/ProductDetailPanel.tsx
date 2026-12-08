@@ -12,7 +12,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ErpDetailLayout } from "@/components/erp/ErpDetailLayout";
 import { ErpStatusBadge } from "@/components/erp/ErpStatusBadge";
 import { ErpEmptyState } from "@/components/erp/ErpEmptyState";
 import {
@@ -21,6 +20,7 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
   Clock,
   DollarSign,
   Edit,
@@ -221,6 +221,67 @@ export type ProductDetailViewProps = {
   onImagesChanged?: () => void;
 };
 
+function ProductDetailShell({
+  title,
+  eyebrow,
+  onBack,
+  backLabel = "Voltar ao catálogo",
+  headerActions,
+  tabs,
+  children,
+}: {
+  title: string;
+  eyebrow?: string;
+  onBack?: () => void;
+  backLabel?: string;
+  headerActions?: React.ReactNode;
+  tabs?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-5 text-slate-900 dark:text-slate-100">
+      {onBack && (
+        <div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onBack}
+            className="-ml-2 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+          >
+            <ChevronLeft className="mr-1 h-4 w-4" aria-hidden="true" />
+            {backLabel}
+          </Button>
+        </div>
+      )}
+
+      <header className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-[#0B1120]">
+        <div className="flex min-w-0 items-start gap-3.5">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-blue-200/80 bg-blue-50 text-blue-600 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-400">
+            <Package className="h-6 w-6" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            {eyebrow && (
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
+                {eyebrow}
+              </p>
+            )}
+            <h1 className="mt-0.5 truncate text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              {title}
+            </h1>
+          </div>
+        </div>
+        {headerActions && (
+          <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
+        )}
+      </header>
+
+      {tabs && <div>{tabs}</div>}
+
+      <div>{children}</div>
+    </div>
+  );
+}
+
 export function ProductDetailView({
   product,
   isLoading,
@@ -248,12 +309,12 @@ export function ProductDetailView({
   if (isLoading) {
     return (
       <div data-testid="product-detail-loading">
-        <ErpDetailLayout title="Carregando produto..." onBack={onBack} backLabel="Voltar ao catálogo">
-          <div className="flex flex-col items-center justify-center p-12 text-center">
-            <Clock className="h-8 w-8 animate-spin text-blue-600 mb-3" />
-            <p className="text-sm font-medium text-slate-600">Carregando dados da ficha do produto...</p>
+        <ProductDetailShell title="Carregando produto..." onBack={onBack} backLabel="Voltar ao catálogo">
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-12 text-center shadow-xs dark:border-slate-800 dark:bg-[#0B1120]">
+            <Clock className="mb-3 h-8 w-8 animate-spin text-blue-600 dark:text-blue-400" />
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">Carregando dados da ficha do produto...</p>
           </div>
-        </ErpDetailLayout>
+        </ProductDetailShell>
       </div>
     );
   }
@@ -262,12 +323,12 @@ export function ProductDetailView({
   if (isNotFoundError(error) || (!product && !error)) {
     return (
       <div data-testid="product-detail-not-found">
-        <ErpDetailLayout title="Produto não encontrado" onBack={onBack} backLabel="Voltar ao catálogo">
+        <ProductDetailShell title="Produto não encontrado" onBack={onBack} backLabel="Voltar ao catálogo">
           <ErpEmptyState
             title="O produto solicitado não foi encontrado neste tenant ou foi removido."
             action={{ label: "Voltar para a listagem", onClick: onBack }}
           />
-        </ErpDetailLayout>
+        </ProductDetailShell>
       </div>
     );
   }
@@ -276,12 +337,12 @@ export function ProductDetailView({
   if (error) {
     return (
       <div data-testid="product-detail-error">
-        <ErpDetailLayout title="Erro ao carregar produto" onBack={onBack} backLabel="Voltar ao catálogo">
+        <ProductDetailShell title="Erro ao carregar produto" onBack={onBack} backLabel="Voltar ao catálogo">
           <ErpEmptyState
             title={sanitizeErrorMessage(error.message)}
             action={onRetry ? { label: "Tentar novamente", onClick: onRetry } : undefined}
           />
-        </ErpDetailLayout>
+        </ProductDetailShell>
       </div>
     );
   }
@@ -296,9 +357,22 @@ export function ProductDetailView({
       ? (((saleCents - costCents) / costCents) * 100).toFixed(1)
       : null;
 
+  const qtyNum = Number(product.quantity);
+  const minNum = Number(product.minimumStock);
+  const stockStatusLabel =
+    qtyNum <= 0 ? "Sem estoque" : qtyNum <= minNum ? "Estoque baixo" : "Em estoque";
+  const stockStatusClass =
+    qtyNum <= 0
+      ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+      : qtyNum <= minNum
+        ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300"
+        : "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300";
+  const stockDotClass =
+    qtyNum <= 0 ? "bg-rose-500" : qtyNum <= minNum ? "bg-amber-500" : "bg-emerald-500";
+
   return (
     <div className="space-y-6" data-testid="product-detail-page">
-      <ErpDetailLayout
+      <ProductDetailShell
         title={product.name}
         eyebrow={`Catálogo • SKU: ${product.sku}`}
         onBack={onBack}
@@ -309,8 +383,18 @@ export function ProductDetailView({
               variant={product.active ? "active" : "inactive"}
               label={product.active ? "Ativo" : "Inativo"}
             />
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${stockStatusClass}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${stockDotClass}`} aria-hidden="true" />
+              {stockStatusLabel}
+            </span>
             {canWrite && onEdit && (
-              <Button size="sm" variant="outline" onClick={() => onEdit(product)} data-testid="edit-product-button">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onEdit(product)}
+                data-testid="edit-product-button"
+                className="rounded-xl border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
                 <Edit className="mr-1.5 h-3.5 w-3.5" />
                 Editar produto
               </Button>
@@ -319,7 +403,7 @@ export function ProductDetailView({
               <Button
                 size="sm"
                 variant="outline"
-                className="text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 border-rose-200 dark:border-rose-900/40"
+                className="rounded-xl border-rose-200 bg-white text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
                 onClick={() => onDelete(product)}
                 data-testid="delete-product-button"
               >
@@ -331,20 +415,32 @@ export function ProductDetailView({
         }
         tabs={
           <Tabs value={currentTab} onValueChange={(val) => onTabChange(val as typeof currentTab)}>
-            <TabsList className="bg-slate-100 p-1 border border-slate-200">
-              <TabsTrigger value="general" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">
+            <TabsList className="h-auto flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900/90">
+              <TabsTrigger
+                value="general"
+                className="rounded-lg text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs dark:text-slate-400 dark:data-[state=active]:bg-[#0B1120] dark:data-[state=active]:text-slate-100"
+              >
                 <Info className="mr-1.5 h-4 w-4" />
                 Geral
               </TabsTrigger>
-              <TabsTrigger value="variants" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">
+              <TabsTrigger
+                value="variants"
+                className="rounded-lg text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs dark:text-slate-400 dark:data-[state=active]:bg-[#0B1120] dark:data-[state=active]:text-slate-100"
+              >
                 <Layers className="mr-1.5 h-4 w-4" />
                 Variantes ({product.variants?.length ?? 0})
               </TabsTrigger>
-              <TabsTrigger value="suppliers" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">
+              <TabsTrigger
+                value="suppliers"
+                className="rounded-lg text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs dark:text-slate-400 dark:data-[state=active]:bg-[#0B1120] dark:data-[state=active]:text-slate-100"
+              >
                 <Truck className="mr-1.5 h-4 w-4" />
                 Fornecedores
               </TabsTrigger>
-              <TabsTrigger value="history" className="data-[state=active]:bg-white data-[state=active]:shadow-sm">
+              <TabsTrigger
+                value="history"
+                className="rounded-lg text-slate-600 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs dark:text-slate-400 dark:data-[state=active]:bg-[#0B1120] dark:data-[state=active]:text-slate-100"
+              >
                 <History className="mr-1.5 h-4 w-4" />
                 Histórico
               </TabsTrigger>
@@ -357,50 +453,58 @@ export function ProductDetailView({
           <div className="space-y-6" data-testid="tab-general-content">
             {/* Informações Comerciais Principais */}
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between text-slate-500">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-5 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                   <span className="text-xs font-semibold uppercase tracking-wider">Preço de Venda</span>
-                  <DollarSign className="h-4 w-4 text-emerald-600" />
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
+                    <DollarSign className="h-4 w-4" />
+                  </span>
                 </div>
-                <p className="mt-2 text-2xl font-bold text-slate-900" data-testid="field-sale-price">
+                <p className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100" data-testid="field-sale-price">
                   {formatMoneyCents(product.salePriceCents)}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   {marginPercent ? `Margem estimada: +${marginPercent}%` : "Margem não calculável"}
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between text-slate-500">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-5 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                   <span className="text-xs font-semibold uppercase tracking-wider">Preço de Custo</span>
-                  <DollarSign className="h-4 w-4 text-slate-400" />
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                    <DollarSign className="h-4 w-4" />
+                  </span>
                 </div>
-                <p className="mt-2 text-2xl font-bold text-slate-900" data-testid="field-cost-price">
+                <p className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100" data-testid="field-cost-price">
                   {formatMoneyCents(product.costPriceCents)}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">Base para apuração de lucro</p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Base para apuração de lucro</p>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between text-slate-500">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-5 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                   <span className="text-xs font-semibold uppercase tracking-wider">Saldo em Estoque</span>
-                  <Boxes className="h-4 w-4 text-blue-600" />
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                    <Boxes className="h-4 w-4" />
+                  </span>
                 </div>
-                <p className="mt-2 text-2xl font-bold text-slate-900" data-testid="field-quantity">
+                <p className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100" data-testid="field-quantity">
                   {formatQuantityString(product.quantity)}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">Unidade: {unitLabels[product.unit] || product.unit}</p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Unidade: {unitLabels[product.unit] || product.unit}</p>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between text-slate-500">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-5 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
                   <span className="text-xs font-semibold uppercase tracking-wider">Estoque Mínimo</span>
-                  <ShieldAlert className="h-4 w-4 text-amber-500" />
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+                    <ShieldAlert className="h-4 w-4" />
+                  </span>
                 </div>
-                <p className="mt-2 text-2xl font-bold text-slate-900" data-testid="field-minimum-stock">
+                <p className="mt-2.5 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100" data-testid="field-minimum-stock">
                   {formatQuantityString(product.minimumStock)}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">Gatilho para alerta de reposição</p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Gatilho para alerta de reposição</p>
               </div>
             </div>
 
@@ -414,32 +518,32 @@ export function ProductDetailView({
 
             {/* Identificação e Taxonomia */}
             <div className="grid gap-6 lg:grid-cols-2">
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2 border-b pb-3">
-                  <Tag className="h-4 w-4 text-slate-500" />
+              <section className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-6 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+                <h2 className="flex items-center gap-2 border-b border-slate-200 pb-3 text-base font-bold text-slate-900 dark:border-slate-800 dark:text-slate-100">
+                  <Tag className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                   Identificação do Produto
                 </h2>
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">SKU Raiz</dt>
-                    <dd className="mt-1 font-mono font-semibold text-slate-900" data-testid="field-sku">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">SKU Raiz</dt>
+                    <dd className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100" data-testid="field-sku">
                       {product.sku}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">Código de Barras (EAN/GTIN)</dt>
-                    <dd className="mt-1 font-mono font-semibold text-slate-900" data-testid="field-barcode">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Código de Barras (EAN/GTIN)</dt>
+                    <dd className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100" data-testid="field-barcode">
                       {formatBarcodeDisplay(product.barcode)}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">Unidade de Medida</dt>
-                    <dd className="mt-1 text-slate-900" data-testid="field-unit">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Unidade de Medida</dt>
+                    <dd className="mt-1 text-slate-900 dark:text-slate-100" data-testid="field-unit">
                       {unitLabels[product.unit] || product.unit}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">Status no Catálogo</dt>
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Status no Catálogo</dt>
                     <dd className="mt-1" data-testid="field-status">
                       <ErpStatusBadge
                         variant={product.active ? "active" : "inactive"}
@@ -448,89 +552,89 @@ export function ProductDetailView({
                     </dd>
                   </div>
                   <div className="sm:col-span-2">
-                    <dt className="text-xs font-medium text-slate-500">Descrição Comercial</dt>
-                    <dd className="mt-1 text-slate-700 whitespace-pre-line" data-testid="field-description">
-                      {product.description || <span className="text-slate-400 italic">Nenhuma descrição informada.</span>}
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Descrição Comercial</dt>
+                    <dd className="mt-1 whitespace-pre-line text-slate-700 dark:text-slate-300" data-testid="field-description">
+                      {product.description || <span className="italic text-slate-400 dark:text-slate-500">Nenhuma descrição informada.</span>}
                     </dd>
                   </div>
                 </dl>
               </section>
 
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2 border-b pb-3">
-                  <Building2 className="h-4 w-4 text-slate-500" />
+              <section className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-6 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+                <h2 className="flex items-center gap-2 border-b border-slate-200 pb-3 text-base font-bold text-slate-900 dark:border-slate-800 dark:text-slate-100">
+                  <Building2 className="h-4 w-4 text-slate-500 dark:text-slate-400" />
                   Taxonomia e Relacionamentos
                 </h2>
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">Categoria</dt>
-                    <dd className="mt-1 text-slate-900 font-medium" data-testid="field-category">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Categoria</dt>
+                    <dd className="mt-1 font-medium text-slate-900 dark:text-slate-100" data-testid="field-category">
                       {product.categoryRelational ? (
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-blue-900 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-semibold text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
                           {product.categoryRelational.name}
                           {product.categoryRelational.slug && (
-                            <span className="text-xs font-normal text-blue-700 font-mono">
+                            <span className="font-mono text-xs font-normal text-blue-700 dark:text-blue-400">
                               ({product.categoryRelational.slug})
                             </span>
                           )}
                         </span>
                       ) : product.category ? (
-                        <span className="text-slate-800">
-                          {product.category} <span className="text-xs text-slate-400">(legada)</span>
+                        <span className="text-slate-800 dark:text-slate-200">
+                          {product.category} <span className="text-xs text-slate-400 dark:text-slate-500">(legada)</span>
                         </span>
                       ) : (
-                        <span className="text-slate-400 font-normal">Nenhuma categoria vinculada</span>
+                        <span className="font-normal text-slate-400 dark:text-slate-500">Nenhuma categoria vinculada</span>
                       )}
                     </dd>
                   </div>
 
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">Marca</dt>
-                    <dd className="mt-1 text-slate-900 font-medium" data-testid="field-brand">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Marca</dt>
+                    <dd className="mt-1 font-medium text-slate-900 dark:text-slate-100" data-testid="field-brand">
                       {product.brand ? (
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
                           {product.brand.name}
                           {product.brand.slug && (
-                            <span className="text-xs font-normal text-slate-500 font-mono">
+                            <span className="font-mono text-xs font-normal text-slate-500 dark:text-slate-400">
                               ({product.brand.slug})
                             </span>
                           )}
                         </span>
                       ) : (
-                        <span className="text-slate-400 font-normal">Nenhuma marca vinculada</span>
+                        <span className="font-normal text-slate-400 dark:text-slate-500">Nenhuma marca vinculada</span>
                       )}
                     </dd>
                   </div>
 
                   <div className="sm:col-span-2">
-                    <dt className="text-xs font-medium text-slate-500">Fornecedor Preferencial</dt>
-                    <dd className="mt-1 text-slate-900" data-testid="field-preferred-supplier">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Fornecedor Preferencial</dt>
+                    <dd className="mt-1 text-slate-900 dark:text-slate-100" data-testid="field-preferred-supplier">
                       {product.preferredSupplier ? (
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
                             {product.preferredSupplier.supplierLegalName}
                           </span>
-                          <span className="rounded-full bg-emerald-100 text-emerald-800 text-xs px-2 py-0.5 font-semibold inline-flex items-center gap-1">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
                             <CheckCircle2 className="h-3 w-3" />
                             Preferencial
                           </span>
                         </div>
                       ) : (
-                        <span className="text-slate-400">Nenhum fornecedor preferencial definido</span>
+                        <span className="text-slate-400 dark:text-slate-500">Nenhum fornecedor preferencial definido</span>
                       )}
                     </dd>
                   </div>
 
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">Data de Cadastro</dt>
-                    <dd className="mt-1 text-slate-600" data-testid="field-created-at">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Data de Cadastro</dt>
+                    <dd className="mt-1 text-slate-600 dark:text-slate-300" data-testid="field-created-at">
                       {formatDateTime(product.createdAt) || "—"}
                     </dd>
                   </div>
 
                   <div>
-                    <dt className="text-xs font-medium text-slate-500">Última Atualização</dt>
-                    <dd className="mt-1 text-slate-600" data-testid="field-updated-at">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Última Atualização</dt>
+                    <dd className="mt-1 text-slate-600 dark:text-slate-300" data-testid="field-updated-at">
                       {formatDateTime(product.updatedAt) || "—"}
                     </dd>
                   </div>
@@ -546,8 +650,8 @@ export function ProductDetailView({
             {/* Barra de Ações de Variantes */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-slate-900">Variantes do Produto</h2>
-                <p className="text-xs text-slate-500">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Variantes do Produto</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
                   Gerencie as variações comerciais (tamanhos, cores, voltagens) com SKUs e preços próprios.
                 </p>
               </div>
@@ -556,7 +660,7 @@ export function ProductDetailView({
                   size="sm"
                   onClick={onAddVariant}
                   data-testid="add-variant-btn"
-                  className="bg-blue-600 hover:bg-blue-700 text-white"
+                  className="rounded-xl bg-blue-600 text-white hover:bg-blue-500"
                 >
                   <Plus className="mr-1.5 h-4 w-4" />
                   Nova variante
@@ -567,7 +671,7 @@ export function ProductDetailView({
             {variantActionMessage && (
               <p
                 role="status"
-                className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800"
+                className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
                 data-testid="variant-action-message"
               >
                 {variantActionMessage}
@@ -577,7 +681,7 @@ export function ProductDetailView({
             {variantActionError && (
               <p
                 role="alert"
-                className="rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-800"
+                className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
                 data-testid="variant-action-error"
               >
                 {sanitizeErrorMessage(variantActionError)}
@@ -595,9 +699,9 @@ export function ProductDetailView({
                 }
               />
             ) : (
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
                 <table className="w-full text-left text-sm" data-testid="variants-table">
-                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                  <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
                     <tr>
                       <th className="p-3.5">Nome / Variação</th>
                       <th className="p-3.5">SKU da Variante</th>
@@ -611,31 +715,31 @@ export function ProductDetailView({
                       )}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {product.variants.map((v) => {
                       const attrSummary =
                         v.attributes?.map((a) => `${a.typeName}: ${a.valueName}`).join(", ") || "";
                       return (
-                        <tr key={v.publicId} className="hover:bg-slate-50/80 transition-colors" data-testid="variant-row">
-                          <td className="p-3.5 font-medium text-slate-900">
+                        <tr key={v.publicId} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50" data-testid="variant-row">
+                          <td className="p-3.5 font-medium text-slate-900 dark:text-slate-100">
                             <div>
                               <span>{v.name || "Variante"}</span>
                               {attrSummary && (
-                                <p className="text-xs text-slate-500 font-normal mt-0.5">{attrSummary}</p>
+                                <p className="mt-0.5 text-xs font-normal text-slate-500 dark:text-slate-400">{attrSummary}</p>
                               )}
                             </div>
                           </td>
-                          <td className="p-3.5 font-mono text-slate-800 font-semibold">{v.sku}</td>
-                          <td className="p-3.5 font-mono text-slate-700">
+                          <td className="p-3.5 font-mono font-semibold text-slate-800 dark:text-slate-200">{v.sku}</td>
+                          <td className="p-3.5 font-mono text-slate-700 dark:text-slate-300">
                             {formatBarcodeDisplay(v.barcode)}
                           </td>
-                          <td className="p-3.5 text-right font-semibold text-slate-900">
+                          <td className="p-3.5 text-right font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                             {formatMoneyCents(v.effectivePriceCents)}
                           </td>
-                          <td className="p-3.5 text-right text-slate-700">
+                          <td className="p-3.5 text-right tabular-nums text-slate-700 dark:text-slate-300">
                             {formatMoneyCents(v.costPriceCents)}
                           </td>
-                          <td className="p-3.5 text-right font-semibold tabular-nums text-slate-900" data-testid={`variant-stock-${v.publicId}`}>
+                          <td className="p-3.5 text-right font-semibold tabular-nums text-slate-900 dark:text-slate-100" data-testid={`variant-stock-${v.publicId}`}>
                             {formatQuantityString(v.quantity)}
                           </td>
                           <td className="p-3.5 text-center">
@@ -645,13 +749,13 @@ export function ProductDetailView({
                             />
                           </td>
                           {canWrite && (onEditVariant || onAdjustVariantStock || onToggleVariantActive || onDeleteVariant) && (
-                            <td className="p-3.5 text-right whitespace-nowrap">
+                            <td className="whitespace-nowrap p-3.5 text-right">
                               <div className="flex items-center justify-end gap-1.5">
                                 {onEditVariant && (
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    className="h-8 px-2.5 text-xs"
+                                    className="h-8 rounded-lg border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                                     data-testid={`edit-variant-btn-${v.publicId}`}
                                     onClick={() => onEditVariant(v)}
                                     disabled={variantActionPending}
@@ -663,7 +767,7 @@ export function ProductDetailView({
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    className="h-8 px-2.5 text-xs"
+                                    className="h-8 rounded-lg border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                                     data-testid={`adjust-variant-stock-btn-${v.publicId}`}
                                     onClick={() => onAdjustVariantStock(v)}
                                     disabled={variantActionPending}
@@ -675,7 +779,7 @@ export function ProductDetailView({
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    className="h-8 px-2.5 text-xs"
+                                    className="h-8 rounded-lg border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                                     data-testid={`toggle-variant-active-btn-${v.publicId}`}
                                     onClick={() => onToggleVariantActive(v)}
                                     disabled={variantActionPending}
@@ -687,7 +791,7 @@ export function ProductDetailView({
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    className="h-8 px-2.5 text-xs text-red-600 hover:bg-red-50 hover:text-red-700 border-red-200"
+                                    className="h-8 rounded-lg border-rose-200 bg-white px-2.5 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
                                     data-testid={`delete-variant-btn-${v.publicId}`}
                                     onClick={() => onDeleteVariant(v)}
                                     disabled={variantActionPending}
@@ -712,9 +816,9 @@ export function ProductDetailView({
         {currentTab === "suppliers" && (
           <div className="space-y-4" data-testid="tab-suppliers-content">
             {suppliersState?.isLoading ? (
-              <div className="flex flex-col items-center justify-center p-8 text-center" data-testid="suppliers-loading">
-                <Clock className="h-6 w-6 animate-spin text-blue-600 mb-2" />
-                <p className="text-sm text-slate-500">Carregando fornecedores associados...</p>
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-8 text-center dark:border-slate-800 dark:bg-[#0B1120]" data-testid="suppliers-loading">
+                <Clock className="mb-2 h-6 w-6 animate-spin text-blue-600 dark:text-blue-400" />
+                <p className="text-sm text-slate-500 dark:text-slate-400">Carregando fornecedores associados...</p>
               </div>
             ) : suppliersState?.error ? (
               <ErpEmptyState
@@ -727,9 +831,9 @@ export function ProductDetailView({
                 description="Associe fornecedores para registrar referências de compras, custos praticados e fornecedor preferencial."
               />
             ) : (
-              <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
                 <table className="w-full text-left text-sm" data-testid="suppliers-table">
-                  <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                  <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
                     <tr>
                       <th className="p-3.5">Fornecedor</th>
                       <th className="p-3.5">Código no Fornecedor</th>
@@ -738,27 +842,27 @@ export function ProductDetailView({
                       <th className="p-3.5 text-center">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {suppliersState.items.map((s) => (
-                      <tr key={s.publicId} className="hover:bg-slate-50/80 transition-colors" data-testid="supplier-row">
+                      <tr key={s.publicId} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/50" data-testid="supplier-row">
                         <td className="p-3.5">
-                          <p className="font-semibold text-slate-900">{s.supplierLegalName}</p>
+                          <p className="font-semibold text-slate-900 dark:text-slate-100">{s.supplierLegalName}</p>
                           {s.supplierTradeName && (
-                            <p className="text-xs text-slate-500">{s.supplierTradeName}</p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">{s.supplierTradeName}</p>
                           )}
                         </td>
-                        <td className="p-3.5 font-mono text-slate-700">{s.supplierProductCode || "—"}</td>
-                        <td className="p-3.5 text-right font-medium text-slate-900">
+                        <td className="p-3.5 font-mono text-slate-700 dark:text-slate-300">{s.supplierProductCode || "—"}</td>
+                        <td className="p-3.5 text-right font-medium tabular-nums text-slate-900 dark:text-slate-100">
                           {s.costPriceCents !== null ? formatMoneyCents(s.costPriceCents) : "—"}
                         </td>
                         <td className="p-3.5 text-center">
                           {s.isPreferred ? (
-                            <span className="rounded-full bg-emerald-100 text-emerald-800 text-xs px-2.5 py-1 font-semibold inline-flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
                               <CheckCircle2 className="h-3 w-3" />
                               Preferencial
                             </span>
                           ) : (
-                            <span className="text-slate-400">—</span>
+                            <span className="text-slate-400 dark:text-slate-500">—</span>
                           )}
                         </td>
                         <td className="p-3.5 text-center">
@@ -780,9 +884,9 @@ export function ProductDetailView({
         {currentTab === "history" && (
           <div className="space-y-4" data-testid="tab-history-content">
             {historyState?.isLoading ? (
-              <div className="flex flex-col items-center justify-center p-8 text-center" data-testid="history-loading">
-                <Clock className="h-6 w-6 animate-spin text-blue-600 mb-2" />
-                <p className="text-sm text-slate-500">Carregando histórico de alterações...</p>
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-8 text-center dark:border-slate-800 dark:bg-[#0B1120]" data-testid="history-loading">
+                <Clock className="mb-2 h-6 w-6 animate-spin text-blue-600 dark:text-blue-400" />
+                <p className="text-sm text-slate-500 dark:text-slate-400">Carregando histórico de alterações...</p>
               </div>
             ) : historyState?.error ? (
               <ErpEmptyState
@@ -801,37 +905,37 @@ export function ProductDetailView({
                   return (
                     <article
                       key={log.publicId}
-                      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
+                      className="space-y-3 rounded-2xl border border-slate-200/90 bg-white p-4 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100"
                       data-testid="audit-log-item"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
                         <div className="flex items-center gap-2">
-                          <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-800">
+                          <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
                             {actionLabels[log.action] || log.action}
                           </span>
-                          <span className="text-xs text-slate-500 flex items-center gap-1">
-                            <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                          <span className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                            <Calendar className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
                             {formatDateTime(log.createdAt)}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                          <User className="h-3.5 w-3.5 text-slate-400" />
-                          <span className="font-semibold text-slate-800" data-testid="actor-name">
+                        <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+                          <User className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
+                          <span className="font-semibold text-slate-800 dark:text-slate-200" data-testid="actor-name">
                             {log.actor?.name || "Operador do Sistema"}
                           </span>
                           {log.actor?.role && (
-                            <span className="text-slate-400">({log.actor.role})</span>
+                            <span className="text-slate-400 dark:text-slate-500">({log.actor.role})</span>
                           )}
                         </div>
                       </div>
 
-                      <p className="text-sm text-slate-800 font-medium">
+                      <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
                         {log.summary || actionLabels[log.action] || log.action}
                       </p>
 
                       {changeEntries.length > 0 && (
-                        <div className="rounded-xl bg-slate-50 p-3 border border-slate-100" data-testid="audit-diff-box">
-                          <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                        <div className="rounded-xl border border-slate-200/80 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70" data-testid="audit-diff-box">
+                          <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                             Modificações Registradas
                           </p>
                           <div className="grid gap-1.5 text-xs">
@@ -846,14 +950,14 @@ export function ProductDetailView({
                                   : diff;
                               return (
                                 <div key={field} className="flex flex-wrap items-baseline gap-2">
-                                  <span className="font-semibold text-slate-700 min-w-[120px]">
+                                  <span className="min-w-[120px] font-semibold text-slate-700 dark:text-slate-300">
                                     {fieldLabels[field] || field}:
                                   </span>
-                                  <span className="text-slate-500 line-through">
+                                  <span className="text-slate-500 line-through dark:text-slate-400">
                                     {formatAuditValue(field, before)}
                                   </span>
-                                  <span className="text-slate-400">→</span>
-                                  <span className="font-semibold text-emerald-700">
+                                  <span className="text-slate-400 dark:text-slate-500">→</span>
+                                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                                     {formatAuditValue(field, after)}
                                   </span>
                                 </div>
@@ -869,7 +973,7 @@ export function ProductDetailView({
             )}
           </div>
         )}
-      </ErpDetailLayout>
+      </ProductDetailShell>
     </div>
   );
 }
@@ -1147,15 +1251,15 @@ export function ProductImageGallerySection({
 
   return (
     <section
-      className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+      className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-6 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100"
       data-testid="product-images-section"
     >
-      <div className="flex items-center justify-between border-b pb-3">
-        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-          <ImageIcon className="h-4 w-4 text-slate-500" />
+      <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+        <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
+          <ImageIcon className="h-4 w-4 text-slate-500 dark:text-slate-400" />
           Imagens do Produto
         </h2>
-        <span className="text-xs text-slate-500 font-medium">
+        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
           {items.length === 0
             ? "Nenhuma imagem cadastrada"
             : items.length === 1
@@ -1165,13 +1269,13 @@ export function ProductImageGallerySection({
       </div>
 
       {feedbackSuccess && (
-        <p className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5 text-xs text-emerald-800" role="status">
+        <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300" role="status">
           {feedbackSuccess}
         </p>
       )}
 
       {feedbackError && (
-        <p className="rounded-lg bg-red-50 border border-red-200 p-2.5 text-xs text-red-800" role="alert">
+        <p className="rounded-xl border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300" role="alert">
           {feedbackError}
         </p>
       )}
@@ -1179,21 +1283,21 @@ export function ProductImageGallerySection({
       {/* ÁREA PRINCIPAL DA GALERIA */}
       <div className="space-y-4">
         {/* GRANDE VISUALIZADOR DA FOTO SELECIONADA */}
-        <div className="relative w-full max-w-2xl mx-auto aspect-[16/10] sm:aspect-[16/9] rounded-2xl border border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center group shadow-inner">
+        <div className="group relative mx-auto flex aspect-[16/10] w-full max-w-2xl items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-inner sm:aspect-[16/9] dark:border-slate-800 dark:bg-slate-900/70">
           {activeItem ? (
             <>
               <img
                 src={productMediaUrl(`/api/products/${productPublicId}/images/${activeItem.mediaId}?v=${timestamp}`)}
                 crossOrigin="use-credentials"
                 alt={`${productName} — Imagem`}
-                className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-[1.02] cursor-pointer"
+                className="h-full w-full cursor-pointer object-contain p-3 transition-transform duration-300 group-hover:scale-[1.02]"
                 onClick={() => setZoomOpen(true)}
                 data-testid="main-product-image"
               />
               <button
                 type="button"
                 onClick={() => setZoomOpen(true)}
-                className="absolute bottom-3 right-3 p-2 rounded-xl bg-slate-900/70 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-slate-900 shadow-md"
+                className="absolute right-3 bottom-3 rounded-xl bg-slate-900/75 p-2 text-white opacity-0 shadow-md transition-opacity hover:bg-slate-900 group-hover:opacity-100"
                 title="Ampliar imagem"
                 data-testid="zoom-product-image-btn"
               >
@@ -1201,7 +1305,7 @@ export function ProductImageGallerySection({
               </button>
               {activeItem.isPrimary && (
                 <div
-                  className="absolute top-3 left-3 bg-blue-600 text-white text-xs font-bold px-3 py-1 rounded-full shadow-sm flex items-center gap-1.5"
+                  className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white shadow-sm"
                   data-testid="badge-primary-image"
                 >
                   <span>★ Foto Principal</span>
@@ -1214,7 +1318,7 @@ export function ProductImageGallerySection({
                 src={productMediaUrl(`/api/products/${productPublicId}/image?v=${timestamp}`)}
                 crossOrigin="use-credentials"
                 alt={`${productName} — Imagem Principal`}
-                className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-[1.02] cursor-pointer"
+                className="h-full w-full cursor-pointer object-contain p-3 transition-transform duration-300 group-hover:scale-[1.02]"
                 onClick={() => setZoomOpen(true)}
                 onError={() => setHasImage(false)}
                 data-testid="main-product-image"
@@ -1222,24 +1326,24 @@ export function ProductImageGallerySection({
               <button
                 type="button"
                 onClick={() => setZoomOpen(true)}
-                className="absolute bottom-3 right-3 p-2 rounded-xl bg-slate-900/70 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-slate-900 shadow-md"
+                className="absolute right-3 bottom-3 rounded-xl bg-slate-900/75 p-2 text-white opacity-0 shadow-md transition-opacity hover:bg-slate-900 group-hover:opacity-100"
                 title="Ampliar imagem"
                 data-testid="zoom-product-image-btn"
               >
                 <Maximize2 className="h-4 w-4" />
               </button>
               <div
-                className="absolute top-3 left-3 bg-blue-600 text-white text-xs font-bold px-3 py-1 rounded-full shadow-sm flex items-center gap-1.5"
+                className="absolute top-3 left-3 flex items-center gap-1.5 rounded-full bg-blue-600 px-3 py-1 text-xs font-bold text-white shadow-sm"
                 data-testid="badge-primary-image"
               >
                 <span>★ Foto Principal</span>
               </div>
             </>
           ) : (
-            <div className="flex flex-col items-center justify-center text-slate-400 p-6 text-center">
-              <ImageIcon className="h-14 w-14 stroke-1 mb-2 text-slate-300" />
-              <p className="text-sm font-semibold text-slate-600">Nenhuma imagem cadastrada</p>
-              <p className="text-xs text-slate-400 mt-1 max-w-xs">
+            <div className="flex flex-col items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500">
+              <ImageIcon className="mb-2 h-14 w-14 stroke-1 text-slate-300 dark:text-slate-600" />
+              <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">Nenhuma imagem cadastrada</p>
+              <p className="mt-1 max-w-xs text-xs text-slate-400 dark:text-slate-500">
                 Adicione fotos do produto para enriquecer o catálogo e facilitar as vendas.
               </p>
             </div>
@@ -1247,7 +1351,7 @@ export function ProductImageGallerySection({
         </div>
 
         {/* BARRA DE AÇÕES PARA A IMAGEM SELECIONADA */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
           <div className="flex items-center gap-2">
             {canWrite && (
               <>
@@ -1261,12 +1365,12 @@ export function ProductImageGallerySection({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-8 text-xs font-medium"
+                  className="h-8 rounded-lg border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   onClick={() => addInputRef.current?.click()}
                   disabled={actionPending}
                   data-testid="upload-product-image-btn"
                 >
-                  <Plus className="h-3.5 w-3.5 mr-1" />
+                  <Plus className="mr-1 h-3.5 w-3.5" />
                   Adicionar foto
                 </Button>
 
@@ -1282,13 +1386,13 @@ export function ProductImageGallerySection({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-8 text-xs font-medium"
+                      className="h-8 rounded-lg border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                       onClick={() => replaceInputRef.current?.click()}
                       disabled={actionPending}
                       data-testid="replace-primary-image-btn"
                       title="Substituir foto principal por um novo arquivo"
                     >
-                      <Upload className="h-3.5 w-3.5 mr-1" />
+                      <Upload className="mr-1 h-3.5 w-3.5" />
                       Substituir foto principal
                     </Button>
                   </>
@@ -1302,7 +1406,7 @@ export function ProductImageGallerySection({
               <Button
                 size="sm"
                 variant="default"
-                className="h-8 text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white"
+                className="h-8 rounded-lg bg-blue-600 text-xs font-medium text-white hover:bg-blue-500"
                 onClick={handleSetPrimary}
                 disabled={actionPending}
                 data-testid="btn-set-primary-media"
@@ -1315,13 +1419,13 @@ export function ProductImageGallerySection({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-8 text-xs text-red-600 hover:text-red-700 hover:bg-red-50"
+                className="h-8 rounded-lg border-rose-200 bg-white text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:border-rose-500/30 dark:bg-slate-900 dark:text-rose-400 dark:hover:bg-rose-950/40"
                 onClick={handleDeleteActive}
                 disabled={actionPending}
                 title="Remover imagem selecionada"
                 data-testid="btn-delete-media"
               >
-                <Trash2 className="h-3.5 w-3.5 mr-1" />
+                <Trash2 className="mr-1 h-3.5 w-3.5" />
                 Remover imagem
               </Button>
             )}
@@ -1329,12 +1433,12 @@ export function ProductImageGallerySection({
         </div>
 
         {/* FAIXA DE MINIATURAS (THUMBNAILS STRIP) */}
-        <div className="space-y-2 pt-2 border-t">
+        <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
               Galeria de Imagens
             </span>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
               Clique em uma miniatura para visualizá-la ou gerenciá-la
             </span>
           </div>
@@ -1348,10 +1452,10 @@ export function ProductImageGallerySection({
                     key={it.mediaId}
                     type="button"
                     onClick={() => setSelectedMediaId(it.mediaId)}
-                    className={`relative h-20 w-20 rounded-xl overflow-hidden border-2 transition-all group bg-slate-50 flex items-center justify-center ${
+                    className={`group relative flex h-20 w-20 cursor-pointer items-center justify-center overflow-hidden rounded-xl border-2 bg-slate-50 transition-all dark:bg-slate-900 ${
                       isSelected
-                        ? "border-blue-600 ring-2 ring-blue-600/30 shadow-md scale-105"
-                        : "border-slate-200 hover:border-slate-400 opacity-80 hover:opacity-100"
+                        ? "scale-105 border-blue-600 shadow-md ring-2 ring-blue-600/30"
+                        : "border-slate-200 opacity-85 hover:border-slate-400 hover:opacity-100 dark:border-slate-700 dark:hover:border-slate-500"
                     }`}
                     data-testid={it.isPrimary ? "gallery-thumb-primary" : `gallery-thumb-${it.mediaId}`}
                     title={it.isPrimary ? "Foto Principal" : `Foto ${idx + 1}`}
@@ -1363,7 +1467,7 @@ export function ProductImageGallerySection({
                       className="h-full w-full object-cover"
                     />
                     {it.isPrimary && (
-                      <span className="absolute bottom-0 inset-x-0 bg-blue-600 text-[9px] font-bold text-white text-center py-0.5 uppercase tracking-wider">
+                      <span className="absolute inset-x-0 bottom-0 bg-blue-600 py-0.5 text-center text-[9px] font-bold uppercase tracking-wider text-white">
                         Principal
                       </span>
                     )}
@@ -1373,7 +1477,7 @@ export function ProductImageGallerySection({
             ) : hasImage ? (
               <button
                 type="button"
-                className="relative h-20 w-20 rounded-xl overflow-hidden border-2 border-blue-600 ring-2 ring-blue-600/30 shadow-md scale-105 bg-slate-50 flex items-center justify-center"
+                className="relative flex h-20 w-20 scale-105 items-center justify-center overflow-hidden rounded-xl border-2 border-blue-600 bg-slate-50 shadow-md ring-2 ring-blue-600/30 dark:bg-slate-900"
                 data-testid="gallery-thumb-primary"
                 title="Foto Principal"
               >
@@ -1383,7 +1487,7 @@ export function ProductImageGallerySection({
                   alt="Miniatura Principal"
                   className="h-full w-full object-cover"
                 />
-                <span className="absolute bottom-0 inset-x-0 bg-blue-600 text-[9px] font-bold text-white text-center py-0.5 uppercase tracking-wider">
+                <span className="absolute inset-x-0 bottom-0 bg-blue-600 py-0.5 text-center text-[9px] font-bold uppercase tracking-wider text-white">
                   Principal
                 </span>
               </button>
@@ -1394,17 +1498,15 @@ export function ProductImageGallerySection({
                 type="button"
                 onClick={() => addInputRef.current?.click()}
                 disabled={actionPending}
-                className="h-20 w-20 rounded-xl border-2 border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/50 flex flex-col items-center justify-center text-slate-400 hover:text-blue-600 transition-colors disabled:opacity-50"
+                className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 text-slate-500 transition-colors hover:border-blue-500 hover:bg-blue-50/50 hover:text-blue-600 disabled:opacity-50 dark:border-slate-700 dark:text-slate-400 dark:hover:border-blue-400 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
                 data-testid="gallery-add-placeholder"
                 title="Adicionar foto à galeria"
               >
-                <Plus className="h-5 w-5 mb-0.5" />
+                <Plus className="mb-0.5 h-5 w-5" />
                 <span className="text-[10px] font-semibold">+ Adicionar</span>
               </button>
             )}
           </div>
-
-
         </div>
       </div>
 
@@ -1416,19 +1518,24 @@ export function ProductImageGallerySection({
           data-testid="image-zoom-modal"
         >
           <div
-            className="relative max-w-4xl max-h-[90vh] bg-white rounded-2xl p-4 shadow-2xl overflow-hidden"
+            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-3 border-b">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <div className="flex items-center gap-2">
-                <span className="text-sm font-semibold text-slate-900">{productName}</span>
+                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{productName}</span>
                 {activeItem.isPrimary && (
-                  <span className="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                  <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
                     ★ Principal
                   </span>
                 )}
               </div>
-              <Button size="sm" variant="ghost" className="h-8 px-2.5 text-xs font-semibold" onClick={() => setZoomOpen(false)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                onClick={() => setZoomOpen(false)}
+              >
                 ✕ Fechar
               </Button>
             </div>
@@ -1437,7 +1544,7 @@ export function ProductImageGallerySection({
                 src={productMediaUrl(`/api/products/${productPublicId}/images/${activeItem.mediaId}?v=${timestamp}`)}
                 crossOrigin="use-credentials"
                 alt={productName}
-                className="max-h-[75vh] w-auto object-contain rounded-xl"
+                className="max-h-[75vh] w-auto rounded-xl object-contain"
               />
             </div>
           </div>
@@ -1649,41 +1756,54 @@ export function ProductDetailPanel({
       />
 
       <Dialog open={Boolean(stockAdjustment)} onOpenChange={open => !open && setStockAdjustment(null)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl sm:max-w-md dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
           <form onSubmit={submitStockAdjustment}>
             <DialogHeader>
-              <DialogTitle>Ajustar estoque da variante</DialogTitle>
-              <p className="text-sm text-slate-600">
+              <DialogTitle className="text-lg font-bold text-slate-900 dark:text-slate-100">Ajustar estoque da variante</DialogTitle>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
                 {stockAdjustment?.variant.name || stockAdjustment?.variant.sku} · saldo atual {formatQuantityString(stockAdjustment?.variant.quantity)}
               </p>
             </DialogHeader>
             <div className="mt-5 space-y-4">
-              <label className="block text-sm font-semibold text-slate-700">
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
                 Novo saldo
                 <Input
                   autoFocus
                   inputMode="decimal"
-                  className="mt-1"
+                  className="mt-1.5 rounded-xl border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   value={stockAdjustment?.target ?? ""}
                   onChange={event => setStockAdjustment(current => current ? { ...current, target: event.target.value } : current)}
                   aria-describedby="variant-stock-help"
                 />
               </label>
-              <p id="variant-stock-help" className="text-xs leading-5 text-slate-500">
+              <p id="variant-stock-help" className="text-xs leading-5 text-slate-500 dark:text-slate-400">
                 O ajuste cria uma movimentação somente para esta variante; os saldos das demais variantes não são alterados.
               </p>
-              <label className="block text-sm font-semibold text-slate-700">
+              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">
                 Motivo
                 <Input
-                  className="mt-1"
+                  className="mt-1.5 rounded-xl border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   value={stockAdjustment?.reason ?? ""}
                   onChange={event => setStockAdjustment(current => current ? { ...current, reason: event.target.value } : current)}
                 />
               </label>
             </div>
-            <DialogFooter className="mt-6">
-              <Button type="button" variant="outline" onClick={() => setStockAdjustment(null)}>Cancelar</Button>
-              <Button type="submit" disabled={stockMutation.isPending}>{stockMutation.isPending ? "Salvando…" : "Salvar saldo"}</Button>
+            <DialogFooter className="mt-6 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setStockAdjustment(null)}
+                className="rounded-xl border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={stockMutation.isPending}
+                className="rounded-xl bg-blue-600 font-semibold text-white hover:bg-blue-500"
+              >
+                {stockMutation.isPending ? "Salvando…" : "Salvar saldo"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

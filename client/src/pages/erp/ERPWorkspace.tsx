@@ -214,7 +214,7 @@ function Summary({ onNavigate, enabledModules }: { onNavigate: (section: ErpSect
   if (query.error) return <StateMessage title="Não foi possível carregar o resumo." retry={() => void query.refetch()}/>;
   if (!query.data) return null;
   const data = query.data;
-  const metrics = data.metrics as any;
+  const metrics = data.metrics;
 
   const costValue = Number(metrics.costValueCents || 0);
   const saleValue = Number(metrics.saleValueCents || 0);
@@ -527,7 +527,7 @@ function Summary({ onNavigate, enabledModules }: { onNavigate: (section: ErpSect
 
 export function ProductThumbnail({
   product,
-  className = "h-16 w-16",
+  className = "h-12 w-12",
   version = 0,
   style,
   imageStyle,
@@ -543,7 +543,7 @@ export function ProductThumbnail({
   const [failed, setFailed] = React.useState(false);
   const resolvedVersion = version || (product.updatedAt ? new Date(product.updatedAt).getTime() : 0);
   React.useEffect(() => setFailed(false), [product.publicId, product.hasImage, resolvedVersion]);
-  const frame = `${className} shrink-0 overflow-hidden rounded-xl border border-border bg-muted`;
+  const frame = `${className} shrink-0 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-100 to-slate-200/70 dark:from-slate-800/90 dark:to-slate-900`;
   if (!product.hasImage || failed) {
     return (
       <div
@@ -552,7 +552,7 @@ export function ProductThumbnail({
         data-testid="product-image-placeholder"
         aria-label={`Sem foto para ${product.name}`}
       >
-        <ImageIcon className="h-5 w-5 text-slate-400" />
+        <Package className="h-5 w-5 text-slate-400 dark:text-slate-500" aria-hidden="true" />
       </div>
     );
   }
@@ -580,30 +580,27 @@ function StockBadge({ quantity, minimumStock }: { quantity: string; minimumStock
 
   if (isZero) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20">
-        0 un. (Zerado)
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300">
+        <span className="h-1.5 w-1.5 rounded-full bg-rose-500" aria-hidden="true" />
+        Sem estoque
       </span>
     );
   }
   if (isLow) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-        {formatQuantity(quantity)} (Baixo)
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+        Estoque baixo ({formatQuantity(quantity)} un)
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-      {formatQuantity(quantity)}
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+      Em estoque ({formatQuantity(quantity)} un)
     </span>
   );
 }
-
-const deepNavySurfaceStyle: React.CSSProperties = {
-  background: "radial-gradient(100% 140% at 50% 40%, #0d1e38 0%, #081324 45%, #040812 100%)",
-  border: "1px solid rgba(255, 255, 255, 0.18)",
-  boxShadow: "inset 0 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 0 30px rgba(14, 116, 144, 0.04)",
-};
 
 function ProductsGlowPagination({
   page,
@@ -655,19 +652,18 @@ function ProductsGlowPagination({
   return (
     <div
       data-testid="products-glow-pagination"
-      className="relative mt-4 flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl p-4"
-      style={deepNavySurfaceStyle}
+      className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white px-4 py-3.5 text-slate-700 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-300"
     >
-      <span className="text-xs font-medium text-slate-300 tabular-nums">
-        Mostrando <strong className="text-white">{start}–{end}</strong> de <strong className="text-white">{total}</strong> produtos
+      <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+        Mostrando <strong className="font-semibold text-slate-900 dark:text-slate-100">{start}–{end}</strong> de <strong className="font-semibold text-slate-900 dark:text-slate-100">{total}</strong> produtos
       </span>
 
       <div className="flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+        <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
           Itens por página
           <select
             aria-label="Itens por página"
-            className="h-8 rounded-lg border border-slate-800 bg-slate-900 px-2.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            className="h-8 cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
             value={pageSize}
             onChange={e => {
               onPageSizeChange(Number(e.target.value));
@@ -675,7 +671,7 @@ function ProductsGlowPagination({
             }}
           >
             {[10, 20, 50, 100].map(val => (
-              <option key={val} value={val} className="bg-slate-900 text-slate-200">
+              <option key={val} value={val} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
                 {val}
               </option>
             ))}
@@ -689,7 +685,7 @@ function ProductsGlowPagination({
               disabled={page <= 1}
               onClick={() => onPageChange(page - 1)}
               aria-label="Página anterior"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-sm font-semibold"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               ‹
             </button>
@@ -701,16 +697,16 @@ function ProductsGlowPagination({
                   type="button"
                   onClick={() => onPageChange(item)}
                   aria-current={item === page ? "page" : undefined}
-                  className={`flex h-8 min-w-8 px-2 items-center justify-center rounded-lg text-xs font-bold transition-all ${
+                  className={`flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg px-2 text-xs font-semibold transition-all ${
                     item === page
-                      ? "bg-blue-600 text-white shadow-[0_0_12px_rgba(37,99,235,0.45)]"
-                      : "border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   }`}
                 >
                   {item}
                 </button>
               ) : (
-                <span key={idx} className="px-1 text-slate-500">
+                <span key={idx} className="px-1 text-slate-400 dark:text-slate-500">
                   {item}
                 </span>
               )
@@ -721,7 +717,7 @@ function ProductsGlowPagination({
               disabled={page >= totalPages}
               onClick={() => onPageChange(page + 1)}
               aria-label="Próxima página"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-sm font-semibold"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               ›
             </button>
@@ -974,30 +970,30 @@ function Products() {
         }
       }}
     >
-      <DialogContent className="sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-2xl shadow-2xl">
+      <DialogContent className="sm:max-w-md rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-rose-600 dark:text-rose-400 font-bold text-lg">
+          <DialogTitle className="flex items-center gap-2 text-lg font-bold text-rose-600 dark:text-rose-400">
             <AlertCircle className="h-5 w-5" /> Excluir produto definitivamente
           </DialogTitle>
         </DialogHeader>
-        <div className="py-3 text-sm text-slate-600 dark:text-slate-300 space-y-3">
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 space-y-1.5">
-            <p className="font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1.5 text-xs">
+        <div className="space-y-3 py-3 text-sm text-slate-600 dark:text-slate-300">
+          <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50 p-3.5 dark:border-rose-500/30 dark:bg-rose-500/10">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400">
               <AlertCircle className="h-4 w-4 shrink-0" /> O produto será ocultado do catálogo; seu histórico será preservado.
             </p>
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              O produto <strong className="text-slate-900 dark:text-white">&quot;{productToDelete?.name}&quot;</strong> não aparecerá entre produtos ativos ou inativos.
+              O produto <strong className="text-slate-900 dark:text-slate-100">&quot;{productToDelete?.name}&quot;</strong> não aparecerá entre produtos ativos ou inativos.
             </p>
           </div>
 
           {deleteDependencies && (deleteDependencies.salesCount > 0 || deleteDependencies.stockCount > 0) && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-1">
-              <p className="font-semibold text-amber-600 dark:text-amber-400 text-xs flex items-center gap-1">
+            <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
+              <p className="flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
                 <AlertCircle className="h-3.5 w-3.5" /> Registros vinculados detectados
               </p>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
                 Este produto possui{" "}
-                <strong className="text-rose-600 dark:text-rose-400">
+                <strong className="text-rose-700 dark:text-rose-400">
                   {deleteDependencies.salesCount > 0 && `${deleteDependencies.salesCount} vínculo(s) em vendas/pedidos`}
                   {deleteDependencies.salesCount > 0 && deleteDependencies.stockCount > 0 && " e "}
                   {deleteDependencies.stockCount > 0 && `${deleteDependencies.stockCount} em saldo de estoque`}
@@ -1009,12 +1005,12 @@ function Products() {
 
           <div className="space-y-1.5 pt-1">
             <label htmlFor="delete-product-confirm-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Para confirmar, digite <span className="font-bold text-rose-600 dark:text-rose-400 font-mono">EXCLUIR</span> abaixo:
+              Para confirmar, digite <span className="font-mono font-bold text-rose-600 dark:text-rose-400">EXCLUIR</span> abaixo:
             </label>
             <Input
               id="delete-product-confirm-input"
               data-testid="delete-product-confirm-input"
-              className="h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono tracking-wider text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-rose-500"
+              className="h-9 rounded-xl border border-slate-300 bg-white font-mono text-xs tracking-wider text-slate-900 placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-rose-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
               placeholder="Digite EXCLUIR"
               value={deleteConfirmText}
               onChange={e => setDeleteConfirmText(e.target.value)}
@@ -1022,7 +1018,7 @@ function Products() {
             />
           </div>
         </div>
-        <DialogFooter className="flex gap-2 sm:justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+        <DialogFooter className="flex gap-2 border-t border-slate-200 pt-3 sm:justify-end dark:border-slate-800">
           <Button
             variant="outline"
             onClick={() => {
@@ -1032,13 +1028,13 @@ function Products() {
               setDeleteConfirmText("");
             }}
             disabled={deleteMutation.isPending}
-            className="dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="rounded-xl border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             Cancelar
           </Button>
           <Button
             variant="destructive"
-            className="bg-rose-600 hover:bg-rose-700 text-white font-semibold shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            className="rounded-xl bg-rose-600 font-semibold text-white shadow-sm hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
             onClick={handleConfirmDelete}
             disabled={deleteMutation.isPending || deleteConfirmText !== "EXCLUIR"}
             data-testid="confirm-delete-product-button"
@@ -1096,176 +1092,338 @@ function Products() {
     );
   }
 
+  const loadedItems = query.data?.items ?? [];
+  const activeCount = loadedItems.filter(p => p.active).length;
+  const inStockCount = loadedItems.filter(p => Number(p.quantity) > 0).length;
+  const zeroStockCount = loadedItems.filter(p => Number(p.quantity) <= 0).length;
+  const lowStockCount = loadedItems.filter(p => {
+    const qty = Number(p.quantity);
+    const min = Number(p.minimumStock);
+    return qty > 0 && qty <= min;
+  }).length;
+  const criticalStockCount = zeroStockCount + lowStockCount;
+  const potentialStockValueCents = loadedItems.reduce((acc, p) => {
+    const qty = Math.max(0, Number(p.quantity) || 0);
+    return acc + Math.round(qty * p.salePriceCents);
+  }, 0);
+  const potentialCostValueCents = loadedItems.reduce((acc, p) => {
+    const qty = Math.max(0, Number(p.quantity) || 0);
+    return acc + Math.round(qty * p.costPriceCents);
+  }, 0);
+  const hasActiveFilters = Boolean(
+    search.trim() || category || active !== "all" || stock !== "all" || sort !== "name" || direction !== "asc"
+  );
+
+  const handleCriticalKpiClick = () => {
+    if (stock === "low") {
+      setStock("empty");
+    } else if (stock === "empty") {
+      setStock("all");
+    } else {
+      setStock(lowStockCount > 0 ? "low" : "empty");
+    }
+    resetPage();
+  };
+
+  const formatMarginSummary = (costCents: number, saleCents: number) => {
+    if (costCents <= 0 && saleCents <= 0) return null;
+    const marginPct = costCents > 0 ? (((saleCents - costCents) / costCents) * 100).toFixed(0) : null;
+    return {
+      costLabel: money.format(costCents / 100),
+      marginLabel: marginPct !== null ? `${Number(marginPct) >= 0 ? "+" : ""}${marginPct}%` : null,
+      isNegative: saleCents < costCents,
+    };
+  };
+
   return (
     <div className="min-h-full space-y-5 bg-background text-foreground" data-testid="erp-products-page">
-      {/* 1. Cabeçalho e Ação Principal */}
-      <ErpPageHeader
-        title="Produtos"
-        eyebrow="Catálogo"
-        description="Gerencie seu catálogo físico, serviços e preços"
-        actions={
-          canWrite && (
-            <button
-              type="button"
-              onClick={() => {
-                clearPhoto();
-                setForm({ ...emptyProduct });
-              }}
-              className="flex cursor-pointer items-center rounded-xl border border-blue-400/30 bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2 font-medium text-white shadow-md shadow-blue-600/20 transition-all duration-200 hover:from-blue-500 hover:to-indigo-500 hover:shadow-lg hover:shadow-blue-600/30"
-            >
-              <Plus className="w-4 h-4 mr-2" />
-              <span>Novo produto</span>
-            </button>
-          )
-        }
-      />
-
-      {/* 2. Barra Superior de Visualização */}
-      <section aria-label="Visão do catálogo" className="relative mb-6 flex flex-col justify-between gap-4 overflow-hidden rounded-2xl p-5 md:flex-row md:items-center" style={deepNavySurfaceStyle}>
-        <div>
-          <span className="block text-[11px] font-bold tracking-widest uppercase text-sky-400">CATÁLOGO VISUAL</span>
-          <p className="mt-0.5 text-xs text-slate-400">Fotos, preço e disponibilidade reunidos para uma leitura rápida.</p>
+      {/* 1. Cabeçalho Executivo + Seletor de Visualização + CTA Principal */}
+      <header className="flex flex-col gap-4 rounded-2xl border border-slate-200/90 bg-white p-5 text-slate-900 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+        <div className="min-w-0">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
+            <Package className="h-3.5 w-3.5" aria-hidden="true" />
+            ERP • Catálogo
+          </span>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Catálogo de Produtos
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Gerencie seu portfólio, preços, margens e disponibilidade de estoque em um só lugar.
+          </p>
         </div>
-        <div className="flex self-end items-center gap-4 sm:self-auto">
-          <div className="flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-800/90 p-1" role="group" aria-label="Modo de visualização">
+
+        <div className="flex flex-wrap items-center gap-3 self-start sm:self-center">
+          <div
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
+            role="group"
+            aria-label="Modo de visualização"
+          >
             <button
               type="button"
               onClick={() => setViewMode("table")}
               aria-pressed={viewMode === "table"}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition-all ${
+              className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
                 viewMode === "table"
-                  ? "bg-white text-slate-900 font-semibold shadow-sm"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
               }`}
               data-testid="view-mode-table"
             >
-              <LayoutList className="h-4 w-4" />
+              <LayoutList className="h-4 w-4" aria-hidden="true" />
               Lista
             </button>
             <button
               type="button"
               onClick={() => setViewMode("cards")}
               aria-pressed={viewMode === "cards"}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs transition-all ${
+              className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
                 viewMode === "cards"
-                  ? "bg-white text-slate-900 font-semibold shadow-sm"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
               }`}
               data-testid="view-mode-cards"
             >
-              <LayoutGrid className="h-4 w-4" />
-              Catálogo visual
+              <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+              Vitrine
             </button>
           </div>
-          <div className="flex items-baseline text-right">
-            <span className="text-xl font-bold leading-none text-white">{totalProducts}</span>
-            <span className="ml-1 text-xs font-normal text-slate-400">itens</span>
+
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => {
+                clearPhoto();
+                setForm({ ...emptyProduct });
+              }}
+              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Novo Produto</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* 2. Faixa de 4 KPIs Dinâmicos */}
+      <section aria-label="Indicadores do catálogo" className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Total Cadastrado
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+              <Package className="h-4 w-4" aria-hidden="true" />
+            </span>
           </div>
+          <p className="mt-2.5 text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">
+            {totalProducts}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {loadedItems.length > 0 ? `${activeCount} ativo(s) nesta página` : "Nenhum item exibido"}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Em Estoque
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
+              <Boxes className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </div>
+          <p className="mt-2.5 text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">
+            {inStockCount}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Itens com saldo positivo na listagem
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleCriticalKpiClick}
+          className={`group rounded-2xl border p-4 text-left shadow-xs transition-all cursor-pointer ${
+            stock === "low" || stock === "empty"
+              ? "border-amber-400 bg-amber-50/70 ring-2 ring-amber-400/30 dark:border-amber-500/60 dark:bg-amber-500/10"
+              : criticalStockCount > 0
+                ? "border-amber-200/90 bg-white hover:border-amber-400 dark:border-amber-500/30 dark:bg-[#0B1120] dark:hover:border-amber-400/70"
+                : "border-slate-200/90 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#0B1120] dark:hover:border-slate-700"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Estoque Baixo / Zerado
+            </span>
+            <span
+              className={`flex h-8 w-8 items-center justify-center rounded-xl ${
+                zeroStockCount > 0
+                  ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400"
+                  : criticalStockCount > 0
+                    ? "bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
+                    : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+              }`}
+            >
+              <AlertCircle className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </div>
+          <p
+            className={`mt-2.5 text-2xl font-bold tracking-tight tabular-nums ${
+              zeroStockCount > 0
+                ? "text-rose-600 dark:text-rose-400"
+                : criticalStockCount > 0
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-slate-900 dark:text-slate-100"
+            }`}
+          >
+            {criticalStockCount}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {stock === "low"
+              ? "Filtrando: estoque baixo (clique p/ zerados)"
+              : stock === "empty"
+                ? "Filtrando: sem estoque (clique p/ limpar)"
+                : `${lowStockCount} baixo • ${zeroStockCount} zerado — clique p/ filtrar`}
+          </p>
+        </button>
+
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Valor Potencial em Estoque
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400">
+              <DollarSign className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </div>
+          <p className="mt-2.5 text-2xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">
+            {money.format(potentialStockValueCents / 100)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            Custo estimado: {money.format(potentialCostValueCents / 100)}
+          </p>
         </div>
       </section>
 
-      {message && <p role="status" className="rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 p-3 text-xs text-blue-800 dark:text-blue-300">{message}</p>}
+      {message && (
+        <p role="status" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs font-medium text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+          {message}
+        </p>
+      )}
 
-      {/* 3. Barra de Filtros Unificada */}
-      <div className="grid gap-3 rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-xs sm:grid-cols-2 xl:grid-cols-4">
-        <div className="relative sm:col-span-2">
-          <label htmlFor="search-products-input" className="sr-only">Buscar produtos</label>
-          <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-          <Input
-            id="search-products-input"
-            className="h-10 rounded-xl border-border bg-background pl-10 text-xs text-foreground focus-visible:ring-2 focus-visible:ring-blue-500"
-            value={search}
+      {/* 3. Barra de Busca & Filtros Unificada */}
+      <section
+        aria-label="Filtros do catálogo"
+        className="rounded-2xl border border-slate-200/90 bg-white p-4 text-slate-900 shadow-xs dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100"
+      >
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="relative sm:col-span-2 lg:col-span-2">
+            <label htmlFor="search-products-input" className="sr-only">Buscar produtos</label>
+            <Search className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+            <Input
+              id="search-products-input"
+              className="h-10 rounded-xl border-slate-300 bg-white pl-10 text-xs text-slate-900 placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+              value={search}
+              onChange={e => {
+                setSearch(e.target.value);
+                resetPage();
+              }}
+              placeholder="Buscar por nome, SKU ou código de barras..."
+            />
+          </div>
+
+          <select
+            aria-label="Filtrar categoria"
+            className="h-10 cursor-pointer rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium text-slate-900 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+            value={category}
             onChange={e => {
-              setSearch(e.target.value);
+              setCategory(e.target.value);
               resetPage();
             }}
-            placeholder="Buscar por nome, SKU ou código de barras..."
+          >
+            <option value="" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">Todas as categorias</option>
+            {categoriesQuery.data?.items.map(cat => (
+              <option key={cat.publicId} value={cat.name} className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+                {formatCategoryOptionLabel(cat)}
+              </option>
+            ))}
+          </select>
+
+          <Filter
+            label="Filtrar estoque"
+            value={stock}
+            onChange={value => {
+              setStock(value as typeof stock);
+              resetPage();
+            }}
+            options={[
+              ["all", "Todo estoque"],
+              ["empty", "Sem estoque"],
+              ["low", "Estoque baixo"],
+              ["normal", "Estoque normal"],
+            ]}
           />
+
+          <Filter
+            label="Filtrar status"
+            value={active}
+            onChange={value => {
+              setActive(value as typeof active);
+              resetPage();
+            }}
+            options={[
+              ["all", "Todos os status"],
+              ["active", "Ativos"],
+              ["inactive", "Inativos"],
+            ]}
+          />
+
+          <div className="flex items-center gap-2">
+            <Filter
+              label="Ordenar produtos"
+              value={sort}
+              onChange={value => {
+                setSort(value as typeof sort);
+                resetPage();
+              }}
+              options={[
+                ["name", "Nome"],
+                ["sku", "SKU"],
+                ["createdAt", "Cadastro"],
+                ["stock", "Saldo"],
+              ]}
+            />
+            <Filter
+              label="Direção da ordenação"
+              value={direction}
+              onChange={value => {
+                setDirection(value as typeof direction);
+                resetPage();
+              }}
+              options={[
+                ["asc", "A–Z / ↑"],
+                ["desc", "Z–A / ↓"],
+              ]}
+            />
+          </div>
         </div>
 
-        <select
-          aria-label="Filtrar categoria"
-          className="h-10 cursor-pointer rounded-xl border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
-          value={category}
-          onChange={e => {
-            setCategory(e.target.value);
-            resetPage();
-          }}
-        >
-          <option value="" className="bg-background text-foreground">Todas as categorias</option>
-          {categoriesQuery.data?.items.map(cat => (
-            <option key={cat.publicId} value={cat.name} className="bg-background text-foreground">
-              {formatCategoryOptionLabel(cat)}
-            </option>
-          ))}
-        </select>
-
-        <Filter
-          label="Filtrar estoque"
-          value={stock}
-          onChange={value => {
-            setStock(value as typeof stock);
-            resetPage();
-          }}
-          options={[
-            ["all", "Todo estoque"],
-            ["empty", "Saldo zero"],
-            ["low", "Estoque baixo"],
-            ["normal", "Estoque normal"],
-          ]}
-        />
-
-        <Filter
-          label="Filtrar status"
-          value={active}
-          onChange={value => {
-            setActive(value as typeof active);
-            resetPage();
-          }}
-          options={[
-            ["all", "Todos os status"],
-            ["active", "Ativos"],
-            ["inactive", "Inativos"],
-          ]}
-        />
-
-        <Filter
-          label="Ordenar produtos"
-          value={sort}
-          onChange={value => {
-            setSort(value as typeof sort);
-            resetPage();
-          }}
-          options={[
-            ["name", "Nome"],
-            ["sku", "SKU"],
-            ["createdAt", "Cadastro"],
-            ["stock", "Saldo"],
-          ]}
-        />
-
-        <Filter
-          label="Direção da ordenação"
-          value={direction}
-          onChange={value => {
-            setDirection(value as typeof direction);
-            resetPage();
-          }}
-          options={[
-            ["asc", "Crescente"],
-            ["desc", "Decrescente"],
-          ]}
-        />
-
-        <Button
-          variant="outline"
-          onClick={reset}
-          className="flex h-10 items-center justify-center gap-1.5 rounded-xl border-border bg-card text-xs text-card-foreground hover:bg-muted"
-        >
-          <X className="h-3.5 w-3.5 text-slate-400" />
-          Limpar filtros
-        </Button>
-      </div>
+        {hasActiveFilters && (
+          <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800/80">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Filtros aplicados ao catálogo
+            </span>
+            <button
+              type="button"
+              onClick={reset}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <X className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+              Limpar filtros
+            </button>
+          </div>
+        )}
+      </section>
 
       {query.isLoading ? (
         <StateMessage title="Carregando produtos…" />
@@ -1274,17 +1432,18 @@ function Products() {
       ) : query.data?.items.length === 0 ? (
         <StateMessage title={search || category || active !== "all" || stock !== "all" ? "Nenhum produto corresponde aos filtros." : "Nenhum produto cadastrado."} />
       ) : viewMode === "cards" ? (
-        /* 5. Catálogo Visual (Grade de Cards) */
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" data-testid="catalog-visual-grid">
-          {query.data?.items.map(product => (
-            <article
-              key={product.publicId}
-              data-testid="product-catalog-card"
-              onClick={() => setSelectedProductPublicId(product.publicId)}
-              className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-all duration-200 hover:border-blue-400 hover:shadow-xl dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-500 cursor-pointer"
-            >
-              <div className="relative">
-                <div className="relative h-52 w-full overflow-hidden rounded-t-2xl bg-slate-950 sm:h-56">
+        /* 5. Catálogo Visual (Vitrine em Grade) */
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" data-testid="catalog-visual-grid">
+          {query.data?.items.map(product => {
+            const margin = formatMarginSummary(product.costPriceCents, product.salePriceCents);
+            return (
+              <article
+                key={product.publicId}
+                data-testid="product-catalog-card"
+                onClick={() => setSelectedProductPublicId(product.publicId)}
+                className="group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-xs transition-all duration-200 hover:border-blue-400 hover:shadow-md dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100 dark:hover:border-blue-500/70"
+              >
+                <div className="relative h-44 w-full overflow-hidden border-b border-slate-200/80 bg-slate-100 dark:border-slate-800 dark:bg-slate-900">
                   {product.hasImage ? (
                     <ProductThumbnail
                       product={product}
@@ -1295,45 +1454,63 @@ function Products() {
                   ) : (
                     <div
                       data-testid="catalog-product-image-placeholder"
-                      className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-b from-slate-900 to-slate-950"
+                      className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-100 via-slate-50 to-slate-200/70 dark:from-slate-900 dark:via-slate-900/90 dark:to-slate-950"
                     >
-                      <Package className="h-8 w-8 text-slate-600" aria-hidden="true" />
-                      <span className="mt-2 text-[11px] font-medium tracking-wide text-slate-500">Sem imagem cadastrada</span>
+                      <Package className="h-9 w-9 text-slate-400 dark:text-slate-600" aria-hidden="true" />
+                      <span className="mt-2 text-[11px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
+                        Sem imagem cadastrada
+                      </span>
                     </div>
                   )}
+
+                  <div className="absolute top-2.5 left-2.5 z-10 flex items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold shadow-xs backdrop-blur-md ${
+                        product.active
+                          ? "border-emerald-200 bg-white/95 text-emerald-700 dark:border-emerald-500/40 dark:bg-slate-950/85 dark:text-emerald-300"
+                          : "border-slate-300 bg-white/95 text-slate-600 dark:border-slate-700 dark:bg-slate-950/85 dark:text-slate-300"
+                      }`}
+                    >
+                      {product.active ? "Ativo" : "Inativo"}
+                    </span>
+                  </div>
+
                   <div className="absolute top-2.5 right-2.5 z-10" onClick={e => e.stopPropagation()}>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button
                           type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white backdrop-blur-md transition-colors hover:bg-black/85"
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-xs backdrop-blur-md transition-colors hover:bg-white hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200 dark:hover:bg-slate-800"
                           aria-label={`Ações para ${product.name}`}
                         >
                           <MoreHorizontal className="h-4 w-4" />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl">
+                      <DropdownMenuContent
+                        align="end"
+                        className="w-48 border border-slate-200 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      >
                         <DropdownMenuItem onClick={() => setSelectedProductPublicId(product.publicId)} className="cursor-pointer text-xs">
-                          <Eye className="mr-2 h-4 w-4 text-slate-500" />
+                          <Eye className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" />
                           Ver detalhes
                         </DropdownMenuItem>
                         {canWrite && (
                           <>
                             <DropdownMenuItem onClick={() => edit(product)} className="cursor-pointer text-xs">
-                              <Pencil className="mr-2 h-4 w-4 text-slate-500" />
+                              <Pencil className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" />
                               Editar produto
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => status.mutate({ publicId: product.publicId, active: !product.active })} className="cursor-pointer text-xs">
-                              <Power className="mr-2 h-4 w-4 text-slate-500" />
+                              <Power className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" />
                               {product.active ? "Inativar" : "Ativar"}
                             </DropdownMenuItem>
-                            <DropdownMenuSeparator className="dark:bg-slate-800" />
+                            <DropdownMenuSeparator className="bg-slate-200 dark:bg-slate-800" />
                             <DropdownMenuItem
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleDeleteRequest(product);
                               }}
-                              className="cursor-pointer text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 focus:text-rose-600 dark:focus:text-rose-400 focus:bg-rose-50 dark:focus:bg-rose-950/40"
+                              className="cursor-pointer text-xs text-rose-600 hover:bg-rose-50 focus:bg-rose-50 focus:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/40 dark:focus:bg-rose-950/40 dark:focus:text-rose-400"
                             >
                               <Trash2 className="mr-2 h-4 w-4 text-rose-500" />
                               Excluir produto
@@ -1343,240 +1520,349 @@ function Products() {
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
-                  <div className="absolute top-2.5 left-2.5 z-10">
-                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold backdrop-blur-md shadow-sm ${product.active ? "border border-emerald-500/30 bg-emerald-950/80 text-emerald-300" : "border border-slate-500/30 bg-slate-950/80 text-slate-300"}`}>
-                      {product.active ? "Ativo" : "Inativo"}
-                    </span>
-                  </div>
                 </div>
 
-                <div className="flex flex-col justify-between gap-2.5 rounded-b-2xl border-t border-slate-800/80 bg-[#070d19] p-3.5">
-                  <div>
-                    <p className="line-clamp-1 text-sm font-semibold tracking-tight text-slate-100 transition-colors group-hover:text-sky-400">{product.name}</p>
-                    <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-400">
-                      <span className="font-mono">{product.sku}</span>
-                      {product.category && <span className="truncate max-w-[120px]">{product.category}</span>}
+                <div className="flex flex-1 flex-col justify-between gap-3 bg-white p-4 dark:bg-[#0B1120]">
+                  <div className="space-y-1.5">
+                    <h3 className="line-clamp-2 text-sm font-semibold leading-snug tracking-tight text-slate-900 transition-colors group-hover:text-blue-600 dark:text-slate-100 dark:group-hover:text-blue-400">
+                      {product.name}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                        {product.sku}
+                      </span>
+                      {product.category && product.category !== "Sem categoria" && (
+                        <span className="max-w-[140px] truncate rounded-full border border-slate-200/80 bg-slate-100/80 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-700/70 dark:bg-slate-800/80 dark:text-slate-300">
+                          {product.category}
+                        </span>
+                      )}
                     </div>
                   </div>
+
                   <div>
                     <StockBadge quantity={product.quantity} minimumStock={product.minimumStock} />
                   </div>
-                  <div className="flex items-baseline justify-between border-t border-slate-800/50 pt-1">
-                    <span className="text-sm font-bold text-slate-100">{money.format(product.salePriceCents / 100)}</span>
-                    <span className="text-[10px] text-slate-400">Custo {money.format(product.costPriceCents / 100)}</span>
+
+                  <div className="flex items-end justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <div className="min-w-0">
+                      <p className="text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                        {money.format(product.salePriceCents / 100)}
+                      </p>
+                      {margin && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          Custo {margin.costLabel}
+                          {margin.marginLabel && (
+                            <span className={`ml-1 font-semibold ${margin.isNegative ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                              ({margin.marginLabel})
+                            </span>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                      {canWrite && (
+                        <button
+                          type="button"
+                          onClick={() => edit(product)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/15 dark:hover:text-blue-300"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          Editar
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       ) : (
         /* 4. Visualização em Lista (Tabela Premium) */
         <>
-          <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card text-card-foreground shadow-xs md:block">
-            <table className="w-full min-w-[800px] text-left text-xs">
-              <thead className="border-b border-border bg-muted/40 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="hidden overflow-x-auto rounded-2xl border border-slate-200/90 bg-white text-slate-900 shadow-xs md:block dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
+            <table className="w-full min-w-[780px] text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
                 <tr>
-                  <th className="p-3.5 pl-4">Produto</th>
-                  <th className="p-3.5">SKU</th>
-                  <th className="p-3.5">Categoria</th>
-                  <th className="p-3.5">Custo</th>
-                  <th className="p-3.5">Venda</th>
-                  <th className="p-3.5">Saldo</th>
-                  <th className="p-3.5">Mínimo</th>
-                  <th className="p-3.5">Status</th>
-                  <th className="p-3.5 pr-4 text-right">Ações</th>
+                  <th className="py-3.5 pl-4 pr-3">Produto</th>
+                  <th className="px-3 py-3.5">Preço &amp; Margem</th>
+                  <th className="px-3 py-3.5">Estoque</th>
+                  <th className="px-3 py-3.5">Status</th>
+                  <th className="py-3.5 pl-3 pr-4 text-right">Ações</th>
                 </tr>
               </thead>
-              <tbody>
-                {query.data?.items.map(product => (
-                  <tr
-                    key={product.publicId}
-                    onClick={() => setSelectedProductPublicId(product.publicId)}
-                    className="cursor-pointer border-b border-slate-800/50 transition-colors hover:bg-slate-900/30"
-                  >
-                    <td className="min-w-[320px] align-middle px-4 py-3.5">
-                      <div className="flex items-center gap-4 py-3.5">
-                        <ProductThumbnail
-                          product={product}
-                          className="relative h-[76px] w-[76px] min-h-[76px] min-w-[76px] overflow-hidden rounded-xl border !border-slate-700/70 !bg-[#060d1a] shadow-sm shadow-black/50"
-                          style={{ width: "76px", height: "76px", minWidth: "76px", minHeight: "76px" }}
-                          imageStyle={{ width: "76px", height: "76px" }}
-                          version={mediaVersions[product.publicId]}
-                        />
-                        <div className="min-w-0 flex flex-col justify-center">
-                          <span className="cursor-pointer text-base font-semibold tracking-tight leading-snug text-slate-100 transition-colors hover:text-sky-400">{product.name}</span>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {query.data?.items.map(product => {
+                  const margin = formatMarginSummary(product.costPriceCents, product.salePriceCents);
+                  return (
+                    <tr
+                      key={product.publicId}
+                      onClick={() => setSelectedProductPublicId(product.publicId)}
+                      className="group/row cursor-pointer transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-900/60"
+                    >
+                      <td className="min-w-[320px] align-middle px-4 py-3.5">
+                        <div className="flex items-center gap-3.5">
+                          <ProductThumbnail
+                            product={product}
+                            className="h-12 w-12 min-h-12 min-w-12"
+                            version={mediaVersions[product.publicId]}
+                          />
+                          <div className="min-w-0 flex flex-col">
+                            <span className="truncate text-sm font-semibold tracking-tight text-slate-900 transition-colors group-hover/row:text-blue-600 dark:text-slate-100 dark:group-hover/row:text-blue-400">
+                              {product.name}
+                            </span>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              <span className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                                {product.sku || "—"}
+                              </span>
+                              {product.barcode && (
+                                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                  EAN {product.barcode}
+                                </span>
+                              )}
+                              {product.category && product.category !== "Sem categoria" && (
+                                <span className="inline-flex max-w-[180px] truncate rounded-full border border-slate-200/80 bg-slate-100/80 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700/70 dark:bg-slate-800/80 dark:text-slate-300">
+                                  {product.category}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="align-middle px-3 py-3.5">
+                        <div className="flex flex-col">
+                          <span className="text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                            {money.format(product.salePriceCents / 100)}
+                          </span>
+                          {margin && (
+                            <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              Custo {margin.costLabel}
+                              {margin.marginLabel && (
+                                <span className={`ml-1.5 font-semibold ${margin.isNegative ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                                  {margin.marginLabel}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="align-middle px-3 py-3.5">
+                        <div className="flex flex-col items-start gap-1">
+                          <StockBadge quantity={product.quantity} minimumStock={product.minimumStock} />
+                          {Number(product.minimumStock) > 0 && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                              Mínimo: {formatQuantity(product.minimumStock)}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="align-middle px-3 py-3.5">
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                            product.active
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                              : "border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                          }`}
+                        >
+                          {product.active ? "Ativo" : "Inativo"}
+                        </span>
+                      </td>
+                      <td className="align-middle py-3.5 pl-3 pr-4 text-right" onClick={e => e.stopPropagation()}>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {canWrite && (
+                            <button
+                              type="button"
+                              onClick={() => edit(product)}
+                              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/50 dark:hover:bg-blue-500/15 dark:hover:text-blue-300"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              Editar
+                            </button>
+                          )}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 rounded-lg p-0 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                              >
+                                <MoreHorizontal className="h-4 w-4" />
+                                <span className="sr-only">Ações para {product.name}</span>
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="w-48 border border-slate-200 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                            >
+                              <DropdownMenuItem
+                                onClick={() => setSelectedProductPublicId(product.publicId)}
+                                className="cursor-pointer text-xs"
+                              >
+                                <Eye className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" />
+                                Ver detalhes
+                              </DropdownMenuItem>
+                              {canWrite && (
+                                <>
+                                  <DropdownMenuItem
+                                    onClick={() => edit(product)}
+                                    className="cursor-pointer text-xs"
+                                  >
+                                    <Pencil className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" />
+                                    Editar produto
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => status.mutate({ publicId: product.publicId, active: !product.active })}
+                                    className="cursor-pointer text-xs"
+                                  >
+                                    <Power className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" />
+                                    {product.active ? "Inativar produto" : "Ativar produto"}
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator className="bg-slate-200 dark:bg-slate-800" />
+                                  <DropdownMenuItem
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteRequest(product);
+                                    }}
+                                    className="cursor-pointer text-xs text-rose-600 hover:bg-rose-50 focus:bg-rose-50 focus:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-950/40 dark:focus:bg-rose-950/40 dark:focus:text-rose-400"
+                                  >
+                                    <Trash2 className="mr-2 h-4 w-4 text-rose-500" />
+                                    Excluir produto
+                                  </DropdownMenuItem>
+                                </>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Cards Mobile Responsivos */}
+          <div className="grid gap-3 md:hidden">
+            {query.data?.items.map(product => {
+              const margin = formatMarginSummary(product.costPriceCents, product.salePriceCents);
+              return (
+                <article
+                  key={product.publicId}
+                  onClick={() => setSelectedProductPublicId(product.publicId)}
+                  className="cursor-pointer rounded-2xl border border-slate-200/90 bg-white p-4 text-slate-900 shadow-xs transition-colors hover:border-blue-400 dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100 dark:hover:border-blue-500/70"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ProductThumbnail
+                        product={product}
+                        className="h-14 w-14 min-h-14 min-w-14"
+                        version={mediaVersions[product.publicId]}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                          {product.name}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="font-mono text-[11px]">{product.sku}</span>
+                          {product.category && (
+                            <span className="truncate">• {product.category}</span>
+                          )}
                         </div>
                       </div>
-                    </td>
-                    <td className="align-middle p-3">
-                      <span className="inline-flex rounded-md border border-slate-800 bg-slate-900/80 px-2.5 py-1 font-mono text-xs tracking-wider text-slate-300">
-                        {product.sku || "—"}
-                      </span>
-                    </td>
-                    <td className="align-middle p-3">
-                      {product.category && product.category !== "Sem categoria" ? (
-                        <span className="inline-flex rounded-full border border-slate-700/50 bg-slate-800/40 px-3 py-0.5 text-xs font-medium text-slate-300">
-                          {product.category}
-                        </span>
-                      ) : (
-                        <span className="text-slate-600">—</span>
-                      )}
-                    </td>
-                    <td className="align-middle p-3 text-xs text-slate-600 dark:text-slate-400">{money.format(product.costPriceCents / 100)}</td>
-                    <td className="align-middle p-3 text-sm font-bold text-slate-900 dark:text-slate-100">{money.format(product.salePriceCents / 100)}</td>
-                    <td className="align-middle p-3">
-                      <StockBadge quantity={product.quantity} minimumStock={product.minimumStock} />
-                    </td>
-                    <td className="align-middle p-3 text-xs text-slate-600 dark:text-slate-400">{formatQuantity(product.minimumStock)}</td>
-                    <td className="align-middle p-3">
+                    </div>
+                    <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
                       <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
+                        className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
                           product.active
-                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                            : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                            : "border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
                         }`}
                       >
                         {product.active ? "Ativo" : "Inativo"}
                       </span>
-                    </td>
-                    <td className="align-middle p-3 pr-4 text-right" onClick={e => e.stopPropagation()}>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-8 w-8 p-0 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                            className="h-7 w-7 p-0 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                           >
                             <MoreHorizontal className="h-4 w-4" />
-                            <span className="sr-only">Ações para {product.name}</span>
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl">
-                          <DropdownMenuItem
-                            onClick={() => setSelectedProductPublicId(product.publicId)}
-                            className="cursor-pointer text-xs"
-                          >
-                            <Eye className="mr-2 h-4 w-4 text-slate-500" />
-                            Ver detalhes
+                        <DropdownMenuContent
+                          align="end"
+                          className="w-48 border border-slate-200 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                        >
+                          <DropdownMenuItem onClick={() => setSelectedProductPublicId(product.publicId)} className="cursor-pointer text-xs">
+                            <Eye className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" /> Ver detalhes
                           </DropdownMenuItem>
                           {canWrite && (
                             <>
-                              <DropdownMenuItem
-                                onClick={() => edit(product)}
-                                className="cursor-pointer text-xs"
-                              >
-                                <Pencil className="mr-2 h-4 w-4 text-slate-500" />
-                                Editar produto
+                              <DropdownMenuItem onClick={() => edit(product)} className="cursor-pointer text-xs">
+                                <Pencil className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" /> Editar produto
                               </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={() => status.mutate({ publicId: product.publicId, active: !product.active })}
-                                className="cursor-pointer text-xs"
-                              >
-                                <Power className="mr-2 h-4 w-4 text-slate-500" />
-                                {product.active ? "Inativar produto" : "Ativar produto"}
+                              <DropdownMenuItem onClick={() => status.mutate({ publicId: product.publicId, active: !product.active })} className="cursor-pointer text-xs">
+                                <Power className="mr-2 h-4 w-4 text-slate-500 dark:text-slate-400" /> {product.active ? "Inativar" : "Ativar"}
                               </DropdownMenuItem>
-                              <DropdownMenuSeparator className="dark:bg-slate-800" />
+                              <DropdownMenuSeparator className="bg-slate-200 dark:bg-slate-800" />
                               <DropdownMenuItem
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleDeleteRequest(product);
                                 }}
-                                className="cursor-pointer text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 focus:text-rose-600 dark:focus:text-rose-400 focus:bg-rose-50 dark:focus:bg-rose-950/40"
+                                className="cursor-pointer text-xs text-rose-600 dark:text-rose-400"
                               >
-                                <Trash2 className="mr-2 h-4 w-4 text-rose-500" />
-                                Excluir produto
+                                <Trash2 className="mr-2 h-4 w-4 text-rose-500" /> Excluir produto
                               </DropdownMenuItem>
                             </>
                           )}
                         </DropdownMenuContent>
                       </DropdownMenu>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="grid gap-3 md:hidden">
-            {query.data?.items.map(product => (
-              <article
-                key={product.publicId}
-                onClick={() => setSelectedProductPublicId(product.publicId)}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-xs cursor-pointer hover:border-blue-400 transition-colors"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <ProductThumbnail
-                      product={product}
-                      className="w-16 h-16 min-w-[64px] min-h-[64px] rounded-xl object-cover border border-slate-700/50 shadow-sm shrink-0"
-                      version={mediaVersions[product.publicId]}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-base font-semibold text-slate-900 dark:text-slate-100 leading-tight block mb-1 truncate">{product.name}</p>
-                      <p className="truncate text-xs text-slate-500 dark:text-slate-400">{product.category || "Sem categoria"}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        product.active
-                          ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-                      }`}
-                    >
-                      {product.active ? "Ativo" : "Inativo"}
-                    </span>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="sm" variant="ghost" className="h-7 w-7 p-0">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <DropdownMenuItem onClick={() => setSelectedProductPublicId(product.publicId)}>
-                          <Eye className="mr-2 h-4 w-4" /> Ver detalhes
-                        </DropdownMenuItem>
-                        {canWrite && (
-                          <>
-                            <DropdownMenuItem onClick={() => edit(product)}>
-                              <Pencil className="mr-2 h-4 w-4" /> Editar produto
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => status.mutate({ publicId: product.publicId, active: !product.active })}>
-                              <Power className="mr-2 h-4 w-4" /> {product.active ? "Inativar" : "Ativar"}
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteRequest(product);
-                              }}
-                              className="text-rose-600 dark:text-rose-400"
-                            >
-                              <Trash2 className="mr-2 h-4 w-4 text-rose-500" /> Excluir produto
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </div>
 
-                <dl className="mt-3 grid grid-cols-2 gap-2 text-xs border-t border-slate-100 dark:border-slate-800/80 pt-2">
-                  <div><dt className="text-slate-400">Categoria</dt><dd className="font-medium text-slate-700 dark:text-slate-300">{product.category ?? "—"}</dd></div>
-                  <div><dt className="text-slate-400">Saldo</dt><dd><StockBadge quantity={product.quantity} minimumStock={product.minimumStock} /></dd></div>
-                  <div><dt className="text-slate-400">Custo</dt><dd className="font-medium text-slate-700 dark:text-slate-300">{money.format(product.costPriceCents / 100)}</dd></div>
-                  <div><dt className="text-slate-400">Venda</dt><dd className="font-bold text-slate-900 dark:text-slate-100">{money.format(product.salePriceCents / 100)}</dd></div>
-                </dl>
-              </article>
-            ))}
+                  <dl className="mt-3 grid grid-cols-2 gap-2.5 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Venda</dt>
+                      <dd className="mt-0.5 text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                        {money.format(product.salePriceCents / 100)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Estoque</dt>
+                      <dd className="mt-0.5">
+                        <StockBadge quantity={product.quantity} minimumStock={product.minimumStock} />
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Custo</dt>
+                      <dd className="mt-0.5 font-medium tabular-nums text-slate-700 dark:text-slate-300">
+                        {money.format(product.costPriceCents / 100)}
+                        {margin?.marginLabel && (
+                          <span className={`ml-1.5 text-[11px] font-semibold ${margin.isNegative ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                            ({margin.marginLabel})
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-500 dark:text-slate-400">Mínimo</dt>
+                      <dd className="mt-0.5 font-medium tabular-nums text-slate-700 dark:text-slate-300">
+                        {formatQuantity(product.minimumStock)}
+                      </dd>
+                    </div>
+                  </dl>
+                </article>
+              );
+            })}
           </div>
         </>
       )}
 
-      {/* 4. Rodapé de Paginação Glow */}
+      {/* 6. Rodapé de Paginação Moderno */}
       {query.data && (
-        <div className="pt-2 pb-4">
+        <div className="pt-1 pb-4">
           <ProductsGlowPagination
             page={page}
             pageSize={pageSize}
@@ -1623,4 +1909,33 @@ function Products() {
   );
 }
 
-function Filter({label,value,onChange,options}:{label:string;value:string;onChange:(value:string)=>void;options:Array<[string,string]>}) { return <select aria-label={label} className="min-h-10 cursor-pointer rounded-xl border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted focus:outline-none focus:ring-2 focus:ring-blue-500" value={value} onChange={e=>onChange(e.target.value)}>{options.map(([key,text])=><option key={key||"all"} value={key} className="bg-background text-foreground">{text}</option>)}</select>; }
+function Filter({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: Array<[string, string]>;
+}) {
+  return (
+    <select
+      aria-label={label}
+      className="h-10 min-w-0 flex-1 cursor-pointer rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium text-slate-900 transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+      value={value}
+      onChange={e => onChange(e.target.value)}
+    >
+      {options.map(([key, text]) => (
+        <option
+          key={key || "all"}
+          value={key}
+          className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+        >
+          {text}
+        </option>
+      ))}
+    </select>
+  );
+}
