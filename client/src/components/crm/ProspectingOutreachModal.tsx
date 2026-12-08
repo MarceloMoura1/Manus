@@ -63,18 +63,18 @@ const CADENCE_OPTIONS: Array<{
   {
     mode: "distribute_window",
     title: "Distribuir na janela",
-    subtitle: "Dilui os envios ao longo do horário escolhido com variação humana (±20%).",
+    subtitle: "Dilui os envios na janela escolhida (±20%).",
     badge: "Recomendado",
   },
   {
     mode: "moderate",
     title: "Moderado",
-    subtitle: "Intervalo aleatório de 1 a 2,5 min entre envios.",
+    subtitle: "1 a 2,5 min entre envios.",
   },
   {
     mode: "conservative",
     title: "Conservador / Chip Novo",
-    subtitle: "Intervalo aleatório de 3 a 5 min entre envios.",
+    subtitle: "3 a 5 min entre envios.",
   },
 ];
 
@@ -468,72 +468,67 @@ export function ProspectingOutreachModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-2xl shadow-2xl">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2.5 text-lg font-bold text-slate-900 dark:text-slate-100">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-              <ShieldCheck className="h-4 w-4" />
-            </span>
-            Iniciar Abordagem Segura via WhatsApp
-          </DialogTitle>
-        </DialogHeader>
+      <DialogContent className="sm:max-w-6xl !max-w-6xl w-[95vw] p-0 gap-0 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 shadow-2xl">
+        <form onSubmit={handleSubmit} className="flex flex-col">
+          {/* Cabeçalho Compacto e Alinhado */}
+          <DialogHeader className="px-6 py-4 pr-12 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-0">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <DialogTitle className="flex items-center gap-2.5 text-base font-bold text-slate-900 dark:text-slate-100">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <ShieldCheck className="h-4 w-4" />
+                </span>
+                Iniciar Abordagem Segura via WhatsApp
+              </DialogTitle>
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-1">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* COLUNA ESQUERDA — Lista Interativa de Destinatários */}
-            <div className="lg:col-span-5 flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 overflow-hidden">
-              <div className="border-b border-slate-200 dark:border-slate-800 px-4 py-3 space-y-2 bg-white/80 dark:bg-slate-900/80">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                      Destinatários ({classifiedLeads.length})
-                    </h4>
-                  </div>
-                  {unknownLeads.length > 0 && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={validateMutation.isPending}
-                      onClick={handleValidatePending}
-                      className="h-7 gap-1 px-2.5 text-[11px] border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200"
-                    >
-                      {validateMutation.isPending ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3 w-3 text-emerald-500" />
-                      )}
-                      Validar {unknownLeads.length}
-                    </Button>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/70 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                    <CheckCircle2 className="h-3 w-3" />
-                    {activeLeads.length} Ativo
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-1 font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                  <Users className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                  {classifiedLeads.length} destinatário(s) •{" "}
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    {activeLeads.length} WhatsApp Ativo
                   </span>
-                  {unknownLeads.length > 0 && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/70 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
-                      <Clock className="h-3 w-3" />
-                      {unknownLeads.length} Pendente
-                    </span>
-                  )}
-                  {inactiveLeads.length > 0 && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 dark:bg-slate-800 px-2 py-0.5 font-medium text-slate-600 dark:text-slate-400">
-                      <XCircle className="h-3 w-3" />
-                      {inactiveLeads.length} Sem WA
-                    </span>
-                  )}
-                </div>
+                </span>
+                {unknownLeads.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={validateMutation.isPending}
+                    onClick={handleValidatePending}
+                    className="h-7 gap-1.5 rounded-full px-3 text-[11px] border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950/70"
+                  >
+                    {validateMutation.isPending ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    Validar {unknownLeads.length} pendente(s)
+                  </Button>
+                )}
+              </div>
+            </div>
+          </DialogHeader>
+
+          {/* Grid Horizontal em 3 Blocos Bem Proporcionados */}
+          <div className="grid grid-cols-1 lg:grid-cols-12">
+            {/* COLUNA 1 — Destinatários (lg:col-span-3) */}
+            <div className="lg:col-span-3 flex flex-col border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 px-4 py-2.5 bg-slate-100/60 dark:bg-slate-900/70">
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Destinatários ({classifiedLeads.length})
+                </h4>
+                {inactiveLeads.length > 0 && (
+                  <span className="text-[10px] font-medium text-rose-600 dark:text-rose-400">
+                    {inactiveLeads.length} sem WA
+                  </span>
+                )}
               </div>
 
-              <div className="flex-1 max-h-[460px] overflow-y-auto divide-y divide-slate-200/80 dark:divide-slate-800/80">
+              <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800/70">
                 {classifiedLeads.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                     <Building2 className="mx-auto mb-2 h-6 w-6 text-slate-300 dark:text-slate-600" />
-                    Todos os contatos foram removidos da lista.
+                    Todos os contatos foram removidos.
                   </div>
                 ) : (
                   classifiedLeads.map((lead) => {
@@ -543,52 +538,50 @@ export function ProspectingOutreachModal({
                       <div
                         key={lead.crmClientId}
                         onClick={() => setSelectedPreviewId(lead.crmClientId)}
-                        className={`p-3 transition cursor-pointer ${
+                        className={`px-3.5 py-2.5 transition cursor-pointer ${
                           isEditing
                             ? "bg-indigo-50/80 dark:bg-indigo-950/40 border-l-2 border-indigo-500"
                             : isSelected
                               ? "bg-blue-50/70 dark:bg-blue-950/30 border-l-2 border-blue-500"
-                              : "hover:bg-white/70 dark:hover:bg-slate-800/40"
+                              : "hover:bg-white/80 dark:hover:bg-slate-800/40"
                         } ${lead.waState === "inactive" ? "opacity-60" : ""}`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                                {lead.companyName}
-                              </span>
-                              {lead.hasCustomMessage && (
-                                <span className="rounded-full bg-indigo-100 dark:bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                                  Personalizada
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                              <span className="font-mono">
-                                {formatDisplayPhone(lead.whatsapp || lead.phone)}
-                              </span>
-                              {lead.city && <span>• {lead.city}</span>}
-                            </div>
-                            <div className="flex items-center gap-1.5 pt-0.5">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p
+                              className="truncate text-xs font-bold text-slate-900 dark:text-slate-100"
+                              title={lead.companyName}
+                            >
+                              {lead.companyName}
+                            </p>
+                            <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                              {formatDisplayPhone(lead.whatsapp || lead.phone)}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
                               {lead.waState === "active" && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                  <CheckCircle2 className="h-3 w-3" /> WhatsApp Ativo
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/70 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  <CheckCircle2 className="h-2.5 w-2.5" /> Ativo
                                 </span>
                               )}
                               {lead.waState === "unknown" && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-700 dark:text-amber-400">
-                                  <Clock className="h-3 w-3" /> Validar ao disparar
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-950/70 px-1.5 py-0.2 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                  <Clock className="h-2.5 w-2.5" /> Pendente
                                 </span>
                               )}
                               {lead.waState === "inactive" && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-rose-600 dark:text-rose-400">
-                                  <XCircle className="h-3 w-3" /> Sem WhatsApp (será ignorado)
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 dark:bg-rose-950/70 px-1.5 py-0.2 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                                  <XCircle className="h-2.5 w-2.5" /> Sem WA
+                                </span>
+                              )}
+                              {lead.hasCustomMessage && (
+                                <span className="rounded-full bg-indigo-100 dark:bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                  Custom
                                 </span>
                               )}
                             </div>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-0.5">
                             {lead.waState !== "inactive" && (
                               <button
                                 type="button"
@@ -598,7 +591,7 @@ export function ProspectingOutreachModal({
                                   setEditingLeadId(isEditing ? null : lead.crmClientId);
                                 }}
                                 title="Personalizar mensagem só para este cliente"
-                                className={`rounded-lg p-1.5 text-[11px] transition ${
+                                className={`rounded-lg p-1 transition ${
                                   isEditing || lead.hasCustomMessage
                                     ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300"
                                     : "text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
@@ -614,7 +607,7 @@ export function ProspectingOutreachModal({
                                 handleRemoveLead(lead.crmClientId);
                               }}
                               title="Remover da fila"
-                              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/70 dark:hover:text-rose-400"
+                              className="rounded-lg p-1 text-slate-400 transition hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950/70 dark:hover:text-rose-400"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -627,16 +620,15 @@ export function ProspectingOutreachModal({
               </div>
             </div>
 
-            {/* COLUNA DIREITA — Mensagem, Prévia & Janela / Cadência */}
-            <div className="lg:col-span-7 space-y-4">
-              {/* Editor de Template (Padrão ou Personalizado) */}
+            {/* COLUNA 2 — Mensagem & Prévia Ao Vivo (lg:col-span-5) */}
+            <div className="lg:col-span-5 flex flex-col gap-3.5 p-5 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800">
               <div className="space-y-2">
                 {editingLead ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/40 px-3 py-2 text-xs text-indigo-800 dark:text-indigo-200">
-                    <span>
-                      Personalizando só para <strong>{editingLead.companyName}</strong>
+                    <span className="truncate">
+                      Personalizando: <strong>{editingLead.companyName}</strong>
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       {customMessagesByLeadId[editingLead.crmClientId] !== undefined && (
                         <button
                           type="button"
@@ -650,7 +642,7 @@ export function ProspectingOutreachModal({
                           className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 dark:border-indigo-700 px-2 py-0.5 text-[11px] font-semibold hover:bg-indigo-100 dark:hover:bg-indigo-900/60"
                         >
                           <RotateCcw className="h-3 w-3" />
-                          Usar padrão
+                          Padrão
                         </button>
                       )}
                       <button
@@ -663,11 +655,11 @@ export function ProspectingOutreachModal({
                     </div>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                       Mensagem Padrão da Campanha
                     </label>
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {VARIABLE_CHIPS.map((chip) => (
                         <button
                           key={chip.token}
@@ -685,24 +677,26 @@ export function ProspectingOutreachModal({
 
                 <textarea
                   ref={textareaRef}
-                  rows={3}
+                  rows={4}
                   value={activeEditorValue}
                   onChange={(e) => handleEditorChange(e.target.value)}
                   placeholder="Escreva a mensagem inicial de prospecção..."
-                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                  className="w-full resize-none rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
                 />
               </div>
 
-              {/* Prévia exata do cliente selecionado */}
-              <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-1.5">
+              {/* Box Prévia Ao Vivo */}
+              <div className="flex-1 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                    <MessageSquare className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                    Prévia para: {previewLead?.companyName || "Exemplo"}
+                  <p className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                    <MessageSquare className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span className="truncate">
+                      Prévia para: {previewLead?.companyName || "Exemplo"}
+                    </span>
                   </p>
                   {previewLead?.hasCustomMessage && (
-                    <span className="rounded-full bg-indigo-100 dark:bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                      Texto individual
+                    <span className="shrink-0 rounded-full bg-indigo-100 dark:bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                      Individual
                     </span>
                   )}
                 </div>
@@ -710,77 +704,79 @@ export function ProspectingOutreachModal({
                   {livePreview}
                 </p>
               </div>
+            </div>
 
-              {/* Bloco: Agendamento & Proteção Anti-Banimento */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-4">
-                <div className="flex items-center gap-2">
-                  <CalendarClock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                    Agendamento &amp; Proteção Anti-Banimento
-                  </h4>
+            {/* COLUNA 3 — Agendamento & Cadência (lg:col-span-4) */}
+            <div className="lg:col-span-4 flex flex-col gap-3.5 p-5">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                  Agendamento &amp; Cadência
+                </h4>
+              </div>
+
+              {/* Linha de Horários e Limite */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Das
+                  </label>
+                  <input
+                    type="time"
+                    value={windowStart}
+                    onChange={(e) => setWindowStart(e.target.value)}
+                    className="w-full min-w-[105px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                  />
                 </div>
-
-                {/* Janela diária + Limite por chip */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                      Janela diária — Das
-                    </label>
-                    <input
-                      type="time"
-                      value={windowStart}
-                      onChange={(e) => setWindowStart(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-medium tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                      Até
-                    </label>
-                    <input
-                      type="time"
-                      value={windowEnd}
-                      onChange={(e) => setWindowEnd(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-medium tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                      Limite diário por chip
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={dailyLimit}
-                      onChange={(e) =>
-                        setDailyLimit(Math.min(100, Math.max(1, Number(e.target.value) || 40)))
-                      }
-                      className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Até
+                  </label>
+                  <input
+                    type="time"
+                    value={windowEnd}
+                    onChange={(e) => setWindowEnd(e.target.value)}
+                    className="w-full min-w-[105px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                  />
                 </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                    Limite/dia
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={dailyLimit}
+                    onChange={(e) =>
+                      setDailyLimit(Math.min(100, Math.max(1, Number(e.target.value) || 40)))
+                    }
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
 
-                {/* Ritmo de Envio (3 opções claras) */}
+              {/* Ritmo de Envio — 3 cards-linha horizontais compactos */}
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Ritmo de Envio
+                </span>
                 <div className="space-y-2">
-                  <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                    Ritmo de Envio (Cadência Segura)
-                  </span>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {CADENCE_OPTIONS.map((opt) => {
-                      const active = cadenceMode === opt.mode;
-                      return (
-                        <button
-                          key={opt.mode}
-                          type="button"
-                          onClick={() => setCadenceMode(opt.mode)}
-                          className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
-                            active
-                              ? "border-blue-500 bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-blue-500/40"
-                              : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
+                  {CADENCE_OPTIONS.map((opt) => {
+                    const active = cadenceMode === opt.mode;
+                    return (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => setCadenceMode(opt.mode)}
+                        className={`w-full flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                          active
+                            ? "border-blue-500 bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-blue-500/35"
+                            : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
                             <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
                               {opt.title}
                             </span>
@@ -790,92 +786,103 @@ export function ProspectingOutreachModal({
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                             {opt.subtitle}
                           </p>
-                        </button>
-                      );
-                    })}
-                  </div>
+                        </div>
+                        <span
+                          className={`h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                            active
+                              ? "border-blue-600 bg-blue-600 ring-2 ring-blue-200 dark:ring-blue-900"
+                              : "border-slate-300 dark:border-slate-600"
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
 
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={allowSaturdayMorning}
-                    onChange={(e) => setAllowSaturdayMorning(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600"
-                  />
-                  Incluir sábados (08:30–12:00)
-                </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowSaturdayMorning}
+                  onChange={(e) => setAllowSaturdayMorning(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600"
+                />
+                Incluir sábados (08:30–12:00)
+              </label>
 
-                {/* Resumo Inteligente em Tempo Real */}
-                <div
-                  className={`flex items-start gap-2.5 rounded-xl border p-3 text-xs ${
-                    scheduleSummary.validWindow
-                      ? "border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200"
-                      : "border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200"
-                  }`}
-                >
-                  {scheduleSummary.validWindow ? (
-                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              {/* Resumo Inteligente Compacto */}
+              <div
+                className={`mt-auto flex items-start gap-2 rounded-xl border px-3 py-2.5 text-[11px] leading-snug ${
+                  scheduleSummary.validWindow
+                    ? "border-blue-200 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 text-blue-900 dark:text-blue-200"
+                    : "border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200"
+                }`}
+              >
+                {scheduleSummary.validWindow ? (
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                ) : (
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+                )}
+                <p>
+                  {!scheduleSummary.validWindow ? (
+                    "O término da janela precisa ser posterior ao início."
+                  ) : eligibleForEnqueue.length === 0 ? (
+                    "Nenhum destinatário elegível para envio."
                   ) : (
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                    <>
+                      <strong className="tabular-nums">{eligibleForEnqueue.length}</strong> envio(s)
+                      entre <strong>{windowStart}</strong> e <strong>{windowEnd}</strong> (~
+                      <strong>{scheduleSummary.avgIntervalLabel}</strong>). Início{" "}
+                      <strong>{scheduleSummary.startPreview}</strong> • término{" "}
+                      <strong>{scheduleSummary.endPreview}</strong>.
+                    </>
                   )}
-                  <p className="leading-relaxed">
-                    {!scheduleSummary.validWindow ? (
-                      "Ajuste os horários: o término da janela precisa ser posterior ao início."
-                    ) : eligibleForEnqueue.length === 0 ? (
-                      "Nenhum destinatário elegível para envio."
-                    ) : (
-                      <>
-                        Serão enviados{" "}
-                        <strong className="tabular-nums">{eligibleForEnqueue.length}</strong>{" "}
-                        WhatsApp(s) entre <strong>{windowStart}</strong> e{" "}
-                        <strong>{windowEnd}</strong> (intervalo médio de{" "}
-                        <strong>~{scheduleSummary.avgIntervalLabel}</strong>, previsão de início{" "}
-                        <strong>{scheduleSummary.startPreview}</strong> e término{" "}
-                        <strong>{scheduleSummary.endPreview}</strong>). Reenvios para o mesmo
-                        número em 30 dias são bloqueados automaticamente.
-                      </>
-                    )}
-                  </p>
-                </div>
+                </p>
               </div>
             </div>
           </div>
 
-          <DialogFooter className="gap-2 border-t border-slate-200 dark:border-slate-800 pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={enqueueMutation.isPending}
-              className="border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                enqueueMutation.isPending ||
-                eligibleForEnqueue.length === 0 ||
-                !scheduleSummary.validWindow
-              }
-              className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold gap-2"
-            >
-              {enqueueMutation.isPending ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Agendando Fila Segura...
-                </>
-              ) : (
-                <>
-                  <Send className="h-4 w-4" />
-                  Iniciar Fila Segura ({eligibleForEnqueue.length})
-                </>
-              )}
-            </Button>
+          {/* Rodapé Fixo Limpo */}
+          <DialogFooter className="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              Proteção anti-banimento ativa • Bloqueio de reenvio em 30 dias
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+                disabled={enqueueMutation.isPending}
+                className="rounded-xl border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={
+                  enqueueMutation.isPending ||
+                  eligibleForEnqueue.length === 0 ||
+                  !scheduleSummary.validWindow
+                }
+                className="rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold gap-2"
+              >
+                {enqueueMutation.isPending ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Agendando...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-4 w-4" />
+                    Iniciar Fila Segura ({eligibleForEnqueue.length})
+                  </>
+                )}
+              </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>
