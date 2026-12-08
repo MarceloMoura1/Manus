@@ -6774,7 +6774,7 @@ export function AuthenticatedShell({
   // Modo Motoboy (Restaurante): shell único estilo app nativo — sem sidebar desktop, sem cabeçalho redundante e sem barras duplicadas
   if (isMotoboyMode) {
     return (
-      <div className={cn("min-h-screen min-h-[100dvh] w-full bg-background text-foreground", theme === "dark" && "dark")}>
+      <div className={cn("h-screen h-[100dvh] max-h-[100dvh] w-full overflow-y-auto bg-background text-foreground", theme === "dark" && "dark")}>
         <ErrorBoundary key={active}>
           <MotoboyWorkspace
             activeView={active === "motoboy-earnings" ? "earnings" : "deliveries"}
@@ -6793,7 +6793,7 @@ export function AuthenticatedShell({
   }
 
   return (
-    <div className={cn("flex h-screen h-[100dvh] min-w-0 overflow-hidden bg-slate-50", theme === "dark" && "dark bg-slate-950")}>
+    <div className={cn("flex h-screen h-[100dvh] max-h-[100dvh] min-w-0 overflow-hidden bg-slate-50", theme === "dark" && "dark bg-slate-950")}>
       {sidebarOpen && active !== 'conversations' && <button type="button" aria-label="Fechar menu lateral" onClick={() => closeMobileSidebar()} className="fixed inset-0 z-30 bg-slate-950/50 lg:hidden" />}
       {/* Sidebar */}
       <div ref={sidebarRef} aria-label="Menu principal" className={cn(
@@ -7273,7 +7273,7 @@ function MegaDeskLoginGate({ onLogin }: { onLogin: (session: MegaDeskSession) =>
   ];
 
   return (
-    <div className="flex min-h-screen bg-white">
+    <div className="flex h-screen h-[100dvh] overflow-y-auto bg-white">
       <div className="relative hidden w-[52%] flex-col justify-between overflow-hidden bg-slate-950 p-12 lg:flex">
         <div className="pointer-events-none absolute inset-0">
           <div className="login-orb-1 absolute -left-32 -top-32 h-[500px] w-[500px] rounded-full bg-blue-600/20 blur-[120px]" />

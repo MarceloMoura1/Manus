@@ -652,20 +652,20 @@ function ProductsGlowPagination({
   return (
     <div
       data-testid="products-glow-pagination"
-      className="rounded-2xl bg-[#070E1D] border border-slate-800/90 px-6 py-4 shadow-[0_10px_30px_rgba(2,6,23,0.35)] flex flex-wrap items-center justify-between gap-4"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800 px-3 py-3 text-xs text-slate-200 shadow-[0_18px_34px_-24px_rgba(15,23,42,0.9)] sm:px-4"
     >
-      <span className="text-sm text-slate-200 tabular-nums">
+      <span className="min-w-0 tabular-nums text-slate-300">
         Mostrando <strong className="font-semibold text-white">{start}–{end}</strong> de <strong className="font-semibold text-white">{total}</strong> produtos
       </span>
 
       {totalPages > 1 && (
-        <nav aria-label="Navegação de páginas" className="flex items-center gap-1.5">
+        <nav aria-label="Navegação de páginas" className="flex flex-wrap items-center justify-center gap-1.5">
           <button
             type="button"
             disabled={page <= 1}
             onClick={() => onPageChange(page - 1)}
             aria-label="Página anterior"
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/90 text-sm font-semibold text-slate-200 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/90 px-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
             ‹
           </button>
@@ -677,16 +677,16 @@ function ProductsGlowPagination({
                 type="button"
                 onClick={() => onPageChange(item)}
                 aria-current={item === page ? "page" : undefined}
-                className={`flex h-9 min-w-9 cursor-pointer items-center justify-center rounded-xl border px-2.5 text-xs font-semibold transition-all ${
+                className={`flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg px-2 text-xs font-bold transition-all ${
                   item === page
-                    ? "bg-blue-600 text-white border-blue-500 shadow-[0_0_12px_rgba(37,99,235,0.45)]"
-                    : "bg-slate-900/90 border-slate-700/80 text-slate-200 hover:bg-slate-800"
+                    ? "bg-blue-600 text-white hover:bg-blue-700"
+                    : "border border-slate-700/80 bg-slate-900/90 text-slate-200 hover:bg-slate-800"
                 }`}
               >
                 {item}
               </button>
             ) : (
-              <span key={idx} className="px-1 text-slate-400">
+              <span key={idx} className="px-1 text-slate-400" aria-hidden="true">
                 {item}
               </span>
             )
@@ -697,18 +697,18 @@ function ProductsGlowPagination({
             disabled={page >= totalPages}
             onClick={() => onPageChange(page + 1)}
             aria-label="Próxima página"
-            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/90 text-sm font-semibold text-slate-200 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/90 px-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
             ›
           </button>
         </nav>
       )}
 
-      <label className="flex items-center gap-3 text-sm font-semibold text-white">
+      <label className="flex items-center gap-2 text-xs font-semibold text-slate-200">
         Itens por página
         <select
           aria-label="Itens por página"
-          className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           value={pageSize}
           onChange={e => {
             onPageSizeChange(Number(e.target.value));
@@ -716,7 +716,7 @@ function ProductsGlowPagination({
           }}
         >
           {[10, 20, 50, 100].map(val => (
-            <option key={val} value={val} className="bg-white text-slate-900">
+            <option key={val} value={val} className="bg-white text-slate-700">
               {val}
             </option>
           ))}
