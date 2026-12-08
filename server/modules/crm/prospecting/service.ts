@@ -779,6 +779,12 @@ export async function getProspectingQueueStatus(clientId: string): Promise<{
   skipped: number;
   isPaused: boolean;
   withinBusinessWindow: boolean;
+  conversion: {
+    dispatched: number;
+    replied: number;
+    qualified: number;
+    dismissed: number;
+  };
   recentItems: Array<{
     id: string;
     leadId: string;
@@ -820,6 +826,46 @@ export async function getProspectingQueueStatus(clientId: string): Promise<{
     unknown,
   ];
 
+  const [conversionRows] = (await pool.execute(
+    `SELECT
+       (SELECT COUNT(DISTINCT q.lead_id)
+        FROM megadesk_crm_prospecting_queue q
+        JOIN megadesk_domain_conversations c
+          ON c.client_id = q.client_id AND c.crm_client_id = q.lead_id
+        WHERE q.client_id = ?
+          AND q.status = 'sent'
+          AND EXISTS (
+            SELECT 1 FROM megadesk_domain_conversations_messages m
+            WHERE m.client_id = c.client_id
+              AND m.conversation_id = c.conversation_id
+              AND m.direction = 'inbound'
+          )) AS replied,
+       (SELECT COUNT(*)
+        FROM megadesk_crm_clients l
+        WHERE l.client_id = ?
+          AND l.origin = 'prospeccao_google'
+          AND (
+            LOWER(COALESCE(l.tags, '')) LIKE '%etapa:qualificado%'
+            OR EXISTS (
+              SELECT 1 FROM megadesk_crm_opportunities o
+              WHERE o.client_id = l.client_id AND o.crm_client_id = l.crm_client_id AND o.status = 'open'
+            )
+          )) AS qualified,
+       (SELECT COUNT(*)
+        FROM megadesk_crm_clients l
+        WHERE l.client_id = ?
+          AND l.origin = 'prospeccao_google'
+          AND (
+            l.status IN ('inativo', 'cancelado')
+            OR LOWER(COALESCE(l.tags, '')) LIKE '%sem_demanda_atual%'
+            OR LOWER(COALESCE(l.tags, '')) LIKE '%etapa:descartado%'
+          )) AS dismissed`,
+    [clientId, clientId, clientId]
+  )) as [
+    Array<{ replied: number; qualified: number; dismissed: number }>,
+    unknown,
+  ];
+
   const [recentItems] = (await pool.execute(
     `SELECT
        id,
@@ -850,19 +896,27 @@ export async function getProspectingQueueStatus(clientId: string): Promise<{
   ];
 
   const s = summaryRows?.[0];
+  const conv = conversionRows?.[0];
   const pending = Number(s?.pending ?? 0);
+  const sentTotal = Number(s?.sentTotal ?? 0);
   const withinWindow = isWithinBusinessWindow(now, false);
 
   return {
     pending,
     sentToday: Number(s?.sentToday ?? 0),
     dailyLimit: Number(s?.dailyLimit ?? 40),
-    sentTotal: Number(s?.sentTotal ?? 0),
+    sentTotal,
     failed: Number(s?.failed ?? 0),
     cancelled: Number(s?.cancelled ?? 0),
     skipped: Number(s?.skipped ?? 0),
     isPaused: pending > 0 && !withinWindow,
     withinBusinessWindow: withinWindow,
+    conversion: {
+      dispatched: sentTotal,
+      replied: Number(conv?.replied ?? 0),
+      qualified: Number(conv?.qualified ?? 0),
+      dismissed: Number(conv?.dismissed ?? 0),
+    },
     recentItems: recentItems || [],
   };
 }

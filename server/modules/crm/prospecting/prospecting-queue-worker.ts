@@ -363,7 +363,7 @@ async function ensureOutreachConversation(
          (conversation_id, client_id, crm_client_id, public_code, contact_id, origin, channel, provider,
           integration_id, active_key, customer_name, phone, company, status, last_message, time_label, messages_json,
           assigned_user_id, assigned_user_name, ia_active, bot_suspended_at, opened_at)
-         VALUES (?, ?, ?, ?, ?, 'prospeccao_b2b', 'whatsapp', 'evolution', ?, ?, ?, ?, ?, 'open', '', '', '[]', ?, 'Prospecção B2B', 0, DATE_ADD(NOW(), INTERVAL 24 HOUR), NOW())`,
+         VALUES (?, ?, ?, ?, ?, 'prospeccao_b2b', 'whatsapp', 'evolution', ?, ?, ?, ?, ?, 'bot', '', '', '[]', 'bot_system', 'Prospecção B2B', 1, NULL, NOW())`,
         [
           conversationId,
           params.clientId,
@@ -375,7 +375,6 @@ async function ensureOutreachConversation(
           params.customerName,
           canonicalPhone,
           params.customerName,
-          params.userId,
         ]
       );
       return publicCode;

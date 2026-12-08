@@ -24,6 +24,11 @@ import { formatTenantMemoryForPrompt, getTenantAiMemory, getTenantCompanyName } 
 import { getTenantNicheContext, hasTenantDeliveryAccess } from "../niche-guard";
 import { getRestaurantMenuCatalog, ingestExternalDeliveryOrder } from "../delivery/delivery.service";
 import { DEFAULT_BOT_SETTINGS, getBotSettings, stripEmojisFromText } from "./bot-settings.service";
+import {
+  executeDismissB2bProspect,
+  executeQualifyB2bProspect,
+  loadB2bProspectingContext,
+} from "../crm/prospecting/prospecting-triage";
 
 export interface ProcessBotMessageInput {
   tenantId: string;
@@ -31,6 +36,7 @@ export interface ProcessBotMessageInput {
   phone: string;
   text: string;
   customerName?: string;
+  isB2bProspecting?: boolean;
 }
 
 export interface BotProcessOutcome {
@@ -84,6 +90,9 @@ export async function processCognitiveBotMessage(
     const restaurantMenu = isRestaurantNiche
       ? await getRestaurantMenuCatalog(tenantId, undefined, pool).catch(() => [])
       : [];
+    const b2bCtx = input.isB2bProspecting
+      ? await loadB2bProspectingContext(tenantId, conversationId, pool).catch(() => null)
+      : null;
 
     let activeScripts: Array<{ name: string; description: string; systemPrompt: string; initialMessage: string }> = [];
     try {
@@ -152,6 +161,7 @@ export async function processCognitiveBotMessage(
 
     // 4. Declaração das ferramentas cognitivas integradas ao ERP/CRM
     let requestedHumanTransfer = false;
+    let b2bTriageHandled = false;
     let transferReason = "Solicitado via atendimento inteligente";
 
     const tools: Record<string, any> = {
@@ -255,6 +265,90 @@ export async function processCognitiveBotMessage(
           };
         },
       } as any),
+
+      qualify_b2b_prospect: tool({
+        description:
+          "Qualifica uma empresa prospectada via B2B quando ela demonstra interesse real ou pede orçamento, criando o card na etapa Qualificação do Funil de Vendas, gerando tarefa de retorno em Atividades e transferindo para atendimento humano.",
+        parameters: z.object({
+          summary: z
+            .string()
+            .min(5)
+            .describe("Resumo objetivo do que o cliente precisa (itens/serviço, data ou prazo, quantidade e cidade/local)"),
+          estimatedValue: z
+            .number()
+            .min(0)
+            .optional()
+            .describe("Valor estimado em reais se mencionado pelo contato (padrão 0)"),
+          contactName: z
+            .string()
+            .optional()
+            .describe("Nome do decisor ou contato caso ele tenha se identificado"),
+        }),
+        execute: async ({
+          summary,
+          estimatedValue,
+          contactName,
+        }: {
+          summary: string;
+          estimatedValue?: number;
+          contactName?: string;
+        }) => {
+          try {
+            const res = await executeQualifyB2bProspect(
+              {
+                tenantId,
+                conversationId,
+                phone,
+                summary,
+                estimatedValue,
+                contactName,
+              },
+              { pool }
+            );
+            b2bTriageHandled = true;
+            return {
+              ...res,
+              message:
+                "Lead qualificado no Funil de Vendas, atividade criada e conversa transferida para especialista humano. Avise o contato cordialmente que um especialista já vai enviar a proposta.",
+            };
+          } catch (err: any) {
+            return {
+              success: false,
+              error: err?.message || "Falha ao qualificar prospect B2B.",
+            };
+          }
+        },
+      } as any),
+
+      dismiss_b2b_prospect: tool({
+        description:
+          "Marca uma empresa prospectada via B2B como Descartado / Sem Interesse quando o contato informar que não precisa no momento, já possui fornecedor ou não tem interesse, encerrando a atuação da IA sem gerar card no Funil.",
+        parameters: z.object({
+          reason: z
+            .string()
+            .min(3)
+            .describe("Motivo informado (ex: Sem demanda no momento, Já possui fornecedor, Número incorreto)"),
+        }),
+        execute: async ({ reason }: { reason: string }) => {
+          try {
+            const res = await executeDismissB2bProspect(
+              { tenantId, conversationId, reason },
+              { pool }
+            );
+            b2bTriageHandled = true;
+            return {
+              ...res,
+              message:
+                "Lead marcado como Sem Interesse / Descartado e IA encerrada. Agradeça cordialmente pela atenção e despeça-se de forma breve.",
+            };
+          } catch (err: any) {
+            return {
+              success: false,
+              error: err?.message || "Falha ao registrar descarte B2B.",
+            };
+          }
+        },
+      } as any),
     };
 
     // Ferramenta exclusiva para tenants do nicho Restaurante: fechamento estruturado de pedido delivery
@@ -354,6 +448,20 @@ export async function processCognitiveBotMessage(
 - Quando houver roteiros ativos, textos prontos ou mensagens iniciais cadastradas aplicáveis à solicitação, reproduza o texto EXATAMENTE caractere por caractere, sem parafrasear, sem inventar saudações extras e sem alterar palavras.\n\n`
       : "";
 
+    const b2bProspectingBlock = b2bCtx?.isB2bProspecting
+      ? `\n\n=== CONTEXTO DE PROSPECÇÃO B2B ATIVA ===
+- Empresa prospectada: ${b2bCtx.companyName}
+${b2bCtx.niche ? `- Nicho pesquisado: ${b2bCtx.niche}\n` : ""}${b2bCtx.cityState ? `- Cidade/UF: ${b2bCtx.cityState}\n` : ""}${
+          b2bCtx.initialOutreachMessage
+            ? `- Mensagem de abordagem inicial já enviada por nós:\n"${b2bCtx.initialOutreachMessage}"\n`
+            : ""
+        }
+DIRETRIZES OBRIGATÓRIAS PARA RESPOSTAS DE PROSPECÇÃO B2B:
+- Continue o assunto naturalmente a partir da abordagem inicial acima, com tom consultivo, direto, educado e humano (mensagens curtas de WhatsApp, sem textões ou listas longas).
+- Se o contato disser que NÃO precisa no momento, que já tem fornecedor ou não tem interesse: chame IMEDIATAMENTE \`dismiss_b2b_prospect\` com o motivo e despeça-se agradecendo de forma cordial.
+- Se o contato pedir orçamento, preço, catálogo ou demonstrar interesse real: faça no máximo 1 ou 2 perguntas rápidas para levantar necessidade/itens, data ou prazo e cidade/local. Assim que tiver o contexto mínimo, acione IMEDIATAMENTE \`qualify_b2b_prospect\` e avise que um especialista já vai enviar a proposta.`
+      : "";
+
     const systemInstruction = `${strictLiteralPrefix}Você é o assistente virtual de atendimento da empresa "${companyName}".
 Você atende clientes via WhatsApp em português brasileiro de forma acolhedora, prestativa, ágil, direta e altamente profissional.
 
@@ -375,7 +483,7 @@ Diretrizes obrigatórias de comportamento:
 
 4. Formate mensagens de forma limpa para WhatsApp: use quebras de linha e negrito (*texto*) onde facilitar a leitura. Evite textos excessivamente longos.
 
-${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}`;
+${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}${b2bProspectingBlock}`;
 
     const googleInstance = createGoogleGenerativeAI({ apiKey });
     const targetModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
@@ -414,7 +522,7 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}`;
     }
 
     // 6. Se o transbordo humano foi acionado por ferramenta ou detecção
-    if (requestedHumanTransfer) {
+    if (requestedHumanTransfer && !b2bTriageHandled) {
       await transferConversationToHuman({
         tenantId,
         conversationId,
@@ -428,7 +536,7 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}`;
     }
 
     // 7. Se não houve texto de resposta gerado (ou falha na geração de texto), aciona transbordo elegante
-    if (!replyText) {
+    if (!replyText && !b2bTriageHandled) {
       console.log(`[BotGeminiEngine] Resposta vazia da IA. Executando transbordo elegante para conv=${conversationId}...`);
       await transferConversationToHuman({
         tenantId,
@@ -440,20 +548,22 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}`;
       requestedHumanTransfer = true;
     }
 
-    // 8. Envia a resposta via WhatsApp e grava no histórico
-    await deliverBotMessage({
-      tenantId,
-      conversationId,
-      phone,
-      text: replyText,
-    });
+    if (replyText) {
+      // 8. Envia a resposta via WhatsApp e grava no histórico
+      await deliverBotMessage({
+        tenantId,
+        conversationId,
+        phone,
+        text: replyText,
+      });
+    }
 
-    console.log(`[BotGeminiEngine] Resposta enviada com sucesso para conv=${conversationId} (transferred=${requestedHumanTransfer})`);
+    console.log(`[BotGeminiEngine] Resposta enviada com sucesso para conv=${conversationId} (transferred=${requestedHumanTransfer || b2bTriageHandled})`);
 
     return {
-      replied: true,
+      replied: Boolean(replyText),
       replyText,
-      transferredToHuman: requestedHumanTransfer,
+      transferredToHuman: requestedHumanTransfer || b2bTriageHandled,
     };
   } catch (error: any) {
     console.error(`[BotGeminiEngine] Erro ao processar mensagem do bot para tenant=${tenantId}:`, error);

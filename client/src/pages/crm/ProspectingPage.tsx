@@ -426,6 +426,66 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
             </div>
           </div>
 
+          {/* Indicadores de Conversão & Triagem IA (Fase 3) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Conversão da Prospecção B2B (Triagem IA)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Respostas qualificadas pela IA entram automaticamente no Funil de Vendas e geram tarefa em Atividades.
+                </p>
+              </div>
+              {onNavigate && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onNavigate("pipeline")}
+                  className="gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-semibold"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+                  Abrir Funil de Vendas
+                </Button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Disparados
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  {queueStatusQuery.data?.conversion?.dispatched ?? 0}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Respondidos
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-blue-600 dark:text-blue-400">
+                  {queueStatusQuery.data?.conversion?.replied ?? 0}
+                </p>
+              </div>
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Qualificados no Funil
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  {queueStatusQuery.data?.conversion?.qualified ?? 0}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Sem Interesse
+                </p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-slate-600 dark:text-slate-400">
+                  {queueStatusQuery.data?.conversion?.dismissed ?? 0}
+                </p>
+              </div>
+            </div>
+          </div>
+
           {/* Barra de ações da Fila */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
             <div className="space-y-0.5">

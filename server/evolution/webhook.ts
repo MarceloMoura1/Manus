@@ -949,7 +949,7 @@ export async function saveIncomingMessage(
     const activeKey = createHash("sha256").update(`${clientId}\0evolution\0${integrationId}\0${contactId}`).digest("hex");
     // 1. Busca conversa existente pelo telefone
     const [convRows] = await connection.execute(
-      `SELECT conversation_id, messages_json, customer_name, status, assigned_user_id, bot_suspended_at
+      `SELECT conversation_id, messages_json, customer_name, status, origin, ia_active, assigned_user_id, bot_suspended_at
        FROM megadesk_domain_conversations
        WHERE client_id = ? AND status IN ('open', 'bot', 'in_progress', 'waiting_human')
          AND (active_key = ? OR (active_key IS NULL AND phone IN (?, ?, ?)))
@@ -979,6 +979,7 @@ export async function saveIncomingMessage(
 
     let finalConversationId = "";
     let shouldTriggerBot = false;
+    let isB2bProspectingConv = false;
 
     if (convRows && convRows.length > 0) {
       // ─── Conversa existente: adiciona mensagem ───────────────────────────
@@ -986,11 +987,27 @@ export async function saveIncomingMessage(
       const convId    = conv.conversation_id;
       finalConversationId = convId;
 
-      // Se a conversa já é humana (open, in_progress, waiting_human), não dispara o bot.
-      // Se for bot, dispara o orquestrador; ele reavalia a trava de pausa por tenant
-      // (bot_human_pause_hours) via checkBotEligibility.
-      if (conv.status === "bot") {
+      // Se a conversa já é humana (open, in_progress, waiting_human), não dispara o bot —
+      // exceto quando for origem Prospecção B2B ainda sem operador humano nem suspensão ativa.
+      const isB2bEligible =
+        conv.origin === "prospeccao_b2b" &&
+        (!conv.bot_suspended_at || new Date(conv.bot_suspended_at).getTime() <= at.getTime()) &&
+        (!conv.assigned_user_id || conv.assigned_user_id === "bot_system");
+
+      if (conv.origin === "prospeccao_b2b") {
+        isB2bProspectingConv = true;
+      }
+
+      if (conv.status === "bot" || isB2bEligible) {
         shouldTriggerBot = true;
+        if (isB2bEligible && conv.status !== "bot") {
+          await connection.execute(
+            `UPDATE megadesk_domain_conversations
+             SET status = 'bot', assigned_user_id = 'bot_system', ia_active = 1, updated_at = NOW()
+             WHERE conversation_id = ? AND client_id = ?`,
+            [convId, clientId]
+          );
+        }
       }
       const replyToMessageId = await resolveReplyToMessageId(convId);
       const inserted = await persistCanonicalMessage(connection, {
@@ -1101,6 +1118,7 @@ export async function saveIncomingMessage(
             phone,
             text,
             customerName: contactName,
+            ...(isB2bProspectingConv ? { isB2bProspecting: true } : {}),
           });
         } catch (botErr) {
           console.error("[BotEngine] Falha ao enfileirar mensagem no orquestrador do bot:", botErr);

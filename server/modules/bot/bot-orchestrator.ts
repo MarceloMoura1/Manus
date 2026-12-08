@@ -46,6 +46,7 @@ export interface BotDispatchInput {
   phone: string;
   text: string;
   customerName?: string;
+  isB2bProspecting?: boolean;
 }
 
 async function deliverTurnItems(
@@ -124,9 +125,16 @@ export async function dispatchBotConversationMessage(input: BotDispatchInput): P
     }
   }
 
-  // Modo IA Cognitiva: Gemini conduz o atendimento com a Base de Conhecimento.
-  if (mode === "ai") {
-    await processCognitiveBotMessage({ tenantId, conversationId, phone, text, customerName });
+  // Modo IA Cognitiva ou Triagem B2B de Prospecção Ativa: Gemini conduz o atendimento.
+  if (mode === "ai" || input.isB2bProspecting) {
+    await processCognitiveBotMessage({
+      tenantId,
+      conversationId,
+      phone,
+      text,
+      customerName,
+      isB2bProspecting: input.isB2bProspecting,
+    });
     return;
   }
 

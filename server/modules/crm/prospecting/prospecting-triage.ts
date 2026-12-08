@@ -1,0 +1,452 @@
+import { randomUUID } from "node:crypto";
+import type { Pool } from "mysql2/promise";
+import { getPool } from "../../../db";
+import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
+
+export interface B2bProspectingContext {
+  isB2bProspecting: boolean;
+  leadId: string | null;
+  companyName: string;
+  niche: string;
+  cityState: string;
+  initialOutreachMessage: string | null;
+}
+
+function extractNicheFromTags(tagsRaw: string | null | undefined): string {
+  const tokens = String(tagsRaw || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const found = tokens.find((t) => t.toLowerCase().startsWith("prospeccao:"));
+  return found ? found.slice("prospeccao:".length).replace(/_/g, " ").trim() : "";
+}
+
+function replaceStageTags(
+  tagsRaw: string | null | undefined,
+  stageTag: string,
+  extraTag?: string
+): string {
+  const tokens = String(tagsRaw || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => Boolean(t) && !t.toLowerCase().startsWith("etapa:"));
+  tokens.push(stageTag);
+  if (extraTag && !tokens.some((t) => t.toLowerCase() === extraTag.toLowerCase())) {
+    tokens.push(extraTag);
+  }
+  return tokens.join(", ");
+}
+
+export async function loadB2bProspectingContext(
+  tenantId: string,
+  conversationId: string,
+  poolOverride?: Pick<Pool, "execute">
+): Promise<B2bProspectingContext> {
+  const pool = poolOverride ?? getPool();
+  const [convRows] = (await pool.execute(
+    `SELECT
+       c.origin,
+       c.crm_client_id AS crmClientId,
+       c.phone,
+       c.company,
+       c.customer_name AS customerName
+     FROM megadesk_domain_conversations c
+     WHERE c.client_id = ? AND c.conversation_id = ?
+     LIMIT 1`,
+    [tenantId, conversationId]
+  )) as [
+    Array<{
+      origin: string | null;
+      crmClientId: string | null;
+      phone: string | null;
+      company: string | null;
+      customerName: string | null;
+    }>,
+    unknown,
+  ];
+
+  const conv = convRows?.[0];
+  if (!conv) {
+    return {
+      isB2bProspecting: false,
+      leadId: null,
+      companyName: "",
+      niche: "",
+      cityState: "",
+      initialOutreachMessage: null,
+    };
+  }
+
+  const phoneDigits = String(conv.phone || "").replace(/\D/g, "");
+  const suffix8 = phoneDigits.slice(-8);
+
+  // Busca lead associado por crm_client_id ou sufixo de telefone
+  let leadRow:
+    | {
+        crmClientId: string;
+        companyName: string;
+        city: string;
+        state: string;
+        tags: string;
+        origin: string;
+      }
+    | undefined;
+
+  if (conv.crmClientId) {
+    const [rows] = (await pool.execute(
+      `SELECT crm_client_id AS crmClientId, company_name AS companyName, city, state, tags, origin
+       FROM megadesk_crm_clients
+       WHERE client_id = ? AND crm_client_id = ?
+       LIMIT 1`,
+      [tenantId, conv.crmClientId]
+    )) as [Array<typeof leadRow>, unknown];
+    leadRow = rows?.[0];
+  } else if (suffix8) {
+    const [rows] = (await pool.execute(
+      `SELECT crm_client_id AS crmClientId, company_name AS companyName, city, state, tags, origin
+       FROM megadesk_crm_clients
+       WHERE client_id = ? AND lifecycle_state = 'active'
+         AND (RIGHT(REGEXP_REPLACE(COALESCE(whatsapp, ''), '[^0-9]', ''), 8) = ?
+           OR RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', ''), 8) = ?)
+       ORDER BY updated_at DESC
+       LIMIT 1`,
+      [tenantId, suffix8, suffix8]
+    )) as [Array<typeof leadRow>, unknown];
+    leadRow = rows?.[0];
+  }
+
+  // Busca última mensagem enviada pela fila de prospecção B2B
+  let queueRow:
+    | {
+        leadId: string;
+        companyName: string;
+        messageText: string;
+      }
+    | undefined;
+
+  if (leadRow?.crmClientId) {
+    const [qRows] = (await pool.execute(
+      `SELECT lead_id AS leadId, company_name AS companyName, message_text AS messageText
+       FROM megadesk_crm_prospecting_queue
+       WHERE client_id = ? AND lead_id = ? AND status = 'sent'
+       ORDER BY sent_at DESC
+       LIMIT 1`,
+      [tenantId, leadRow.crmClientId]
+    )) as [Array<typeof queueRow>, unknown];
+    queueRow = qRows?.[0];
+  } else if (suffix8) {
+    const [qRows] = (await pool.execute(
+      `SELECT lead_id AS leadId, company_name AS companyName, message_text AS messageText
+       FROM megadesk_crm_prospecting_queue
+       WHERE client_id = ? AND RIGHT(phone, 8) = ? AND status = 'sent'
+       ORDER BY sent_at DESC
+       LIMIT 1`,
+      [tenantId, suffix8]
+    )) as [Array<typeof queueRow>, unknown];
+    queueRow = qRows?.[0];
+  }
+
+  const tagsLower = String(leadRow?.tags || "").toLowerCase();
+  const isB2bProspecting =
+    conv.origin === "prospeccao_b2b" ||
+    leadRow?.origin === "prospeccao_google" ||
+    tagsLower.includes("prospeccao:") ||
+    Boolean(queueRow);
+
+  const cityState = [leadRow?.city?.trim(), leadRow?.state?.trim()]
+    .filter(Boolean)
+    .join("/");
+
+  return {
+    isB2bProspecting,
+    leadId: leadRow?.crmClientId || queueRow?.leadId || conv.crmClientId || null,
+    companyName:
+      leadRow?.companyName ||
+      queueRow?.companyName ||
+      conv.company ||
+      conv.customerName ||
+      "Empresa",
+    niche: extractNicheFromTags(leadRow?.tags),
+    cityState,
+    initialOutreachMessage: queueRow?.messageText || null,
+  };
+}
+
+export async function executeQualifyB2bProspect(
+  params: {
+    tenantId: string;
+    conversationId: string;
+    phone: string;
+    summary: string;
+    estimatedValue?: number;
+    contactName?: string;
+  },
+  deps?: {
+    pool?: Pick<Pool, "execute">;
+    emitEvent?: (
+      clientId: string,
+      event: string,
+      payload: Record<string, unknown>
+    ) => Promise<void> | void;
+  }
+): Promise<{
+  success: true;
+  leadId: string | null;
+  opportunityPublicId: string;
+  activityPublicId: string;
+  title: string;
+}> {
+  const pool = deps?.pool ?? getPool();
+  const emitEvent =
+    deps?.emitEvent ??
+    ((clientId: string, event: string, payload: Record<string, unknown>) =>
+      emitOperationalTenantEventAsync(clientId, event, payload));
+
+  const ctx = await loadB2bProspectingContext(
+    params.tenantId,
+    params.conversationId,
+    pool
+  );
+  const leadId = ctx.leadId;
+  const companyName = ctx.companyName || "Cliente B2B";
+
+  // 1. Atualiza o Lead para "Qualificado"
+  if (leadId) {
+    const [leadRows] = (await pool.execute(
+      `SELECT tags, observations, responsible_name AS responsibleName
+       FROM megadesk_crm_clients
+       WHERE client_id = ? AND crm_client_id = ?
+       LIMIT 1`,
+      [params.tenantId, leadId]
+    )) as [
+      Array<{ tags: string; observations: string; responsibleName: string }>,
+      unknown,
+    ];
+
+    const currentLead = leadRows?.[0];
+    if (currentLead) {
+      const nextTags = replaceStageTags(currentLead.tags, "etapa:qualificado");
+      const nextResponsible =
+        params.contactName?.trim() || currentLead.responsibleName || "";
+      const nextObservations = [
+        currentLead.observations?.trim(),
+        `[Triagem IA • Qualificado] ${params.summary.trim()}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      await pool.execute(
+        `UPDATE megadesk_crm_clients
+         SET status = 'lead',
+             tags = ?,
+             responsible_name = ?,
+             observations = ?,
+             last_interaction_at = NOW(),
+             updated_at = NOW()
+         WHERE client_id = ? AND crm_client_id = ?`,
+        [nextTags, nextResponsible, nextObservations, params.tenantId, leadId]
+      );
+    }
+  }
+
+  // 2. Localiza a primeira etapa ativa do Funil de Vendas (Qualificação)
+  const [stageRows] = (await pool.execute(
+    `SELECT s.id AS stageId, s.pipeline_id AS pipelineId
+     FROM megadesk_crm_stages s
+     JOIN megadesk_crm_pipelines p
+       ON p.client_id = s.client_id AND p.id = s.pipeline_id
+     WHERE s.client_id = ? AND p.is_active = 1
+     ORDER BY p.is_default DESC, s.display_order ASC, s.id ASC
+     LIMIT 1`,
+    [params.tenantId]
+  )) as [Array<{ stageId: number; pipelineId: number }>, unknown];
+
+  let pipelineId = stageRows?.[0]?.pipelineId;
+  let stageId = stageRows?.[0]?.stageId;
+
+  if (!pipelineId || !stageId) {
+    // Cria pipeline e etapa padrão caso o tenant ainda não tenha inicializado o funil
+    const pipelinePublicId = randomUUID();
+    const [pipeRes] = (await pool.execute(
+      `INSERT INTO megadesk_crm_pipelines (public_id, client_id, name, is_default, is_active)
+       VALUES (?, ?, 'Funil Padrão', 1, 1)`,
+      [pipelinePublicId, params.tenantId]
+    )) as [{ insertId?: number }, unknown];
+    pipelineId = Number(pipeRes?.insertId ?? 1);
+
+    const stagePublicId = randomUUID();
+    const [stgRes] = (await pool.execute(
+      `INSERT INTO megadesk_crm_stages (public_id, client_id, pipeline_id, name, display_order, probability_pct, color)
+       VALUES (?, ?, ?, 'Qualificação', 1, 20, '#3B82F6')`,
+      [stagePublicId, params.tenantId, pipelineId]
+    )) as [{ insertId?: number }, unknown];
+    stageId = Number(stgRes?.insertId ?? 1);
+  }
+
+  // 3. Cria oportunidade no Funil de Vendas
+  const shortSummary = params.summary.trim().slice(0, 90);
+  const title = `[Prospecção B2B] ${companyName} — ${shortSummary}`.slice(0, 255);
+  const valueCents = Math.max(0, Math.round(Number(params.estimatedValue ?? 0) * 100));
+  const opportunityPublicId = randomUUID();
+
+  const [oppRes] = (await pool.execute(
+    `INSERT INTO megadesk_crm_opportunities
+     (public_id, client_id, pipeline_id, stage_id, crm_client_id, title, value_cents, currency, status, internal_responsible, observations)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'BRL', 'open', '', ?)`,
+    [
+      opportunityPublicId,
+      params.tenantId,
+      pipelineId,
+      stageId,
+      leadId,
+      title,
+      valueCents,
+      params.summary.trim(),
+    ]
+  )) as [{ insertId?: number }, unknown];
+
+  const opportunityId = oppRes?.insertId ? Number(oppRes.insertId) : null;
+
+  // 4. Cria atividade/tarefa de retorno para hoje
+  const activityPublicId = randomUUID();
+  await pool.execute(
+    `INSERT INTO megadesk_crm_activities
+     (public_id, client_id, opportunity_id, crm_client_id, type, title, description, due_at, status, assigned_to, created_by)
+     VALUES (?, ?, ?, ?, 'task', 'Enviar proposta / contatar lead qualificado via Prospecção B2B', ?, NOW(), 'pending', '', 'ai_triage')`,
+    [
+      activityPublicId,
+      params.tenantId,
+      opportunityId,
+      leadId,
+      params.summary.trim(),
+    ]
+  );
+
+  // 5. Transfere conversa para atendimento humano e suspende IA por 24h
+  await pool.execute(
+    `UPDATE megadesk_domain_conversations
+     SET status = 'open',
+         ia_active = 0,
+         assigned_user_id = NULL,
+         assigned_user_name = NULL,
+         bot_suspended_at = DATE_ADD(NOW(), INTERVAL 24 HOUR),
+         updated_at = NOW()
+     WHERE client_id = ? AND conversation_id = ?`,
+    [params.tenantId, params.conversationId]
+  );
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "conversation:updated", {
+      clientId: params.tenantId,
+      conversationId: params.conversationId,
+      status: "open",
+    })
+  ).catch(() => {});
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:opportunity.changed", {
+      clientId: params.tenantId,
+      opportunityPublicId,
+      crmClientId: leadId,
+    })
+  ).catch(() => {});
+
+  return {
+    success: true,
+    leadId,
+    opportunityPublicId,
+    activityPublicId,
+    title,
+  };
+}
+
+export async function executeDismissB2bProspect(
+  params: {
+    tenantId: string;
+    conversationId: string;
+    reason: string;
+  },
+  deps?: {
+    pool?: Pick<Pool, "execute">;
+    emitEvent?: (
+      clientId: string,
+      event: string,
+      payload: Record<string, unknown>
+    ) => Promise<void> | void;
+  }
+): Promise<{
+  success: true;
+  leadId: string | null;
+}> {
+  const pool = deps?.pool ?? getPool();
+  const emitEvent =
+    deps?.emitEvent ??
+    ((clientId: string, event: string, payload: Record<string, unknown>) =>
+      emitOperationalTenantEventAsync(clientId, event, payload));
+
+  const ctx = await loadB2bProspectingContext(
+    params.tenantId,
+    params.conversationId,
+    pool
+  );
+  const leadId = ctx.leadId;
+
+  if (leadId) {
+    const [leadRows] = (await pool.execute(
+      `SELECT tags, observations
+       FROM megadesk_crm_clients
+       WHERE client_id = ? AND crm_client_id = ?
+       LIMIT 1`,
+      [params.tenantId, leadId]
+    )) as [Array<{ tags: string; observations: string }>, unknown];
+
+    const currentLead = leadRows?.[0];
+    if (currentLead) {
+      const nextTags = replaceStageTags(
+        currentLead.tags,
+        "etapa:descartado",
+        "sem_demanda_atual"
+      );
+      const nextObservations = [
+        currentLead.observations?.trim(),
+        `[Triagem IA • Descartado / Sem Interesse] ${params.reason.trim()}`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      await pool.execute(
+        `UPDATE megadesk_crm_clients
+         SET status = 'inativo',
+             tags = ?,
+             observations = ?,
+             last_interaction_at = NOW(),
+             updated_at = NOW()
+         WHERE client_id = ? AND crm_client_id = ?`,
+        [nextTags, nextObservations, params.tenantId, leadId]
+      );
+    }
+  }
+
+  // Desativa a IA na conversa sem criar card no Funil de Vendas
+  await pool.execute(
+    `UPDATE megadesk_domain_conversations
+     SET ia_active = 0,
+         bot_suspended_at = DATE_ADD(NOW(), INTERVAL 24 HOUR),
+         updated_at = NOW()
+     WHERE client_id = ? AND conversation_id = ?`,
+    [params.tenantId, params.conversationId]
+  );
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "conversation:updated", {
+      clientId: params.tenantId,
+      conversationId: params.conversationId,
+    })
+  ).catch(() => {});
+
+  return {
+    success: true,
+    leadId,
+  };
+}
+
