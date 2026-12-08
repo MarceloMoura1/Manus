@@ -36,6 +36,10 @@ import { createTypebotStorageProxy } from "../modules/bot/typebot-storage-proxy"
 export { typebotWorkspaceService } from "../modules/bot/typebot-workspace.service";
 import { startTicketAttachmentReconciler } from "../chamados-attachment-reconciler";
 import { startRoutineScheduler, stopRoutineScheduler } from "../modules/assistant";
+import {
+  startProspectingQueueWorker,
+  stopProspectingQueueWorker,
+} from "../modules/crm/prospecting/prospecting-queue-worker";
 import { createSupplierUploadIngressMiddleware } from "./media-ingress";
 import {
   assertDisposableRuntimeConfig,
@@ -266,6 +270,7 @@ async function startServer() {
 
       try {
         stopRoutineScheduler();
+    stopProspectingQueueWorker();
         clearTenantConnections();
         await closePool();
         console.log("[Server] Pool de conexões MySQL encerrado com sucesso.");
@@ -284,6 +289,7 @@ async function startServer() {
   const onListening = () => {
     if (shouldStartTicketAttachmentReconciler()) startTicketAttachmentReconciler();
     startRoutineScheduler();
+    startProspectingQueueWorker();
     const displayHost = listenHost || "localhost";
     console.log(`\nMegaDesk rodando em http://${displayHost}:${port}`);
     console.log(`Admin:  http://${displayHost}:${port}/admin\n`);

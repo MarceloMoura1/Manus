@@ -11,5 +11,5 @@
 
 export { evolutionRouter }          from "./router";
 export { handleEvolutionWebhook }   from "./webhook";
-export { evoSendText, evoUpdateMessage } from "./client";
+export { evoSendText, evoUpdateMessage, evoCheckWhatsappNumbers } from "./client";
 export { getSession, ensureSessionTable } from "./session-store";

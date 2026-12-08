@@ -1,8 +1,10 @@
 import { router, megadeskProcedure } from "../../../_core/trpc";
 import { requireCrmLeadAccess } from "../../../crm-access";
 import {
+  enqueueOutreachInputSchema,
   prospectingImportInputSchema,
   prospectingSearchInputSchema,
+  validateWhatsappInputSchema,
 } from "./contracts";
 import * as service from "./service";
 
@@ -33,5 +35,30 @@ export const prospectingRouter = router({
       const tenantId = requireCrmLeadAccess(ctx);
       return service.importProspectedLeads(tenantId, input, actorName(ctx));
     }),
+
+  validateWhatsapp: megadeskProcedure
+    .input(validateWhatsappInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.validateWhatsappNumbers(tenantId, input);
+    }),
+
+  enqueueOutreach: megadeskProcedure
+    .input(enqueueOutreachInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      const userId = ctx.operationalUserId || ctx.userEmail || "operator";
+      return service.enqueueOutreachCampaign(tenantId, userId, input);
+    }),
+
+  queueStatus: megadeskProcedure.query(async ({ ctx }) => {
+    const tenantId = requireCrmLeadAccess(ctx);
+    return service.getProspectingQueueStatus(tenantId);
+  }),
+
+  cancelPendingQueue: megadeskProcedure.mutation(async ({ ctx }) => {
+    const tenantId = requireCrmLeadAccess(ctx);
+    return service.cancelPendingProspectingQueue(tenantId);
+  }),
 });
 

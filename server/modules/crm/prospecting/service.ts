@@ -1,10 +1,24 @@
+import { randomUUID } from "node:crypto";
+import { TRPCError } from "@trpc/server";
 import { getPool } from "../../../db";
+import { evoCheckWhatsappNumbers } from "../../../evolution/client";
 import * as leadsRepo from "../leads/repository";
+import {
+  computeStaggeredScheduleDates,
+  getBrasiliaParts,
+  interpolateOutreachTemplate,
+  isWithinBusinessWindow,
+  makeBrasiliaDate,
+  resolveConnectedEvolutionInstance,
+  toMysqlTimestamp,
+} from "./prospecting-queue-worker";
 import type {
+  EnqueueOutreachInput,
   ProspectingImportInput,
   ProspectingSearchInput,
   ProspectingSearchResult,
   ProspectedPlaceView,
+  ValidateWhatsappInput,
   WebsiteFilter,
 } from "./contracts";
 
@@ -430,6 +444,442 @@ export async function importProspectedLeads(
     importedCount,
     skippedDuplicatesCount,
     importedPlaceIds,
+  };
+}
+
+function mergeWhatsappStatusTag(tagsRaw: string | null | undefined, hasWhatsapp: boolean): string {
+  const tokens = String(tagsRaw || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        Boolean(t) &&
+        t.toLowerCase() !== "whatsapp:ativo" &&
+        t.toLowerCase() !== "whatsapp:inativo"
+    );
+  tokens.push(hasWhatsapp ? "whatsapp:ativo" : "whatsapp:inativo");
+  return tokens.join(", ");
+}
+
+function extractNicheFromLeadTags(tagsRaw: string | null | undefined): string {
+  const tokens = String(tagsRaw || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const nicheToken = tokens.find((t) => t.toLowerCase().startsWith("prospeccao:"));
+  if (!nicheToken) return "";
+  return nicheToken.slice("prospeccao:".length).replace(/_/g, " ").trim();
+}
+
+export async function validateWhatsappNumbers(
+  clientId: string,
+  input: ValidateWhatsappInput
+): Promise<{
+  results: Record<string, { hasWhatsapp: boolean; jid: string | null; canonicalPhone: string }>;
+  activeCount: number;
+  inactiveCount: number;
+}> {
+  let instanceName: string;
+  try {
+    instanceName = await resolveConnectedEvolutionInstance(clientId);
+  } catch (err) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        err instanceof Error
+          ? err.message
+          : "Nenhuma instância WhatsApp conectada. Conecte seu WhatsApp em Configurações > Conexões.",
+    });
+  }
+
+  const normalizedInputs = input.phones
+    .map((p) => ({ raw: p, info: normalizeBrazilianPhone(p) }))
+    .filter((p) => p.info.normalized.length >= 10);
+
+  const checkMap = await evoCheckWhatsappNumbers(
+    instanceName,
+    normalizedInputs.map((p) => p.info.normalized)
+  );
+
+  const results: Record<
+    string,
+    { hasWhatsapp: boolean; jid: string | null; canonicalPhone: string }
+  > = {};
+
+  let activeCount = 0;
+  let inactiveCount = 0;
+
+  for (const { raw, info } of normalizedInputs) {
+    const found = checkMap[info.normalized] ?? {
+      hasWhatsapp: false,
+      jid: null,
+      canonicalPhone: info.normalized,
+    };
+    results[raw] = found;
+    results[info.normalized] = found;
+    if (found.hasWhatsapp) activeCount++;
+    else inactiveCount++;
+  }
+
+  if (input.leadIds && input.leadIds.length > 0) {
+    const pool = getPool();
+    const placeholders = input.leadIds.map(() => "?").join(",");
+    const [leadRows] = (await pool.execute(
+      `SELECT crm_client_id AS crmClientId, phone, whatsapp, tags
+       FROM megadesk_crm_clients
+       WHERE client_id = ? AND crm_client_id IN (${placeholders})`,
+      [clientId, ...input.leadIds]
+    )) as [
+      Array<{ crmClientId: string; phone: string | null; whatsapp: string; tags: string }>,
+      unknown,
+    ];
+
+    for (const lead of leadRows || []) {
+      const candidateInfo = normalizeBrazilianPhone(lead.whatsapp || lead.phone);
+      if (!candidateInfo.normalized) continue;
+      const checked =
+        checkMap[candidateInfo.normalized] ??
+        Object.values(checkMap).find(
+          (v) => v.canonicalPhone.slice(-8) === candidateInfo.suffix8
+        );
+      if (!checked) continue;
+
+      const updatedTags = mergeWhatsappStatusTag(lead.tags, checked.hasWhatsapp);
+      const updatedWhatsapp = checked.hasWhatsapp
+        ? checked.canonicalPhone
+        : lead.whatsapp || candidateInfo.normalized;
+
+      await pool.execute(
+        `UPDATE megadesk_crm_clients
+         SET tags = ?, whatsapp = ?, updated_at = NOW()
+         WHERE client_id = ? AND crm_client_id = ?`,
+        [updatedTags, updatedWhatsapp, clientId, lead.crmClientId]
+      );
+    }
+  }
+
+  return { results, activeCount, inactiveCount };
+}
+
+export async function enqueueOutreachCampaign(
+  clientId: string,
+  userId: string,
+  input: EnqueueOutreachInput
+): Promise<{
+  queuedCount: number;
+  skippedCount: number;
+  estimatedCompletionAt: string | null;
+}> {
+  let instanceName: string;
+  try {
+    instanceName = await resolveConnectedEvolutionInstance(clientId);
+  } catch (err) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        err instanceof Error
+          ? err.message
+          : "Nenhuma instância WhatsApp conectada. Conecte seu WhatsApp em Configurações > Conexões.",
+    });
+  }
+
+  const pool = getPool();
+  const uniqueLeadIds = Array.from(new Set(input.leadIds));
+  const placeholders = uniqueLeadIds.map(() => "?").join(",");
+  const [leadRows] = (await pool.execute(
+    `SELECT crm_client_id AS crmClientId, company_name AS companyName, phone, whatsapp, city, tags
+     FROM megadesk_crm_clients
+     WHERE client_id = ? AND lifecycle_state = 'active' AND crm_client_id IN (${placeholders})`,
+    [clientId, ...uniqueLeadIds]
+  )) as [
+    Array<{
+      crmClientId: string;
+      companyName: string;
+      phone: string | null;
+      whatsapp: string;
+      city: string;
+      tags: string;
+    }>,
+    unknown,
+  ];
+
+  if (!leadRows || leadRows.length === 0) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Nenhum lead válido encontrado para este cliente.",
+    });
+  }
+
+  // Leads que ainda não foram validados como ativo/inativo passam por validação automática
+  const leadsNeedingValidation = leadRows.filter((l) => {
+    const t = String(l.tags || "").toLowerCase();
+    return !t.includes("whatsapp:ativo") && !t.includes("whatsapp:inativo");
+  });
+
+  const autoValidatedMap = new Map<string, { hasWhatsapp: boolean; canonicalPhone: string }>();
+  if (leadsNeedingValidation.length > 0) {
+    const phonesToValidate = leadsNeedingValidation
+      .map((l) => normalizeBrazilianPhone(l.whatsapp || l.phone).normalized)
+      .filter((p) => p.length >= 10);
+
+    if (phonesToValidate.length > 0) {
+      const checkMap = await evoCheckWhatsappNumbers(instanceName, phonesToValidate);
+      for (const lead of leadsNeedingValidation) {
+        const info = normalizeBrazilianPhone(lead.whatsapp || lead.phone);
+        const checked = info.normalized ? checkMap[info.normalized] : undefined;
+        const hasWa = Boolean(checked?.hasWhatsapp);
+        const canonical = checked?.canonicalPhone || info.normalized;
+        autoValidatedMap.set(lead.crmClientId, {
+          hasWhatsapp: hasWa,
+          canonicalPhone: canonical,
+        });
+        const nextTags = mergeWhatsappStatusTag(lead.tags, hasWa);
+        await pool.execute(
+          `UPDATE megadesk_crm_clients
+           SET tags = ?, whatsapp = ?, updated_at = NOW()
+           WHERE client_id = ? AND crm_client_id = ?`,
+          [nextTags, hasWa ? canonical : lead.whatsapp, clientId, lead.crmClientId]
+        );
+      }
+    }
+  }
+
+  // Carrega telefones abordados nos últimos 30 dias + já pendentes na fila
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const [recentQueueRows] = (await pool.execute(
+    `SELECT phone FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ?
+       AND (status = 'pending' OR (status = 'sent' AND sent_at >= ?))`,
+    [clientId, toMysqlTimestamp(thirtyDaysAgo)]
+  )) as [Array<{ phone: string }>, unknown];
+
+  const blockedSuffixes = new Set(
+    (recentQueueRows || [])
+      .map((r) => String(r.phone || "").replace(/\D/g, "").slice(-8))
+      .filter(Boolean)
+  );
+
+  const eligibleLeads: Array<{
+    crmClientId: string;
+    companyName: string;
+    phone: string;
+    city: string;
+    niche: string;
+  }> = [];
+  let skippedCount = 0;
+
+  for (const lead of leadRows) {
+    const tagsLower = String(lead.tags || "").toLowerCase();
+    const autoCheck = autoValidatedMap.get(lead.crmClientId);
+    const hasWhatsapp = tagsLower.includes("whatsapp:ativo")
+      ? true
+      : tagsLower.includes("whatsapp:inativo")
+        ? false
+        : Boolean(autoCheck?.hasWhatsapp);
+
+    const phoneInfo = normalizeBrazilianPhone(
+      autoCheck?.canonicalPhone || lead.whatsapp || lead.phone
+    );
+    const canonicalPhone = phoneInfo.normalized;
+
+    if (
+      !hasWhatsapp ||
+      !canonicalPhone ||
+      (phoneInfo.suffix8 && blockedSuffixes.has(phoneInfo.suffix8))
+    ) {
+      skippedCount++;
+      continue;
+    }
+
+    if (phoneInfo.suffix8) {
+      blockedSuffixes.add(phoneInfo.suffix8);
+    }
+
+    eligibleLeads.push({
+      crmClientId: lead.crmClientId,
+      companyName: lead.companyName,
+      phone: canonicalPhone,
+      city: lead.city || "",
+      niche: extractNicheFromLeadTags(lead.tags),
+    });
+  }
+
+  if (eligibleLeads.length === 0) {
+    return {
+      queuedCount: 0,
+      skippedCount,
+      estimatedCompletionAt: null,
+    };
+  }
+
+  const now = new Date();
+  const p = getBrasiliaParts(now);
+  const dayStartUtc = makeBrasiliaDate(p.year, p.month, p.day, 0, 0, 0);
+  const [sentTodayRows] = (await pool.execute(
+    `SELECT COUNT(*) AS sentToday
+     FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ? AND status = 'sent' AND sent_at >= ?`,
+    [clientId, toMysqlTimestamp(dayStartUtc)]
+  )) as [Array<{ sentToday: number }>, unknown];
+
+  const sentToday = Number(sentTodayRows?.[0]?.sentToday ?? 0);
+  const scheduledDates = computeStaggeredScheduleDates({
+    count: eligibleLeads.length,
+    startAt: now,
+    sentTodayCount: sentToday,
+    dailyLimit: input.dailyLimit,
+    minDelaySeconds: input.minDelaySeconds,
+    maxDelaySeconds: input.maxDelaySeconds,
+    allowSaturdayMorning: input.allowSaturdayMorning,
+  });
+
+  for (let i = 0; i < eligibleLeads.length; i++) {
+    const lead = eligibleLeads[i];
+    const scheduledAt = scheduledDates[i];
+    const messageText = interpolateOutreachTemplate(input.messageTemplate, {
+      empresa: lead.companyName,
+      cidade: lead.city,
+      nicho: lead.niche,
+      scheduledAt,
+    });
+
+    await pool.execute(
+      `INSERT INTO megadesk_crm_prospecting_queue
+       (id, client_id, user_id, lead_id, company_name, phone, message_text, status, daily_limit, scheduled_for)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      [
+        `pq-${randomUUID()}`,
+        clientId,
+        userId,
+        lead.crmClientId,
+        lead.companyName.slice(0, 255),
+        lead.phone.slice(0, 32),
+        messageText,
+        input.dailyLimit,
+        toMysqlTimestamp(scheduledAt),
+      ]
+    );
+  }
+
+  const lastScheduled = scheduledDates[scheduledDates.length - 1];
+  return {
+    queuedCount: eligibleLeads.length,
+    skippedCount,
+    estimatedCompletionAt: lastScheduled ? lastScheduled.toISOString() : null,
+  };
+}
+
+export async function getProspectingQueueStatus(clientId: string): Promise<{
+  pending: number;
+  sentToday: number;
+  dailyLimit: number;
+  sentTotal: number;
+  failed: number;
+  cancelled: number;
+  skipped: number;
+  isPaused: boolean;
+  withinBusinessWindow: boolean;
+  recentItems: Array<{
+    id: string;
+    leadId: string;
+    companyName: string;
+    phone: string;
+    status: string;
+    scheduledFor: string;
+    sentAt: string | null;
+    errorMessage: string | null;
+  }>;
+}> {
+  const pool = getPool();
+  const now = new Date();
+  const p = getBrasiliaParts(now);
+  const dayStartUtc = makeBrasiliaDate(p.year, p.month, p.day, 0, 0, 0);
+
+  const [summaryRows] = (await pool.execute(
+    `SELECT
+       SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+       SUM(CASE WHEN status = 'sent' THEN 1 ELSE 0 END) AS sentTotal,
+       SUM(CASE WHEN status = 'sent' AND sent_at >= ? THEN 1 ELSE 0 END) AS sentToday,
+       SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+       SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+       SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped,
+       COALESCE(MAX(CASE WHEN status = 'pending' THEN daily_limit ELSE NULL END), MAX(daily_limit), 40) AS dailyLimit
+     FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ?`,
+    [toMysqlTimestamp(dayStartUtc), clientId]
+  )) as [
+    Array<{
+      pending: number;
+      sentTotal: number;
+      sentToday: number;
+      failed: number;
+      cancelled: number;
+      skipped: number;
+      dailyLimit: number;
+    }>,
+    unknown,
+  ];
+
+  const [recentItems] = (await pool.execute(
+    `SELECT
+       id,
+       lead_id AS leadId,
+       company_name AS companyName,
+       phone,
+       status,
+       scheduled_for AS scheduledFor,
+       sent_at AS sentAt,
+       error_message AS errorMessage
+     FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ?
+     ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, scheduled_for ASC, created_at DESC
+     LIMIT 25`,
+    [clientId]
+  )) as [
+    Array<{
+      id: string;
+      leadId: string;
+      companyName: string;
+      phone: string;
+      status: string;
+      scheduledFor: string;
+      sentAt: string | null;
+      errorMessage: string | null;
+    }>,
+    unknown,
+  ];
+
+  const s = summaryRows?.[0];
+  const pending = Number(s?.pending ?? 0);
+  const withinWindow = isWithinBusinessWindow(now, false);
+
+  return {
+    pending,
+    sentToday: Number(s?.sentToday ?? 0),
+    dailyLimit: Number(s?.dailyLimit ?? 40),
+    sentTotal: Number(s?.sentTotal ?? 0),
+    failed: Number(s?.failed ?? 0),
+    cancelled: Number(s?.cancelled ?? 0),
+    skipped: Number(s?.skipped ?? 0),
+    isPaused: pending > 0 && !withinWindow,
+    withinBusinessWindow: withinWindow,
+    recentItems: recentItems || [],
+  };
+}
+
+export async function cancelPendingProspectingQueue(
+  clientId: string
+): Promise<{ cancelledCount: number }> {
+  const pool = getPool();
+  const [result] = (await pool.execute(
+    `UPDATE megadesk_crm_prospecting_queue
+     SET status = 'cancelled'
+     WHERE client_id = ? AND status = 'pending'`,
+    [clientId]
+  )) as [{ affectedRows?: number }, unknown];
+
+  return {
+    cancelledCount: Number(result?.affectedRows ?? 0),
   };
 }
 

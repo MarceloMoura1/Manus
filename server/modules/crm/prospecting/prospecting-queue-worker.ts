@@ -1,0 +1,645 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Pool, PoolConnection } from "mysql2/promise";
+import { getPool } from "../../../db";
+import { evoGetStatus, evoSendText } from "../../../evolution/client";
+import { getSession, instanceNameFor } from "../../../evolution/session-store";
+import { executeOutboundAttempt } from "../../../conversation-outbound";
+import { withPublicCodeRetry } from "../../../conversation-public-code";
+import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
+
+const BRASILIA_TZ = "America/Sao_Paulo";
+const WORKER_INTERVAL_MS = 15_000;
+const MAX_DAILY_LIMIT = 100;
+
+export interface BrasiliaDateParts {
+  year: number;
+  month: number;
+  day: number;
+  weekday: number; // 0 = Sun ... 6 = Sat
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+const WEEKDAY_MAP: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+export function getBrasiliaParts(date: Date): BrasiliaDateParts {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: BRASILIA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const parts = formatter.formatToParts(date);
+  const byType = new Map(parts.map((p) => [p.type, p.value]));
+  const rawHour = Number(byType.get("hour") ?? 0);
+  return {
+    year: Number(byType.get("year") ?? 1970),
+    month: Number(byType.get("month") ?? 1),
+    day: Number(byType.get("day") ?? 1),
+    weekday: WEEKDAY_MAP[byType.get("weekday") ?? "Mon"] ?? 1,
+    hour: rawHour === 24 ? 0 : rawHour,
+    minute: Number(byType.get("minute") ?? 0),
+    second: Number(byType.get("second") ?? 0),
+  };
+}
+
+/**
+ * Converte data/hora de Brasília (UTC-3 fixo no Brasil) para Date UTC.
+ */
+export function makeBrasiliaDate(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second = 0
+): Date {
+  // America/Sao_Paulo é UTC-3 (sem horário de verão desde 2019)
+  return new Date(Date.UTC(year, month - 1, day, hour + 3, minute, second, 0));
+}
+
+export function isWithinBusinessWindow(
+  date: Date,
+  allowSaturdayMorning = false
+): boolean {
+  const p = getBrasiliaParts(date);
+  const minutesOfDay = p.hour * 60 + p.minute;
+  const openMin = 8 * 60 + 30; // 08:30
+
+  if (p.weekday >= 1 && p.weekday <= 5) {
+    const closeMin = 18 * 60 + 30; // 18:30
+    return minutesOfDay >= openMin && minutesOfDay <= closeMin;
+  }
+
+  if (allowSaturdayMorning && p.weekday === 6) {
+    const satCloseMin = 12 * 60; // 12:00
+    return minutesOfDay >= openMin && minutesOfDay <= satCloseMin;
+  }
+
+  return false;
+}
+
+export function nextBusinessWindowStart(
+  date: Date,
+  allowSaturdayMorning = false
+): Date {
+  const p = getBrasiliaParts(date);
+  const minutesOfDay = p.hour * 60 + p.minute;
+  const isWorkday =
+    (p.weekday >= 1 && p.weekday <= 5) ||
+    (allowSaturdayMorning && p.weekday === 6);
+
+  if (isWorkday && minutesOfDay < 8 * 60 + 30) {
+    return makeBrasiliaDate(p.year, p.month, p.day, 8, 35, 0);
+  }
+
+  for (let offset = 1; offset <= 7; offset++) {
+    const probe = new Date(date.getTime() + offset * 24 * 60 * 60 * 1000);
+    const np = getBrasiliaParts(probe);
+    const valid =
+      (np.weekday >= 1 && np.weekday <= 5) ||
+      (allowSaturdayMorning && np.weekday === 6);
+    if (valid) {
+      return makeBrasiliaDate(np.year, np.month, np.day, 8, 35, 0);
+    }
+  }
+
+  return makeBrasiliaDate(p.year, p.month, p.day + 1, 8, 35, 0);
+}
+
+export function resolveGreetingForDate(
+  date: Date
+): "Bom dia" | "Boa tarde" | "Boa noite" {
+  const { hour } = getBrasiliaParts(date);
+  if (hour >= 5 && hour < 12) return "Bom dia";
+  if (hour >= 12 && hour < 18) return "Boa tarde";
+  return "Boa noite";
+}
+
+export function interpolateOutreachTemplate(
+  template: string,
+  vars: {
+    empresa: string;
+    cidade?: string | null;
+    nicho?: string | null;
+    scheduledAt: Date;
+  }
+): string {
+  const saudacao = resolveGreetingForDate(vars.scheduledAt);
+  const empresa = vars.empresa.trim() || "parceiro";
+  const cidade = vars.cidade?.trim() || "sua região";
+  const nicho = vars.nicho?.trim() || "seu segmento";
+
+  return template
+    .replace(/\{saudacao\}/gi, saudacao)
+    .replace(/\{empresa\}/gi, empresa)
+    .replace(/\{cidade\}/gi, cidade)
+    .replace(/\{nicho\}/gi, nicho);
+}
+
+export function toMysqlTimestamp(date: Date): string {
+  return date.toISOString().slice(0, 19).replace("T", " ");
+}
+
+export function computeStaggeredScheduleDates(params: {
+  count: number;
+  startAt: Date;
+  sentTodayCount: number;
+  dailyLimit: number;
+  minDelaySeconds: number;
+  maxDelaySeconds: number;
+  allowSaturdayMorning?: boolean;
+  randomFn?: () => number;
+}): Date[] {
+  const randomFn = params.randomFn ?? Math.random;
+  const allowSat = Boolean(params.allowSaturdayMorning);
+  const limit = Math.max(1, Math.min(MAX_DAILY_LIMIT, params.dailyLimit));
+  const minDelay = Math.max(45, params.minDelaySeconds);
+  const maxDelay = Math.max(minDelay, params.maxDelaySeconds);
+
+  const schedule: Date[] = [];
+  let cursor = isWithinBusinessWindow(params.startAt, allowSat)
+    ? new Date(params.startAt.getTime())
+    : nextBusinessWindowStart(params.startAt, allowSat);
+
+  let currentDayKey = (() => {
+    const p = getBrasiliaParts(cursor);
+    return `${p.year}-${p.month}-${p.day}`;
+  })();
+
+  const startParts = getBrasiliaParts(params.startAt);
+  const startDayKey = `${startParts.year}-${startParts.month}-${startParts.day}`;
+  let daySentCount = currentDayKey === startDayKey ? params.sentTodayCount : 0;
+
+  for (let i = 0; i < params.count; i++) {
+    if (i > 0) {
+      const jitterSeconds =
+        minDelay + Math.floor(randomFn() * (maxDelay - minDelay + 1));
+      cursor = new Date(cursor.getTime() + jitterSeconds * 1000);
+    }
+
+    if (!isWithinBusinessWindow(cursor, allowSat)) {
+      cursor = nextBusinessWindowStart(cursor, allowSat);
+    }
+
+    let cursorParts = getBrasiliaParts(cursor);
+    let cursorDayKey = `${cursorParts.year}-${cursorParts.month}-${cursorParts.day}`;
+    if (cursorDayKey !== currentDayKey) {
+      currentDayKey = cursorDayKey;
+      daySentCount = currentDayKey === startDayKey ? params.sentTodayCount : 0;
+    }
+
+    if (daySentCount >= limit) {
+      // Avança para o próximo dia útil às 08:35
+      const endOfDayProbe = makeBrasiliaDate(
+        cursorParts.year,
+        cursorParts.month,
+        cursorParts.day,
+        20,
+        0,
+        0
+      );
+      cursor = nextBusinessWindowStart(endOfDayProbe, allowSat);
+      cursorParts = getBrasiliaParts(cursor);
+      currentDayKey = `${cursorParts.year}-${cursorParts.month}-${cursorParts.day}`;
+      daySentCount = 0;
+    }
+
+    schedule.push(new Date(cursor.getTime()));
+    daySentCount++;
+  }
+
+  return schedule;
+}
+
+export async function resolveConnectedEvolutionInstance(
+  clientId: string
+): Promise<string> {
+  const session = await getSession(clientId);
+  const instanceName = session?.instanceName || instanceNameFor(clientId);
+
+  if (session?.status === "connected") {
+    return instanceName;
+  }
+
+  try {
+    const liveStatus = await evoGetStatus(instanceName);
+    if (liveStatus === "connected") {
+      return instanceName;
+    }
+  } catch {
+    // fallback to error below
+  }
+
+  throw new Error(
+    "Nenhuma instância WhatsApp conectada. Conecte o WhatsApp em Configurações > Conexões."
+  );
+}
+
+interface PendingQueueRow {
+  id: string;
+  clientId: string;
+  userId: string;
+  leadId: string;
+  companyName: string;
+  phone: string;
+  messageText: string;
+  dailyLimit: number;
+  scheduledFor: string;
+}
+
+async function appendTagToLead(
+  pool: Pool,
+  clientId: string,
+  leadId: string,
+  newTag: string
+): Promise<void> {
+  const [rows] = (await pool.execute(
+    `SELECT tags FROM megadesk_crm_clients WHERE client_id = ? AND crm_client_id = ? LIMIT 1`,
+    [clientId, leadId]
+  )) as [Array<{ tags: string }>, unknown];
+
+  if (!rows?.length) return;
+  const existing = String(rows[0].tags || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (!existing.some((t) => t.toLowerCase() === newTag.toLowerCase())) {
+    existing.push(newTag);
+  }
+
+  await pool.execute(
+    `UPDATE megadesk_crm_clients
+     SET status = 'lead',
+         tags = ?,
+         last_interaction_at = NOW(),
+         updated_at = NOW()
+     WHERE client_id = ? AND crm_client_id = ?`,
+    [existing.join(", "), clientId, leadId]
+  );
+}
+
+async function ensureOutreachConversation(
+  pool: Pool,
+  params: {
+    clientId: string;
+    crmClientId: string;
+    customerName: string;
+    phone: string;
+    integrationId: string;
+    userId: string;
+  }
+): Promise<{ conversationId: string; isNew: boolean }> {
+  const canonicalPhone = params.phone.replace(/\D/g, "");
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const newContactId = `contact-${randomUUID()}`;
+    await connection.execute(
+      `INSERT INTO megadesk_conversation_contacts
+       (contact_id, client_id, display_name, canonical_phone, channel, provider, external_identity, crm_client_id)
+       VALUES (?, ?, ?, ?, 'whatsapp', 'evolution', ?, ?)
+       ON DUPLICATE KEY UPDATE
+         display_name = CASE
+           WHEN (display_name = canonical_phone OR display_name = external_identity) AND VALUES(display_name) <> '' THEN VALUES(display_name)
+           ELSE display_name
+         END,
+         crm_client_id = COALESCE(VALUES(crm_client_id), crm_client_id)`,
+      [
+        newContactId,
+        params.clientId,
+        params.customerName,
+        canonicalPhone,
+        canonicalPhone,
+        params.crmClientId,
+      ]
+    );
+    const [contactRows] = (await connection.execute(
+      `SELECT contact_id AS contactId
+       FROM megadesk_conversation_contacts
+       WHERE client_id = ? AND channel = 'whatsapp' AND provider = 'evolution' AND external_identity = ?
+       LIMIT 1 FOR UPDATE`,
+      [params.clientId, canonicalPhone]
+    )) as [Array<{ contactId: string }>, unknown];
+    const contactId = contactRows[0].contactId;
+
+    const activeKey = createHash("sha256")
+      .update(`${params.clientId}\0evolution\0${params.integrationId}\0${contactId}`)
+      .digest("hex");
+
+    const [activeRows] = (await connection.execute(
+      `SELECT conversation_id AS conversationId
+       FROM megadesk_domain_conversations
+       WHERE client_id = ? AND status IN ('open','bot')
+         AND (active_key = ? OR (active_key IS NULL AND phone = ?))
+       ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+      [params.clientId, activeKey, canonicalPhone]
+    )) as [Array<{ conversationId: string }>, unknown];
+
+    if (activeRows.length > 0) {
+      await connection.commit();
+      return { conversationId: activeRows[0].conversationId, isNew: false };
+    }
+
+    const conversationId = `conv-${randomUUID()}`;
+    await withPublicCodeRetry(async (publicCode) => {
+      await connection.execute(
+        `INSERT INTO megadesk_domain_conversations
+         (conversation_id, client_id, crm_client_id, public_code, contact_id, origin, channel, provider,
+          integration_id, active_key, customer_name, phone, company, status, last_message, time_label, messages_json,
+          assigned_user_id, assigned_user_name, ia_active, bot_suspended_at, opened_at)
+         VALUES (?, ?, ?, ?, ?, 'prospeccao_b2b', 'whatsapp', 'evolution', ?, ?, ?, ?, ?, 'open', '', '', '[]', ?, 'Prospecção B2B', 0, DATE_ADD(NOW(), INTERVAL 24 HOUR), NOW())`,
+        [
+          conversationId,
+          params.clientId,
+          params.crmClientId,
+          publicCode,
+          contactId,
+          params.integrationId,
+          activeKey,
+          params.customerName,
+          canonicalPhone,
+          params.customerName,
+          params.userId,
+        ]
+      );
+      return publicCode;
+    });
+
+    await connection.execute(
+      `INSERT INTO megadesk_conversation_events
+       (event_id, client_id, conversation_id, event_type, operator_user_id, anchor_message_id, timeline_anchor_kind, metadata_json)
+       VALUES (?, ?, ?, 'created_outbound', ?, NULL, 'before_first', ?)`,
+      [
+        `event-${randomUUID()}`,
+        params.clientId,
+        conversationId,
+        params.userId,
+        JSON.stringify({ origin: "prospeccao_b2b" }),
+      ]
+    );
+
+    await connection.commit();
+    return { conversationId, isNew: true };
+  } catch (err) {
+    await connection.rollback().catch(() => {});
+    throw err;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function processPendingProspectingQueueOnce(
+  poolOverride?: Pool,
+  nowOverride?: Date
+): Promise<{ sent: number; skipped: number; deferred: number; failed: number }> {
+  const pool = poolOverride ?? getPool();
+  const now = nowOverride ?? new Date();
+  const stats = { sent: 0, skipped: 0, deferred: 0, failed: 0 };
+
+  const [pendingRows] = (await pool.execute(
+    `SELECT
+       id,
+       client_id AS clientId,
+       user_id AS userId,
+       lead_id AS leadId,
+       company_name AS companyName,
+       phone,
+       message_text AS messageText,
+       daily_limit AS dailyLimit,
+       scheduled_for AS scheduledFor
+     FROM megadesk_crm_prospecting_queue
+     WHERE status = 'pending'
+       AND scheduled_for <= ?
+     ORDER BY scheduled_for ASC, created_at ASC
+     LIMIT 10`,
+    [toMysqlTimestamp(now)]
+  )) as [PendingQueueRow[], unknown];
+
+  if (!pendingRows || pendingRows.length === 0) {
+    return stats;
+  }
+
+  for (const item of pendingRows) {
+    // 1. Janela comercial (08:30–18:30 Brasília, seg–sex)
+    if (!isWithinBusinessWindow(now, false)) {
+      const nextSlot = nextBusinessWindowStart(now, false);
+      await pool.execute(
+        `UPDATE megadesk_crm_prospecting_queue
+         SET scheduled_for = ?
+         WHERE client_id = ? AND status = 'pending' AND scheduled_for <= ?`,
+        [toMysqlTimestamp(nextSlot), item.clientId, toMysqlTimestamp(now)]
+      );
+      stats.deferred++;
+      continue;
+    }
+
+    // 2. Limite diário por tenant
+    const p = getBrasiliaParts(now);
+    const dayStartUtc = makeBrasiliaDate(p.year, p.month, p.day, 0, 0, 0);
+    const [countRows] = (await pool.execute(
+      `SELECT COUNT(*) AS sentToday
+       FROM megadesk_crm_prospecting_queue
+       WHERE client_id = ?
+         AND status = 'sent'
+         AND sent_at >= ?`,
+      [item.clientId, toMysqlTimestamp(dayStartUtc)]
+    )) as [Array<{ sentToday: number }>, unknown];
+
+    const sentToday = Number(countRows?.[0]?.sentToday ?? 0);
+    const effectiveLimit = Math.min(MAX_DAILY_LIMIT, Math.max(1, item.dailyLimit || 40));
+    if (sentToday >= effectiveLimit) {
+      const nextDay = nextBusinessWindowStart(
+        makeBrasiliaDate(p.year, p.month, p.day, 20, 0, 0),
+        false
+      );
+      await pool.execute(
+        `UPDATE megadesk_crm_prospecting_queue
+         SET scheduled_for = ?
+         WHERE client_id = ? AND status = 'pending' AND scheduled_for <= ?`,
+        [toMysqlTimestamp(nextDay), item.clientId, toMysqlTimestamp(now)]
+      );
+      stats.deferred++;
+      continue;
+    }
+
+    // 3. Trava anti-duplicidade (30 dias para mesmo telefone no tenant)
+    const suffix8 = item.phone.replace(/\D/g, "").slice(-8);
+    if (suffix8) {
+      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+      const [dupRows] = (await pool.execute(
+        `SELECT id FROM megadesk_crm_prospecting_queue
+         WHERE client_id = ?
+           AND status = 'sent'
+           AND sent_at >= ?
+           AND RIGHT(phone, 8) = ?
+           AND id <> ?
+         LIMIT 1`,
+        [item.clientId, toMysqlTimestamp(thirtyDaysAgo), suffix8, item.id]
+      )) as [Array<{ id: string }>, unknown];
+
+      if (dupRows.length > 0) {
+        await pool.execute(
+          `UPDATE megadesk_crm_prospecting_queue
+           SET status = 'skipped', error_message = ?
+           WHERE id = ? AND client_id = ? AND status = 'pending'`,
+          ["Contato já abordado nos últimos 30 dias.", item.id, item.clientId]
+        );
+        stats.skipped++;
+        continue;
+      }
+    }
+
+    // 4. Instância conectada do tenant
+    let instanceName: string;
+    try {
+      instanceName = await resolveConnectedEvolutionInstance(item.clientId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "WhatsApp desconectado.";
+      const retryAt = new Date(now.getTime() + 5 * 60 * 1000);
+      await pool.execute(
+        `UPDATE megadesk_crm_prospecting_queue
+         SET scheduled_for = ?, error_message = ?
+         WHERE id = ? AND client_id = ? AND status = 'pending'`,
+        [toMysqlTimestamp(retryAt), msg, item.id, item.clientId]
+      );
+      stats.deferred++;
+      continue;
+    }
+
+    // 5. Envio real + persistência na timeline do Atendimento + atualização do Lead
+    try {
+      const { conversationId, isNew } = await ensureOutreachConversation(pool, {
+        clientId: item.clientId,
+        crmClientId: item.leadId,
+        customerName: item.companyName,
+        phone: item.phone,
+        integrationId: instanceName,
+        userId: item.userId,
+      });
+
+      const messageId = `msg-${randomUUID()}`;
+      const attemptId = `prospect-${item.id}`;
+      const sent = await executeOutboundAttempt(
+        pool,
+        {
+          messageId,
+          clientAttemptId: attemptId,
+          conversationId,
+          clientId: item.clientId,
+          provider: "evolution",
+          integrationId: instanceName,
+          recipient: item.phone,
+          messageType: "text",
+          sender: "agent",
+          senderUserId: item.userId,
+          senderNameSnapshot: "Prospecção B2B",
+          text: item.messageText,
+          timestamp: now,
+          legacyMessage: {
+            from: "agent",
+            text: item.messageText,
+            time: now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+            timestamp: now.toISOString(),
+            agentName: "Prospecção B2B",
+          },
+          replyToMessageId: null,
+        },
+        () => evoSendText(instanceName, item.phone, item.messageText)
+      );
+
+      await pool.execute(
+        `UPDATE megadesk_domain_conversations
+         SET last_message = ?,
+             time_label = ?,
+             updated_at = NOW()
+         WHERE conversation_id = ? AND client_id = ?`,
+        [
+          item.messageText,
+          now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+          conversationId,
+          item.clientId,
+        ]
+      );
+
+      await pool.execute(
+        `UPDATE megadesk_crm_prospecting_queue
+         SET status = 'sent', sent_at = NOW(), error_message = NULL
+         WHERE id = ? AND client_id = ?`,
+        [item.id, item.clientId]
+      );
+
+      await appendTagToLead(pool, item.clientId, item.leadId, "etapa:em_qualificacao");
+
+      await emitOperationalTenantEventAsync(
+        item.clientId,
+        isNew ? "conversation:new" : "conversation:message",
+        {
+          clientId: item.clientId,
+          conversationId,
+          messageId: sent.messageId,
+          origin: "prospeccao_b2b",
+        }
+      ).catch(() => {});
+
+      stats.sent++;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Erro desconhecido ao enviar mensagem.";
+      await pool.execute(
+        `UPDATE megadesk_crm_prospecting_queue
+         SET status = 'failed', error_message = ?
+         WHERE id = ? AND client_id = ?`,
+        [errMsg.slice(0, 500), item.id, item.clientId]
+      );
+      stats.failed++;
+    }
+  }
+
+  return stats;
+}
+
+let workerTimer: NodeJS.Timeout | null = null;
+let isTickRunning = false;
+
+export function startProspectingQueueWorker(): void {
+  if (workerTimer) return;
+  workerTimer = setInterval(() => {
+    if (isTickRunning) return;
+    isTickRunning = true;
+    void processPendingProspectingQueueOnce()
+      .catch((err) => {
+        console.error("[ProspectingQueueWorker] Tick error:", err?.message || err);
+      })
+      .finally(() => {
+        isTickRunning = false;
+      });
+  }, WORKER_INTERVAL_MS);
+  if (typeof workerTimer.unref === "function") {
+    workerTimer.unref();
+  }
+  console.log("[ProspectingQueueWorker] Worker de fila B2B iniciado (15s).");
+}
+
+export function stopProspectingQueueWorker(): void {
+  if (workerTimer) {
+    clearInterval(workerTimer);
+    workerTimer = null;
+    console.log("[ProspectingQueueWorker] Worker de fila B2B encerrado.");
+  }
+}
+

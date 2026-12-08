@@ -5,19 +5,25 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Globe,
   Loader2,
   MapPin,
+  PauseCircle,
   Phone,
   Search,
+  Send,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Star,
   UserPlus,
   Users,
+  XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ProspectingOutreachModal } from "@/components/crm/ProspectingOutreachModal";
 import type {
   ProspectedPlaceView,
   WebsiteFilter,
@@ -69,10 +75,24 @@ const QUICK_NICHES = [
 
 export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
   const utils = trpc.useUtils();
+  const [activeTab, setActiveTab] = useState<"search" | "queue">("search");
+  const [outreachModalOpen, setOutreachModalOpen] = useState(false);
+  const [validateOnImport, setValidateOnImport] = useState(true);
+
   const statusQuery = trpc.crm.prospecting.status.useQuery(undefined, {
     staleTime: 60_000,
     retry: false,
   });
+
+  const queueStatusQuery = trpc.crm.prospecting.queueStatus.useQuery(undefined, {
+    refetchInterval: activeTab === "queue" ? 10_000 : 30_000,
+    retry: false,
+  });
+
+  const importedLeadsQuery = trpc.crm.leads.list.useQuery(
+    { page: 1, pageSize: 50, origin: "prospeccao_google" },
+    { enabled: activeTab === "queue" || outreachModalOpen, staleTime: 15_000 }
+  );
 
   // Filtros de busca
   const [niche, setNiche] = useState("");
@@ -118,8 +138,48 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     },
   });
 
-  const importMutation = trpc.crm.prospecting.importLeads.useMutation({
+  const validateWhatsappMutation = trpc.crm.prospecting.validateWhatsapp.useMutation({
     onSuccess: (data) => {
+      setResults((prev) =>
+        prev.map((item) => {
+          const found = item.phone ? data.results[item.phone] : undefined;
+          if (!found) return item;
+          return {
+            ...item,
+            whatsappStatus: found.hasWhatsapp ? "active" : "inactive",
+            whatsappJid: found.jid,
+          };
+        })
+      );
+      setSelectedPlaceIds((prev) =>
+        prev.filter((placeId) => {
+          const item = results.find((r) => r.placeId === placeId);
+          if (!item?.phone) return true;
+          const found = data.results[item.phone];
+          return found ? found.hasWhatsapp : true;
+        })
+      );
+      toast.success(
+        `WhatsApp validado: ${data.activeCount} ativo(s), ${data.inactiveCount} sem WhatsApp / fixo.`
+      );
+    },
+    onError: (err) => {
+      toast.error(err.message || "Falha ao validar números no WhatsApp.");
+    },
+  });
+
+  const cancelQueueMutation = trpc.crm.prospecting.cancelPendingQueue.useMutation({
+    onSuccess: (data) => {
+      utils.crm.prospecting.queueStatus.invalidate();
+      toast.success(`${data.cancelledCount} disparo(s) pendente(s) cancelado(s).`);
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao cancelar fila pendente.");
+    },
+  });
+
+  const importMutation = trpc.crm.prospecting.importLeads.useMutation({
+    onSuccess: (data, variables) => {
       const importedSet = new Set(data.importedPlaceIds);
       setResults((prev) =>
         prev.map((item) =>
@@ -132,6 +192,15 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
       setLastImportedCount(data.importedCount);
       utils.crm.leads.list.invalidate();
       utils.crm.leads.summary.invalidate();
+
+      if (validateOnImport && data.importedCount > 0) {
+        const phonesToCheck = variables.items
+          .map((it) => it.phone)
+          .filter((p): p is string => Boolean(p && p.replace(/\D/g, "").length >= 8));
+        if (phonesToCheck.length > 0) {
+          validateWhatsappMutation.mutate({ phones: phonesToCheck });
+        }
+      }
 
       if (data.importedCount > 0 && data.skippedDuplicatesCount > 0) {
         toast.success(
@@ -245,18 +314,219 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
         </div>
 
         {onNavigate && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onNavigate("leads")}
-            className="gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Users className="h-4 w-4" />
-            Abrir Aba Leads
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setOutreachModalOpen(true)}
+              className="gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+            >
+              <Send className="h-4 w-4" />
+              Abordagem Segura WhatsApp
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onNavigate("leads")}
+              className="gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Users className="h-4 w-4" />
+              Abrir Aba Leads
+            </Button>
+          </div>
         )}
       </header>
+
+      {/* Sub-abas da Prospecção B2B */}
+      <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab("search")}
+          className={`flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            activeTab === "search"
+              ? "bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 shadow-xs"
+              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+          }`}
+        >
+          <Search className="h-3.5 w-3.5" />
+          Buscador de Empresas
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("queue")}
+          className={`flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+            activeTab === "queue"
+              ? "bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 shadow-xs"
+              : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+          }`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+          Fila de Disparo Seguro
+          {(queueStatusQuery.data?.pending ?? 0) > 0 && (
+            <span className="rounded-full bg-blue-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
+              {queueStatusQuery.data?.pending}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === "queue" ? (
+        <div className="space-y-5">
+          {/* KPIs da Fila Segura */}
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Envios Hoje
+              </p>
+              <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                {queueStatusQuery.data?.sentToday ?? 0} / {queueStatusQuery.data?.dailyLimit ?? 40}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Limite diário seguro da instância
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Pendentes na Fila
+              </p>
+              <p className="mt-2 text-2xl font-bold tabular-nums text-blue-600 dark:text-blue-400">
+                {queueStatusQuery.data?.pending ?? 0}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {queueStatusQuery.data?.withinBusinessWindow
+                  ? "Janela comercial ativa (08:30–18:30)"
+                  : "Fora da janela — retoma às 08:35"}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Total Enviados
+              </p>
+              <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                {queueStatusQuery.data?.sentTotal ?? 0}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Registrados na timeline do Atendimento
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Falhas / Pulados
+              </p>
+              <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                {(queueStatusQuery.data?.failed ?? 0) + (queueStatusQuery.data?.skipped ?? 0)}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {queueStatusQuery.data?.failed ?? 0} falha(s) • {queueStatusQuery.data?.skipped ?? 0} pulado(s)
+              </p>
+            </div>
+          </div>
+
+          {/* Barra de ações da Fila */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Monitoramento de Disparos B2B
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Acompanhe os envios agendados com jitter aleatório e pause ou cancele pendentes a qualquer momento.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setOutreachModalOpen(true)}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Nova Campanha de Abordagem
+              </Button>
+              {(queueStatusQuery.data?.pending ?? 0) > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={cancelQueueMutation.isPending}
+                  onClick={() => cancelQueueMutation.mutate()}
+                  className="text-xs font-semibold gap-1.5"
+                >
+                  <PauseCircle className="h-3.5 w-3.5" />
+                  Pausar / Cancelar Fila Pendente ({queueStatusQuery.data?.pending})
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Lista de itens da fila */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] shadow-xs overflow-hidden">
+            {queueStatusQuery.isLoading ? (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Carregando fila de disparo...
+              </div>
+            ) : (queueStatusQuery.data?.recentItems?.length ?? 0) === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <ShieldCheck className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Nenhum disparo na fila ainda
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Importe leads com WhatsApp ativo e clique em &quot;Abordagem Segura WhatsApp&quot; para agendar envios.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {queueStatusQuery.data?.recentItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {item.companyName}
+                      </p>
+                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                        +{item.phone} • Agendado: {new Date(item.scheduledFor).toLocaleString("pt-BR")}
+                      </p>
+                      {item.errorMessage && (
+                        <p className="text-[11px] text-rose-600 dark:text-rose-400">
+                          {item.errorMessage}
+                        </p>
+                      )}
+                    </div>
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        item.status === "sent"
+                          ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                          : item.status === "pending"
+                            ? "border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300"
+                            : item.status === "failed"
+                              ? "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300"
+                              : "border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                      }`}
+                    >
+                      {item.status === "sent"
+                        ? "Enviado"
+                        : item.status === "pending"
+                          ? "Agendado"
+                          : item.status === "failed"
+                            ? "Falha"
+                            : item.status === "cancelled"
+                              ? "Cancelado"
+                              : "Pulado"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Banner de configuração pendente */}
       {(configWarning || (statusQuery.data && !statusQuery.data.configured)) && (
@@ -447,22 +717,65 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
               </span>
             </div>
 
-            {selectedPlaceIds.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={handleImportSelected}
-                disabled={importMutation.isPending}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold gap-1.5"
-              >
-                {importMutation.isPending ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <UserPlus className="h-3.5 w-3.5" />
-                )}
-                Importar Selecionados para Leads ({selectedPlaceIds.length})
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {results.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={validateWhatsappMutation.isPending}
+                  onClick={() => {
+                    const targetPhones = (
+                      selectedPlaceIds.length > 0
+                        ? results.filter((r) => selectedPlaceIds.includes(r.placeId))
+                        : results
+                    )
+                      .map((r) => r.phone)
+                      .filter(Boolean);
+                    if (targetPhones.length === 0) {
+                      toast.info("Nenhuma empresa com telefone para validar.");
+                      return;
+                    }
+                    validateWhatsappMutation.mutate({ phones: targetPhones });
+                  }}
+                  className="gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-semibold"
+                >
+                  {validateWhatsappMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Smartphone className="h-3.5 w-3.5 text-emerald-500" />
+                  )}
+                  Validar WhatsApp ({selectedPlaceIds.length > 0 ? selectedPlaceIds.length : results.filter((r) => Boolean(r.phone)).length})
+                </Button>
+              )}
+
+              <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={validateOnImport}
+                  onChange={(e) => setValidateOnImport(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 dark:border-slate-600 text-emerald-600"
+                />
+                Validar ao importar
+              </label>
+
+              {selectedPlaceIds.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleImportSelected}
+                  disabled={importMutation.isPending}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold gap-1.5"
+                >
+                  {importMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <UserPlus className="h-3.5 w-3.5" />
+                  )}
+                  Importar Selecionados para Leads ({selectedPlaceIds.length})
+                </Button>
+              )}
+            </div>
           </div>
 
           {results.length === 0 ? (
@@ -513,6 +826,18 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                               <CheckCircle2 className="h-3 w-3" />
                               Já está no CRM
+                            </span>
+                          )}
+                          {item.whatsappStatus === "active" && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              <CheckCircle2 className="h-3 w-3" />
+                              WhatsApp Ativo
+                            </span>
+                          )}
+                          {item.whatsappStatus === "inactive" && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300">
+                              <XCircle className="h-3 w-3" />
+                              Sem WhatsApp / Fixo
                             </span>
                           )}
                         </div>
@@ -630,6 +955,15 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
           </Button>
         </div>
       )}
+        </>
+      )}
+
+      <ProspectingOutreachModal
+        open={outreachModalOpen}
+        onOpenChange={setOutreachModalOpen}
+        leads={importedLeadsQuery.data?.leads || []}
+        onEnqueued={() => setActiveTab("queue")}
+      />
     </div>
   );
 }

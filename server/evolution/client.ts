@@ -339,6 +339,92 @@ export async function evoSendPresence(
   });
 }
 
+export interface EvolutionWhatsappNumberCheckResult {
+  hasWhatsapp: boolean;
+  jid: string | null;
+  canonicalPhone: string;
+}
+
+function normalizeBrazilCheckDigits(raw: string): string {
+  const digits = String(raw || "").replace(/\D/g, "").replace(/^0+/, "");
+  if (!digits) return "";
+  if ((digits.length === 10 || digits.length === 11) && !digits.startsWith("55")) {
+    return `55${digits}`;
+  }
+  return digits;
+}
+
+/**
+ * Valida em lote quais números possuem conta ativa no WhatsApp.
+ * Evolution API v2: POST /chat/whatsappNumbers/{instance}
+ */
+export async function evoCheckWhatsappNumbers(
+  instanceName: string,
+  phones: string[],
+): Promise<Record<string, EvolutionWhatsappNumberCheckResult>> {
+  const uniqueNumbers = Array.from(
+    new Set(phones.map(normalizeBrazilCheckDigits).filter((n) => n.length >= 10))
+  );
+  const resultMap: Record<string, EvolutionWhatsappNumberCheckResult> = {};
+  if (uniqueNumbers.length === 0) return resultMap;
+
+  const BATCH_SIZE = 50;
+  for (let i = 0; i < uniqueNumbers.length; i += BATCH_SIZE) {
+    const batch = uniqueNumbers.slice(i, i + BATCH_SIZE);
+    const response = await request<any>(
+      "POST",
+      `/chat/whatsappNumbers/${encodeURIComponent(instanceName)}`,
+      { numbers: batch }
+    );
+
+    const rows: any[] = Array.isArray(response)
+      ? response
+      : Array.isArray(response?.data)
+        ? response.data
+        : Array.isArray(response?.response)
+          ? response.response
+          : [];
+
+    for (const entry of rows) {
+      if (!entry || typeof entry !== "object") continue;
+      const rawNumber = String(entry.number || "").replace(/\D/g, "");
+      const jid = typeof entry.jid === "string" && entry.jid.trim() ? entry.jid.trim() : null;
+      const jidDigits = jid ? jid.split("@")[0].replace(/\D/g, "") : "";
+      const exists = Boolean(entry.exists ?? entry.isBusiness ?? Boolean(jid));
+      const canonicalPhone = jidDigits || rawNumber;
+      const suffix8 = (rawNumber || jidDigits).slice(-8);
+
+      const matchedInput = batch.find((num) => {
+        if (rawNumber && num === rawNumber) return true;
+        if (jidDigits && num === jidDigits) return true;
+        if (suffix8 && num.slice(-8) === suffix8) return true;
+        return false;
+      });
+
+      const key = matchedInput || rawNumber || jidDigits;
+      if (key) {
+        resultMap[key] = {
+          hasWhatsapp: exists,
+          jid: exists ? jid : null,
+          canonicalPhone: exists ? (canonicalPhone || key) : key,
+        };
+      }
+    }
+
+    for (const num of batch) {
+      if (!resultMap[num]) {
+        resultMap[num] = {
+          hasWhatsapp: false,
+          jid: null,
+          canonicalPhone: num,
+        };
+      }
+    }
+  }
+
+  return resultMap;
+}
+
 export async function evoSendAttachment(input: {
   instanceName: string;
   number: string;

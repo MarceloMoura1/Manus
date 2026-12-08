@@ -35,8 +35,10 @@ import {
   UserPlus,
   Trash2,
   Ban,
+  Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ProspectingOutreachModal } from "@/components/crm/ProspectingOutreachModal";
 import {
   Dialog,
   DialogContent,
@@ -137,6 +139,7 @@ export function LeadsPage({
   const [responsibleFilter, setResponsibleFilter] = useState("");
   const [page, setPage] = useState(1);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [isOutreachOpen, setIsOutreachOpen] = useState(false);
   const pageSize = 15;
 
   // Estados dos modais
@@ -623,10 +626,18 @@ export function LeadsPage({
             </label>
 
             {selectedLeadIds.length > 0 && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                   {selectedLeadIds.length} selecionado(s)
                 </span>
+                <Button
+                  size="sm"
+                  onClick={() => setIsOutreachOpen(true)}
+                  className="h-7 gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Abordagem Segura WhatsApp
+                </Button>
                 <Button
                   size="sm"
                   variant="destructive"
@@ -1337,6 +1348,13 @@ export function LeadsPage({
           )}
         </DialogContent>
       </Dialog>
+
+      <ProspectingOutreachModal
+        open={isOutreachOpen}
+        onOpenChange={setIsOutreachOpen}
+        leads={leads.filter((l) => selectedLeadIds.includes(l.crmClientId))}
+        onEnqueued={() => setSelectedLeadIds([])}
+      />
     </div>
   );
 }

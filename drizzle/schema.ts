@@ -4694,3 +4694,50 @@ export const megadeskAiUsageLogs = mysqlTable(
 
 export type MegadeskAiUsageLog = typeof megadeskAiUsageLogs.$inferSelect;
 export type MegadeskAiUsageLogInsert = typeof megadeskAiUsageLogs.$inferInsert;
+
+export const megadeskCrmProspectingQueue = mysqlTable(
+  "megadesk_crm_prospecting_queue",
+  {
+    id: varchar("id", { length: 80 }).primaryKey().notNull(),
+    clientId: varchar("client_id", { length: 80 }).notNull(),
+    userId: varchar("user_id", { length: 80 }).notNull(),
+    leadId: varchar("lead_id", { length: 80 }).notNull(),
+    companyName: varchar("company_name", { length: 255 }).notNull(),
+    phone: varchar("phone", { length: 32 }).notNull(),
+    messageText: text("message_text").notNull(),
+    status: mysqlEnum("status", [
+      "pending",
+      "sent",
+      "failed",
+      "cancelled",
+      "skipped",
+    ])
+      .default("pending")
+      .notNull(),
+    dailyLimit: int("daily_limit").default(40).notNull(),
+    scheduledFor: timestamp("scheduled_for", { mode: "string" }).notNull(),
+    sentAt: timestamp("sent_at", { mode: "string" }),
+    errorMessage: text("error_message"),
+    createdAt: timestamp("created_at", { mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  table => [
+    index("idx_crm_prospecting_queue_tenant_status").on(
+      table.clientId,
+      table.status,
+      table.scheduledFor
+    ),
+    index("idx_crm_prospecting_queue_phone").on(
+      table.clientId,
+      table.phone,
+      table.sentAt
+    ),
+    index("idx_crm_prospecting_queue_lead").on(table.clientId, table.leadId),
+  ]
+);
+
+export type MegadeskCrmProspectingQueue =
+  typeof megadeskCrmProspectingQueue.$inferSelect;
+export type MegadeskCrmProspectingQueueInsert =
+  typeof megadeskCrmProspectingQueue.$inferInsert;
