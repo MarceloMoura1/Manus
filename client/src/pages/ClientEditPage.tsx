@@ -14,6 +14,7 @@ import {
   Save,
   Settings,
   Shield,
+  Sparkles,
   Trash2,
   TrendingUp,
   UserCog,
@@ -30,6 +31,7 @@ import { formatDateTime } from "@/lib/conversationDateTime";
 import { MODULE_LABELS, normalizeModuleNamesToAdmin } from "@shared/const";
 import { TenantNicheModuleMatrix } from "@/components/TenantNicheModuleMatrix";
 import { AdminTokenUsagePanel } from "@/components/AdminTokenUsagePanel";
+import { AdminProspectingQuotaPanel } from "@/components/AdminProspectingQuotaPanel";
 import {
   TenantNicheProfile,
   TenantModuleKey,
@@ -43,7 +45,7 @@ function cn(...classes: Array<string | false | undefined | null>) {
   return classes.filter(Boolean).join(" ");
 }
 
-type ClientTab = "dados" | "usuarios" | "permissoes" | "apis" | "acesso";
+type ClientTab = "dados" | "usuarios" | "permissoes" | "prospeccao" | "apis" | "acesso";
 
 const PLAN_OPTIONS = [
   "Suporte + WhatsApp",
@@ -1366,6 +1368,7 @@ const TABS: { key: ClientTab; label: string; icon: React.ElementType }[] = [
   { key: "dados", label: "Dados", icon: Building2 },
   { key: "usuarios", label: "Usuários", icon: Users },
   { key: "permissoes", label: "Permissões", icon: Shield },
+  { key: "prospeccao", label: "Prospecção B2B", icon: Sparkles },
   { key: "apis", label: "APIs", icon: Zap },
   { key: "acesso", label: "Acesso", icon: Settings },
 ];
@@ -1442,6 +1445,13 @@ export function ClientEditPage({
         {activeTab === "dados" && <DadosTab client={client} onSaved={refresh} />}
         {activeTab === "usuarios" && <UsuariosTab client={client} onRefresh={refresh} />}
         {activeTab === "permissoes" && <PermissoesTab client={client} onRefresh={refresh} />}
+        {activeTab === "prospeccao" && (
+          <AdminProspectingQuotaPanel
+            clientId={client.clientId}
+            initialMonthlyLimit={client.monthlyProspectingLimit ?? 100}
+            onQuotaSaved={refresh}
+          />
+        )}
         {activeTab === "apis" && <ApisTab client={client} onRefresh={refresh} />}
         {activeTab === "acesso" && <AcessoTab client={client} onRefresh={refresh} onBack={onBack} />}
       </div>

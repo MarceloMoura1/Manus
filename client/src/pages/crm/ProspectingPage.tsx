@@ -84,6 +84,11 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     retry: false,
   });
 
+  const quotaStatusQuery = trpc.crm.prospecting.quotaStatus.useQuery(undefined, {
+    staleTime: 30_000,
+    retry: false,
+  });
+
   const queueStatusQuery = trpc.crm.prospecting.queueStatus.useQuery(undefined, {
     refetchInterval: activeTab === "queue" ? 10_000 : 30_000,
     retry: false,
@@ -127,6 +132,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
       setResults(data.items);
       setSelectedPlaceIds([]);
       setLastImportedCount(0);
+      void utils.crm.prospecting.quotaStatus.invalidate();
       if (data.items.length === 0) {
         toast.info("Nenhuma empresa encontrada com os filtros informados.");
       } else {
@@ -305,6 +311,20 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                 {statusQuery.data.configured
                   ? `Provedor: ${statusQuery.data.provider === "google_places" ? "Google Places API" : "Serper.dev"}`
                   : "Chave de API pendente"}
+              </span>
+            )}
+            {quotaStatusQuery.data && (
+              <span
+                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                  quotaStatusQuery.data.monthlyLimit <= 0 ||
+                  quotaStatusQuery.data.percentUsed >= 100
+                    ? "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300"
+                    : quotaStatusQuery.data.percentUsed >= 80
+                      ? "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300"
+                      : "border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300"
+                }`}
+              >
+                Franquia mensal: {quotaStatusQuery.data.usedThisMonth} / {quotaStatusQuery.data.monthlyLimit} créditos
               </span>
             )}
           </div>

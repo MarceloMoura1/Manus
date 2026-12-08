@@ -184,9 +184,12 @@ export function getActiveProspectingProvider(): "google_places" | "serper" | "no
   return "none";
 }
 
-async function fetchFromGooglePlaces(query: string, limit: number): Promise<RawProspectedPlace[]> {
+async function fetchFromGooglePlaces(
+  query: string,
+  limit: number
+): Promise<{ items: RawProspectedPlace[]; apiCallsCount: number }> {
   const apiKey = process.env.GOOGLE_PLACES_API_KEY?.trim();
-  if (!apiKey) return [];
+  if (!apiKey) return { items: [], apiCallsCount: 0 };
 
   const fieldMask = [
     "places.id",
@@ -207,6 +210,7 @@ async function fetchFromGooglePlaces(query: string, limit: number): Promise<RawP
   const seenIds = new Set<string>();
   let pageToken: string | undefined;
   const maxPages = Math.min(5, Math.ceil(limit / 20));
+  let apiCallsCount = 0;
 
   for (let page = 0; page < maxPages && collected.length < limit; page++) {
     const body: Record<string, unknown> = {
@@ -217,6 +221,7 @@ async function fetchFromGooglePlaces(query: string, limit: number): Promise<RawP
     };
     if (pageToken) body.pageToken = pageToken;
 
+    apiCallsCount++;
     const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
       method: "POST",
       headers: {
@@ -245,18 +250,23 @@ async function fetchFromGooglePlaces(query: string, limit: number): Promise<RawP
     if (!pageToken) break;
   }
 
-  return collected.slice(0, limit);
+  return { items: collected.slice(0, limit), apiCallsCount };
 }
 
-async function fetchFromSerper(query: string, limit: number): Promise<RawProspectedPlace[]> {
+async function fetchFromSerper(
+  query: string,
+  limit: number
+): Promise<{ items: RawProspectedPlace[]; apiCallsCount: number }> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
-  if (!apiKey) return [];
+  if (!apiKey) return { items: [], apiCallsCount: 0 };
 
   const collected: RawProspectedPlace[] = [];
   const seenIds = new Set<string>();
   const maxPages = Math.min(5, Math.ceil(limit / 20));
+  let apiCallsCount = 0;
 
   for (let page = 1; page <= maxPages && collected.length < limit; page++) {
+    apiCallsCount++;
     const response = await fetch("https://google.serper.dev/places", {
       method: "POST",
       headers: {
@@ -288,7 +298,7 @@ async function fetchFromSerper(query: string, limit: number): Promise<RawProspec
     }
   }
 
-  return collected.slice(0, limit);
+  return { items: collected.slice(0, limit), apiCallsCount };
 }
 
 export async function loadExistingTenantPhoneSuffixes(clientId: string): Promise<Set<string>> {
@@ -329,9 +339,216 @@ export async function loadExistingTenantPhoneSuffixes(clientId: string): Promise
   return suffixes;
 }
 
+export const DEFAULT_MONTHLY_PROSPECTING_LIMIT = 100;
+
+export interface ProspectingQuotaStatus {
+  monthlyLimit: number;
+  usedThisMonth: number;
+  remainingThisMonth: number;
+  percentUsed: number;
+}
+
+export interface ProspectingUsageLogItem {
+  id: number;
+  createdAt: string;
+  userId: string;
+  userName: string | null;
+  provider: string;
+  niche: string;
+  city: string;
+  state: string;
+  requestedLimit: number;
+  resultsCount: number;
+  creditsUsed: number;
+}
+
+export interface AdminClientProspectingUsage {
+  monthlyLimit: number;
+  usedThisMonth: number;
+  remainingThisMonth: number;
+  estimatedCompaniesRemaining: number;
+  searchesCountThisMonth: number;
+  companiesFoundThisMonth: number;
+  totalCreditsAllTime: number;
+  page: number;
+  pageSize: number;
+  totalLogs: number;
+  totalPages: number;
+  logs: ProspectingUsageLogItem[];
+}
+
+export async function getClientMonthlyProspectingLimit(clientId: string): Promise<number> {
+  const pool = getPool();
+  const [rows] = (await pool.query(
+    `SELECT monthly_prospecting_limit
+     FROM megadesk_domain_clients
+     WHERE client_id = ?
+     LIMIT 1`,
+    [clientId]
+  )) as any[];
+  const raw = rows?.[0]?.monthly_prospecting_limit;
+  if (raw === null || raw === undefined) return DEFAULT_MONTHLY_PROSPECTING_LIMIT;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : DEFAULT_MONTHLY_PROSPECTING_LIMIT;
+}
+
+export async function getMonthlyProspectingUsedCredits(clientId: string): Promise<number> {
+  const pool = getPool();
+  const [rows] = (await pool.query(
+    `SELECT COALESCE(SUM(credits_used), 0) AS used_credits
+     FROM megadesk_crm_prospecting_usage_logs
+     WHERE client_id = ?
+       AND YEAR(created_at) = YEAR(NOW())
+       AND MONTH(created_at) = MONTH(NOW())`,
+    [clientId]
+  )) as any[];
+  return Math.max(0, Number(rows?.[0]?.used_credits ?? 0) || 0);
+}
+
+export async function getProspectingQuotaStatus(
+  clientId: string
+): Promise<ProspectingQuotaStatus> {
+  const [monthlyLimit, usedThisMonth] = await Promise.all([
+    getClientMonthlyProspectingLimit(clientId),
+    getMonthlyProspectingUsedCredits(clientId),
+  ]);
+
+  const remainingThisMonth = Math.max(0, monthlyLimit - usedThisMonth);
+  const percentUsed =
+    monthlyLimit <= 0
+      ? 100
+      : Math.min(100, Math.round((usedThisMonth / monthlyLimit) * 100));
+
+  return {
+    monthlyLimit,
+    usedThisMonth,
+    remainingThisMonth,
+    percentUsed,
+  };
+}
+
+export async function recordProspectingUsageLog(params: {
+  clientId: string;
+  userId: string;
+  userName?: string | null;
+  provider: "serper" | "google_places";
+  niche: string;
+  city: string;
+  state: string;
+  requestedLimit: number;
+  resultsCount: number;
+  creditsUsed: number;
+}): Promise<void> {
+  const pool = getPool();
+  await pool.query(
+    `INSERT INTO megadesk_crm_prospecting_usage_logs (
+       client_id, user_id, user_name, provider, niche, city, state,
+       requested_limit, results_count, credits_used
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      params.clientId,
+      String(params.userId || "operator").slice(0, 64),
+      params.userName ? String(params.userName).slice(0, 191) : null,
+      params.provider,
+      String(params.niche || "").trim().slice(0, 255),
+      String(params.city || "").trim().slice(0, 120),
+      String(params.state || "").trim().toUpperCase().slice(0, 16),
+      Math.max(0, Math.floor(params.requestedLimit)),
+      Math.max(0, Math.floor(params.resultsCount)),
+      Math.max(1, Math.floor(params.creditsUsed)),
+    ]
+  );
+}
+
+export async function getAdminClientProspectingUsage(params: {
+  clientId: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<AdminClientProspectingUsage> {
+  const pool = getPool();
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const pageSize = Math.min(100, Math.max(1, Math.floor(params.pageSize ?? 15)));
+  const offset = (page - 1) * pageSize;
+
+  const [monthlyLimit, monthAggRes, allTimeAggRes, logsRes] = await Promise.all([
+    getClientMonthlyProspectingLimit(params.clientId),
+    pool.query(
+      `SELECT
+         COALESCE(SUM(credits_used), 0) AS used_this_month,
+         COUNT(*) AS searches_count_this_month,
+         COALESCE(SUM(results_count), 0) AS companies_found_this_month
+       FROM megadesk_crm_prospecting_usage_logs
+       WHERE client_id = ?
+         AND YEAR(created_at) = YEAR(NOW())
+         AND MONTH(created_at) = MONTH(NOW())`,
+      [params.clientId]
+    ) as Promise<any[]>,
+    pool.query(
+      `SELECT
+         COALESCE(SUM(credits_used), 0) AS total_credits_all_time,
+         COUNT(*) AS total_logs
+       FROM megadesk_crm_prospecting_usage_logs
+       WHERE client_id = ?`,
+      [params.clientId]
+    ) as Promise<any[]>,
+    pool.query(
+      `SELECT
+         id, created_at, user_id, user_name, provider, niche, city, state,
+         requested_limit, results_count, credits_used
+       FROM megadesk_crm_prospecting_usage_logs
+       WHERE client_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT ? OFFSET ?`,
+      [params.clientId, pageSize, offset]
+    ) as Promise<any[]>,
+  ]);
+
+  const monthRow = monthAggRes?.[0]?.[0] ?? {};
+  const allTimeRow = allTimeAggRes?.[0]?.[0] ?? {};
+  const logRows: any[] = logsRes?.[0] ?? [];
+
+  const usedThisMonth = Math.max(0, Number(monthRow.used_this_month ?? 0) || 0);
+  const searchesCountThisMonth = Math.max(0, Number(monthRow.searches_count_this_month ?? 0) || 0);
+  const companiesFoundThisMonth = Math.max(0, Number(monthRow.companies_found_this_month ?? 0) || 0);
+  const totalCreditsAllTime = Math.max(0, Number(allTimeRow.total_credits_all_time ?? 0) || 0);
+  const totalLogs = Math.max(0, Number(allTimeRow.total_logs ?? 0) || 0);
+  const remainingThisMonth = Math.max(0, monthlyLimit - usedThisMonth);
+  const totalPages = Math.max(1, Math.ceil(totalLogs / pageSize));
+
+  const logs: ProspectingUsageLogItem[] = logRows.map((row) => ({
+    id: Number(row.id),
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at || ""),
+    userId: String(row.user_id || ""),
+    userName: row.user_name ? String(row.user_name) : null,
+    provider: String(row.provider || "serper"),
+    niche: String(row.niche || ""),
+    city: String(row.city || ""),
+    state: String(row.state || ""),
+    requestedLimit: Number(row.requested_limit ?? 0) || 0,
+    resultsCount: Number(row.results_count ?? 0) || 0,
+    creditsUsed: Number(row.credits_used ?? 0) || 0,
+  }));
+
+  return {
+    monthlyLimit,
+    usedThisMonth,
+    remainingThisMonth,
+    estimatedCompaniesRemaining: remainingThisMonth * 20,
+    searchesCountThisMonth,
+    companiesFoundThisMonth,
+    totalCreditsAllTime,
+    page,
+    pageSize,
+    totalLogs,
+    totalPages,
+    logs,
+  };
+}
+
 export async function searchBusinesses(
   clientId: string,
-  input: ProspectingSearchInput
+  input: ProspectingSearchInput,
+  actor?: { userId?: string; userName?: string }
 ): Promise<ProspectingSearchResult> {
   const query = buildProspectingQuery(input);
   const provider = getActiveProspectingProvider();
@@ -348,10 +565,22 @@ export async function searchBusinesses(
     };
   }
 
-  const rawItems =
+  // Trava estrita de cota mensal por tenant antes de consumir API externa
+  const quota = await getProspectingQuotaStatus(clientId);
+  if (quota.monthlyLimit <= 0 || quota.usedThisMonth >= quota.monthlyLimit) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: `Cota mensal de Prospecção B2B esgotada (${quota.usedThisMonth}/${quota.monthlyLimit} créditos utilizados neste mês). Solicite ampliação de franquia ao suporte.`,
+    });
+  }
+
+  const fetched =
     provider === "google_places"
       ? await fetchFromGooglePlaces(query, input.limit)
       : await fetchFromSerper(query, input.limit);
+
+  const rawItems = fetched.items;
+  const creditsUsed = Math.max(1, fetched.apiCallsCount || Math.ceil(rawItems.length / 20));
 
   const filtered = filterProspectedPlaces(rawItems, {
     websiteFilter: input.websiteFilter,
@@ -367,6 +596,19 @@ export async function searchBusinesses(
       ...item,
       alreadyInCrm,
     };
+  });
+
+  await recordProspectingUsageLog({
+    clientId,
+    userId: actor?.userId || "operator",
+    userName: actor?.userName || null,
+    provider,
+    niche: input.niche,
+    city: input.city || "",
+    state: input.state || "",
+    requestedLimit: input.limit,
+    resultsCount: items.length,
+    creditsUsed,
   });
 
   return {

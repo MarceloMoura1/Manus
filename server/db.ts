@@ -598,6 +598,10 @@ export async function loadMegaDeskStructuredState(defaultState: MegaDeskStructur
           modules: resolveLoadedClientModules(row.status, row.modules_json),
           nicheProfile: row.niche_profile || "personalizado",
           enabledModules: resolveTenantEnabledModules(row.niche_profile, parsedEnabledModules),
+          monthlyProspectingLimit:
+            row.monthly_prospecting_limit === null || row.monthly_prospecting_limit === undefined
+              ? 100
+              : Number(row.monthly_prospecting_limit),
           integrations: JSON.parse(row.integrations_json || "{}"),
           users: usersByClient.get(row.client_id) ?? []
         };

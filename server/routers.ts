@@ -57,6 +57,7 @@ import { sanitizeMegaAdminUser } from "./megaadmin-response-sanitization";
 import { emitOperationalTenantEventAsync } from "./modules/whatsapp/socket/whatsapp.socket";
 import { classifyAssistantFailure } from "./assistant-error";
 import { hermesRouter } from "./modules/admin/hermes";
+import { getAdminClientProspectingUsage } from "./modules/crm/prospecting/service";
 import { deliveryRouter } from "./modules/delivery/delivery.router";
 import { assistantThreadsRouter, assistantRoutinesRouter } from "./modules/assistant";
 import { aiUsageRouter } from "./modules/ai-usage/ai-usage.router";
@@ -137,6 +138,7 @@ type MegaClient = {
   modules: string[];
   nicheProfile?: string;
   enabledModules?: string[];
+  monthlyProspectingLimit?: number;
   integrations: ClientIntegrations;
   users: Array<{ id: string; name: string; email: string; role: "admin" | "manager" | "agent" | "viewer"; status: "active" | "blocked"; permissions?: string[]; passwordHash?: string }>;
 };
@@ -590,6 +592,7 @@ export function sanitizeClient(client: MegaClient) {
     tokenHint: tokenHint(client.apiToken),
     nicheProfile: client.nicheProfile ?? "personalizado",
     enabledModules: companyModules,
+    monthlyProspectingLimit: client.monthlyProspectingLimit ?? 100,
     users: client.users.map((user) => {
       const resolvedPermissions = resolveUserPermissions(user, client.modules, companyModules);
       const userModules = extractUserAllowedModules(user.permissions ?? resolvedPermissions);
@@ -627,6 +630,17 @@ export const appRouter = router({
   aiUsage: aiUsageRouter,
   admin: router({
     hermes: hermesRouter,
+    clientProspectingUsage: adminProcedure
+      .input(
+        z.object({
+          clientId: z.string().min(1),
+          page: z.number().int().min(1).default(1),
+          pageSize: z.number().int().min(1).max(100).default(15),
+        })
+      )
+      .query(async ({ input }) => {
+        return getAdminClientProspectingUsage(input);
+      }),
   }),
   auth: router({
     me: publicProcedure.query(({ ctx }) => {
@@ -835,6 +849,7 @@ export const appRouter = router({
       statusType: z.enum(["active", "test"]).optional(),
       nicheProfile: z.enum(["restaurante", "prestacao_servicos", "ecommerce", "personalizado"]).optional(),
       enabledModules: z.array(z.string()).optional(),
+      monthlyProspectingLimit: z.number().int().min(0).max(100000).optional(),
     })).mutation(async ({ input }) => {
       await hydrateSyncState();
       const client = getClientOrThrow(input.clientId);
@@ -850,6 +865,14 @@ export const appRouter = router({
       if (input.enabledModules !== undefined) {
         client.enabledModules = input.enabledModules;
         client.modules = syncLegacyClientModules(input.enabledModules, client.modules);
+      }
+      if (input.monthlyProspectingLimit !== undefined) {
+        client.monthlyProspectingLimit = input.monthlyProspectingLimit;
+        const pool = getPool();
+        await pool.query(
+          "UPDATE megadesk_domain_clients SET monthly_prospecting_limit = ? WHERE client_id = ?",
+          [input.monthlyProspectingLimit, client.clientId]
+        );
       }
       audit("MegaAdmin", `Informações do cliente atualizadas: ${client.company}`, client.clientId);
       await persistSyncState();

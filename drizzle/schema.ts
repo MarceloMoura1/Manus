@@ -426,6 +426,7 @@ export const megadeskDomainClients = mysqlTable(
     enabledModules: json("enabled_modules").$type<string[]>(),
     aiMonthlyTokenLimit: int("ai_monthly_token_limit").default(1000000).notNull(),
     aiCycleRenewalDate: timestamp("ai_cycle_renewal_date", { mode: "string" }),
+    monthlyProspectingLimit: int("monthly_prospecting_limit").default(100).notNull(),
     createdAt: timestamp("created_at", { mode: "string" })
       .defaultNow()
       .notNull(),
@@ -4741,3 +4742,34 @@ export type MegadeskCrmProspectingQueue =
   typeof megadeskCrmProspectingQueue.$inferSelect;
 export type MegadeskCrmProspectingQueueInsert =
   typeof megadeskCrmProspectingQueue.$inferInsert;
+
+export const megadeskCrmProspectingUsageLogs = mysqlTable(
+  "megadesk_crm_prospecting_usage_logs",
+  {
+    id: int("id").autoincrement().primaryKey().notNull(),
+    clientId: varchar("client_id", { length: 64 }).notNull(),
+    userId: varchar("user_id", { length: 64 }).notNull(),
+    userName: varchar("user_name", { length: 191 }),
+    provider: varchar("provider", { length: 32 }).notNull(),
+    niche: varchar("niche", { length: 255 }).notNull(),
+    city: varchar("city", { length: 120 }).notNull(),
+    state: varchar("state", { length: 16 }).notNull(),
+    requestedLimit: int("requested_limit").notNull(),
+    resultsCount: int("results_count").notNull(),
+    creditsUsed: int("credits_used").notNull(),
+    createdAt: timestamp("created_at", { mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  table => [
+    index("idx_crm_prospecting_usage_client_created").on(
+      table.clientId,
+      table.createdAt
+    ),
+  ]
+);
+
+export type MegadeskCrmProspectingUsageLog =
+  typeof megadeskCrmProspectingUsageLogs.$inferSelect;
+export type MegadeskCrmProspectingUsageLogInsert =
+  typeof megadeskCrmProspectingUsageLogs.$inferInsert;

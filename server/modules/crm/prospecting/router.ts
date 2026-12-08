@@ -22,11 +22,19 @@ export const prospectingRouter = router({
     };
   }),
 
+  quotaStatus: megadeskProcedure.query(async ({ ctx }) => {
+    const tenantId = requireCrmLeadAccess(ctx);
+    return service.getProspectingQuotaStatus(tenantId);
+  }),
+
   search: megadeskProcedure
     .input(prospectingSearchInputSchema)
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
-      return service.searchBusinesses(tenantId, input);
+      return service.searchBusinesses(tenantId, input, {
+        userId: ctx.operationalUserId || ctx.userEmail || "operator",
+        userName: actorName(ctx),
+      });
     }),
 
   importLeads: megadeskProcedure
