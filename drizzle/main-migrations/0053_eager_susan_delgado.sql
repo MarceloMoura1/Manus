@@ -1,0 +1,1 @@
+ALTER TABLE `megadesk_domain_conversations` MODIFY COLUMN `origin` varchar(64);

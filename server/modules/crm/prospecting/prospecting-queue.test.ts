@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { megadeskDomainConversations } from "../../../../drizzle/schema";
 import { evoCheckWhatsappNumbers } from "../../../evolution/client";
 import {
   computeStaggeredScheduleDates,
@@ -7,6 +8,7 @@ import {
   isWithinBusinessWindow,
   makeBrasiliaDate,
   nextBusinessWindowStart,
+  processPendingProspectingQueueOnce,
 } from "./prospecting-queue-worker";
 import {
   cancelPendingProspectingQueue,
@@ -185,5 +187,123 @@ describe("Phase 2 — Strict Tenant Isolation & Cancellation", () => {
     expect(cancelCall?.values).toEqual(["tenant-alpha"]);
 
     vi.restoreAllMocks();
+  });
+});
+
+describe("Fix origin column — prospeccao_b2b conversation creation & dispatch", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("permite origin='prospeccao_b2b' em megadesk_domain_conversations sem truncamento e conclui envio + atualização do lead", async () => {
+    // 1. Schema Drizzle usa varchar(64) (não enum restrito inbound/outbound)
+    const originCol = megadeskDomainConversations.origin as unknown as {
+      columnType: string;
+      length?: number;
+      enumValues?: string[];
+    };
+    expect(originCol.columnType).toBe("MySqlVarChar");
+    expect(originCol.length).toBeGreaterThanOrEqual(64);
+    expect(originCol.enumValues).toBeUndefined();
+
+    // 2. Simula pool + conexão completa durante processPendingProspectingQueueOnce
+    const txQueries: Array<{ sql: string; values: unknown[] }> = [];
+    const poolQueries: Array<{ sql: string; values: unknown[] }> = [];
+
+    const fakeConnection = {
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+      async execute(sql: string, values: unknown[] = []) {
+        txQueries.push({ sql, values });
+        if (/SELECT contact_id AS contactId\s+FROM megadesk_conversation_contacts/i.test(sql)) {
+          return [[{ contactId: "contact-001" }], []] as any;
+        }
+        if (/SELECT conversation_id AS conversationId\s+FROM megadesk_domain_conversations/i.test(sql)) {
+          return [[], []] as any;
+        }
+        return [{ affectedRows: 1 }, []] as any;
+      },
+    };
+
+    const fakePool = {
+      async getConnection() {
+        return fakeConnection;
+      },
+      async execute(sql: string, values: unknown[] = []) {
+        poolQueries.push({ sql, values });
+        if (/SELECT\s+id,\s+client_id AS clientId/i.test(sql)) {
+          return [
+            [
+              {
+                id: "pq-origin-1",
+                clientId: "tenant-alpha",
+                userId: "usr-1",
+                leadId: "lead-origin-1",
+                companyName: "Supermercado Teste",
+                phone: "5541999998888",
+                messageText: "Bom dia! Tudo bem?",
+                dailyLimit: 40,
+                windowStart: "08:30",
+                windowEnd: "18:30",
+                allowSaturdayMorning: 0,
+                scheduledFor: "2026-12-08 13:00:00",
+              },
+            ],
+            [],
+          ] as any;
+        }
+        if (/SELECT COUNT\(\*\) AS sentToday/i.test(sql)) {
+          return [[{ sentToday: 0 }], []] as any;
+        }
+        if (/SELECT id FROM megadesk_crm_prospecting_queue/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/SELECT tags FROM megadesk_crm_clients/i.test(sql)) {
+          return [[{ tags: "origem:prospeccao_google, whatsapp:ativo" }], []] as any;
+        }
+        return [{ affectedRows: 1 }, []] as any;
+      },
+    };
+
+    const sessionStoreMod = await import("../../../evolution/session-store");
+    vi.spyOn(sessionStoreMod, "getSession").mockResolvedValue({
+      instanceName: "megadesk-tenant-alpha",
+      status: "connected",
+    } as any);
+
+    const outboundMod = await import("../../../conversation-outbound");
+    const outboundSpy = vi
+      .spyOn(outboundMod, "executeOutboundAttempt")
+      .mockResolvedValue({ messageId: "msg-out-1", externalMessageId: "evo-msg-1" } as any);
+
+    const wsMod = await import("../../whatsapp/socket/whatsapp.socket");
+    vi.spyOn(wsMod, "emitOperationalTenantEventAsync").mockResolvedValue(undefined as any);
+
+    const nowInWindow = makeBrasiliaDate(2026, 12, 8, 10, 30, 0);
+    const result = await processPendingProspectingQueueOnce(fakePool as any, nowInWindow);
+
+    expect(result).toEqual({ sent: 1, skipped: 0, deferred: 0, failed: 0 });
+    expect(outboundSpy).toHaveBeenCalledTimes(1);
+
+    // Confirma que a conversa foi criada com origin = 'prospeccao_b2b'
+    const convInsert = txQueries.find((q) =>
+      /INSERT INTO megadesk_domain_conversations/i.test(q.sql)
+    );
+    expect(convInsert).toBeDefined();
+    expect(convInsert?.sql).toContain("'prospeccao_b2b'");
+
+    // Confirma que a fila foi marcada como 'sent' e o lead recebeu tag etapa:em_qualificacao
+    const queueSentUpdate = poolQueries.find((q) =>
+      /UPDATE megadesk_crm_prospecting_queue\s+SET status = 'sent'/i.test(q.sql)
+    );
+    expect(queueSentUpdate).toBeDefined();
+    expect(queueSentUpdate?.values).toEqual(["pq-origin-1", "tenant-alpha"]);
+
+    const leadTagUpdate = poolQueries.find((q) =>
+      /UPDATE megadesk_crm_clients/i.test(q.sql)
+    );
+    expect(leadTagUpdate?.values?.[0]).toContain("etapa:em_qualificacao");
   });
 });

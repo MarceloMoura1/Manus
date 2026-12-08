@@ -452,7 +452,7 @@ export const megadeskDomainConversations = mysqlTable(
     crmClientId: varchar("crm_client_id", { length: 80 }),
     publicCode: varchar("public_code", { length: 24 }),
     contactId: varchar("contact_id", { length: 80 }),
-    origin: mysqlEnum(["inbound", "outbound"]),
+    origin: varchar("origin", { length: 64 }),
     channel: varchar({ length: 40 }),
     provider: varchar({ length: 40 }),
     integrationId: varchar("integration_id", { length: 120 }),
