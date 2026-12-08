@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   executeDismissB2bProspect,
   executeQualifyB2bProspect,
+  executeRecordB2bInterestProgress,
   loadB2bProspectingContext,
 } from "./prospecting-triage";
 import { extractCityAndStateFromAddress } from "./service";
@@ -386,6 +387,95 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
       if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = origGemini;
     }
+  });
+
+  it("emite eventos Socket.IO crm:pipeline_updated e crm:leads_updated ao qualificar, descartar e registrar progresso", async () => {
+    const fakePool = createTriageFakePool({
+      tenantId: "tenant-live-1",
+      conversationId: "conv-live-1",
+      leadId: "lead-live-1",
+      companyName: "Cliente B2B Live Ltda",
+    });
+    const emitEvent = vi.fn().mockResolvedValue(undefined);
+
+    await executeRecordB2bInterestProgress(
+      {
+        tenantId: "tenant-live-1",
+        conversationId: "conv-live-1",
+        summary: "Pediu catálogo e informou volume de compra",
+      },
+      { pool: fakePool as any, emitEvent }
+    );
+
+    expect(emitEvent).toHaveBeenCalledWith(
+      "tenant-live-1",
+      "crm:leads_updated",
+      expect.objectContaining({
+        clientId: "tenant-live-1",
+        leadId: "lead-live-1",
+        action: "progress",
+      })
+    );
+    expect(emitEvent).toHaveBeenCalledWith(
+      "tenant-live-1",
+      "crm:pipeline_updated",
+      expect.objectContaining({
+        clientId: "tenant-live-1",
+        action: "progress",
+      })
+    );
+
+    emitEvent.mockClear();
+
+    await executeQualifyB2bProspect(
+      {
+        tenantId: "tenant-live-1",
+        conversationId: "conv-live-1",
+        phone: "5541999998888",
+        summary: "Orçamento de 12 tendas para feira em Curitiba",
+        estimatedValue: 3500,
+      },
+      { pool: fakePool as any, emitEvent }
+    );
+
+    expect(emitEvent).toHaveBeenCalledWith(
+      "tenant-live-1",
+      "crm:pipeline_updated",
+      expect.objectContaining({
+        clientId: "tenant-live-1",
+        action: "qualified",
+      })
+    );
+    expect(emitEvent).toHaveBeenCalledWith(
+      "tenant-live-1",
+      "crm:leads_updated",
+      expect.objectContaining({
+        clientId: "tenant-live-1",
+        leadId: "lead-live-1",
+        action: "qualified",
+      })
+    );
+
+    emitEvent.mockClear();
+
+    await executeDismissB2bProspect(
+      {
+        tenantId: "tenant-live-1",
+        conversationId: "conv-live-1",
+        reason: "Já possui fornecedor fixo",
+      },
+      { pool: fakePool as any, emitEvent }
+    );
+
+    expect(emitEvent).toHaveBeenCalledWith(
+      "tenant-live-1",
+      "crm:leads_updated",
+      expect.objectContaining({
+        clientId: "tenant-live-1",
+        leadId: "lead-live-1",
+        action: "dismissed",
+      })
+    );
   });
 });
 

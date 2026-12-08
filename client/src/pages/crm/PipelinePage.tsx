@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback } from "react";
 import { trpc } from "@/lib/trpc";
+import { useCrmLiveSync } from "@/hooks/useCrmLiveSync";
 import { toast } from "sonner";
 import type { CrmWhatsAppIntent } from "../../../../shared/crm";
 import type {
@@ -131,6 +132,11 @@ export function PipelinePage({
   // Detail Active Tab
   const [detailTab, setDetailTab] = useState<"details" | "activities" | "history">("details");
 
+  const { isConnected: isLiveConnected } = useCrmLiveSync({
+    invalidateOpportunities: true,
+    invalidateLeads: true,
+  });
+
   // Queries
   const defaultPipelineQuery = trpc.crm.pipelines.getDefault.useQuery();
   const pipelinesListQuery = trpc.crm.pipelines.list.useQuery();
@@ -155,7 +161,11 @@ export function PipelinePage({
           dateTo: dateTo || undefined,
         }
       : undefined,
-    { enabled: !!effectivePipelineId }
+    {
+      enabled: !!effectivePipelineId,
+      refetchInterval: 10_000,
+      refetchIntervalInBackground: false,
+    }
   );
 
   const opportunitiesQuery = trpc.crm.opportunities.list.useQuery(
@@ -168,7 +178,11 @@ export function PipelinePage({
       dateTo: dateTo || undefined,
       pageSize: 150,
     },
-    { enabled: !!effectivePipelineId }
+    {
+      enabled: !!effectivePipelineId,
+      refetchInterval: 10_000,
+      refetchIntervalInBackground: false,
+    }
   );
 
   // Clients list query for dropdown association
@@ -451,6 +465,20 @@ export function PipelinePage({
             </h1>
             <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
               {activePipeline?.name || "Pipeline Padrão"}
+            </span>
+            <span
+              title={
+                isLiveConnected
+                  ? "Conectado em tempo real (Socket.IO + atualização automática a cada 10s)"
+                  : "Sincronização automática ativa a cada 10s"
+              }
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              Sincronizado ao vivo
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">

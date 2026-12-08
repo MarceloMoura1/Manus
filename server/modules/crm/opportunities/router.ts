@@ -14,6 +14,31 @@ import {
   activityListInput,
 } from "./contracts";
 import * as service from "./service";
+import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
+
+function emitPipelineUpdatedSafe(
+  tenantId: string,
+  payload: { opportunityId: string | null; stageId: string | number | null; action: string }
+) {
+  Promise.resolve(
+    emitOperationalTenantEventAsync(tenantId, "crm:pipeline_updated", {
+      clientId: tenantId,
+      opportunityId: payload.opportunityId,
+      stageId: payload.stageId,
+      action: payload.action,
+    })
+  ).catch(() => {});
+}
+
+function emitLeadsUpdatedSafe(tenantId: string, leadId: string | null, action: string) {
+  Promise.resolve(
+    emitOperationalTenantEventAsync(tenantId, "crm:leads_updated", {
+      clientId: tenantId,
+      leadId,
+      action,
+    })
+  ).catch(() => {});
+}
 
 function actorName(ctx: { userName?: string; userEmail?: string }): string {
   return ctx.userName?.trim() || ctx.userEmail?.trim() || "Operador";
@@ -46,7 +71,16 @@ export const opportunitiesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmOpportunityAccess(ctx);
       const actor = actorName(ctx);
-      return service.createOpportunity(tenantId, input, actor);
+      const res = await service.createOpportunity(tenantId, input, actor);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: res.opportunity.publicId,
+        stageId: res.opportunity.stagePublicId,
+        action: "created",
+      });
+      if (input.crmClientId) {
+        emitLeadsUpdatedSafe(tenantId, input.crmClientId, input.convertLead ? "converted" : "linked");
+      }
+      return res;
     }),
 
   update: megadeskProcedure
@@ -54,7 +88,13 @@ export const opportunitiesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmOpportunityAccess(ctx);
       const actor = actorName(ctx);
-      return service.updateOpportunity(tenantId, input, actor);
+      const res = await service.updateOpportunity(tenantId, input, actor);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: res.opportunity.publicId,
+        stageId: res.opportunity.stagePublicId,
+        action: "updated",
+      });
+      return res;
     }),
 
   transitionStage: megadeskProcedure
@@ -62,7 +102,13 @@ export const opportunitiesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmOpportunityAccess(ctx);
       const actor = actorName(ctx);
-      return service.transitionStage(tenantId, input, actor);
+      const res = await service.transitionStage(tenantId, input, actor);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: res.opportunity.publicId,
+        stageId: res.opportunity.stagePublicId,
+        action: "stage_transition",
+      });
+      return res;
     }),
 
   history: megadeskProcedure
@@ -77,7 +123,13 @@ export const opportunitiesRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmOpportunityAccess(ctx);
       const actor = actorName(ctx);
-      return service.createActivity(tenantId, input, actor);
+      const res = await service.createActivity(tenantId, input, actor);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: input.opportunityPublicId ?? null,
+        stageId: null,
+        action: "activity_created",
+      });
+      return res;
     }),
 
   listActivities: megadeskProcedure
@@ -91,21 +143,39 @@ export const opportunitiesRouter = router({
     .input(activityUpdateInput)
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmOpportunityAccess(ctx);
-      return service.updateActivity(tenantId, input);
+      const res = await service.updateActivity(tenantId, input);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: null,
+        stageId: null,
+        action: "activity_updated",
+      });
+      return res;
     }),
 
   deleteActivity: megadeskProcedure
     .input(activityDeleteInput)
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmOpportunityAccess(ctx);
-      return service.deleteActivity(tenantId, input.activityPublicId);
+      const res = await service.deleteActivity(tenantId, input.activityPublicId);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: null,
+        stageId: null,
+        action: "activity_deleted",
+      });
+      return res;
     }),
 
   delete: megadeskProcedure
     .input(z.object({ opportunityPublicId: opportunityPublicIdSchema }).strict())
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmOpportunityAccess(ctx);
-      return service.deleteOpportunity(tenantId, input.opportunityPublicId);
+      const res = await service.deleteOpportunity(tenantId, input.opportunityPublicId);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: input.opportunityPublicId,
+        stageId: null,
+        action: "deleted",
+      });
+      return res;
     }),
 
   radar: megadeskProcedure.query(async ({ ctx }) => {

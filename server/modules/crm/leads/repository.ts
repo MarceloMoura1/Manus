@@ -211,13 +211,42 @@ export async function findExistingLeadOrClient(
   return rows[0] as ExistingCrmClientMatch;
 }
 
+const NEW_COHORT_SQL = `(
+  created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+  OR (
+    status = 'lead'
+    AND LOWER(COALESCE(tags, '')) NOT LIKE '%etapa:qualificado%'
+    AND LOWER(COALESCE(tags, '')) NOT LIKE '%etapa:descartado%'
+    AND LOWER(COALESCE(tags, '')) NOT LIKE '%sem_demanda_atual%'
+    AND NOT EXISTS (
+      SELECT 1 FROM megadesk_crm_opportunities o_coh
+      WHERE o_coh.client_id = megadesk_crm_clients.client_id
+        AND o_coh.crm_client_id = megadesk_crm_clients.crm_client_id
+        AND o_coh.status = 'open'
+    )
+  )
+)`;
+
 export async function listLeads(
   clientId: string,
   input: LeadListInput
-): Promise<{ leads: LeadView[]; total: number; page: number; pageSize: number; totalPages: number }> {
+): Promise<{
+  leads: LeadView[];
+  total: number;
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}> {
   const pool = getPool();
   const whereClauses: string[] = ["client_id = ?", "lifecycle_state = 'active'"];
   const params: unknown[] = [clientId];
+
+  if (input.cohort === "new") {
+    whereClauses.push(NEW_COHORT_SQL);
+  } else if (input.cohort === "old") {
+    whereClauses.push(`NOT (${NEW_COHORT_SQL})`);
+  }
 
   if (input.leadStage && input.leadStage !== "all") {
     if (input.leadStage === "descartado") {
@@ -318,7 +347,7 @@ export async function listLeads(
                AND o.status = 'open') AS open_opp_count
      FROM megadesk_crm_clients
      WHERE ${whereSql}
-     ORDER BY updated_at DESC, created_at DESC
+     ORDER BY created_at DESC, updated_at DESC
      LIMIT ${Number(pageSize)} OFFSET ${Number(offset)}`,
     params
   ) as any[];
@@ -328,6 +357,7 @@ export async function listLeads(
   return {
     leads,
     total,
+    totalCount: total,
     page,
     pageSize,
     totalPages,
@@ -340,6 +370,11 @@ export async function getLeadsSummary(clientId: string): Promise<{
   convertedLeads: number;
   inactiveLeads: number;
   cancelledLeads: number;
+  newLeadsCohortCount: number;
+  oldLeadsCohortCount: number;
+  recent7DaysCount: number;
+  inQualificationCount: number;
+  qualifiedCount: number;
 }> {
   const pool = getPool();
   const [rows] = await pool.execute(
@@ -348,7 +383,20 @@ export async function getLeadsSummary(clientId: string): Promise<{
        COALESCE(SUM(CASE WHEN status = 'lead' THEN 1 ELSE 0 END), 0) AS activeLeads,
        COALESCE(SUM(CASE WHEN status = 'ativo' THEN 1 ELSE 0 END), 0) AS convertedLeads,
        COALESCE(SUM(CASE WHEN status = 'inativo' THEN 1 ELSE 0 END), 0) AS inactiveLeads,
-       COALESCE(SUM(CASE WHEN status = 'cancelado' THEN 1 ELSE 0 END), 0) AS cancelledLeads
+       COALESCE(SUM(CASE WHEN status = 'cancelado' THEN 1 ELSE 0 END), 0) AS cancelledLeads,
+       COALESCE(SUM(CASE WHEN ${NEW_COHORT_SQL} THEN 1 ELSE 0 END), 0) AS newLeadsCohortCount,
+       COALESCE(SUM(CASE WHEN NOT (${NEW_COHORT_SQL}) THEN 1 ELSE 0 END), 0) AS oldLeadsCohortCount,
+       COALESCE(SUM(CASE WHEN created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) THEN 1 ELSE 0 END), 0) AS recent7DaysCount,
+       COALESCE(SUM(CASE WHEN status = 'lead' AND LOWER(COALESCE(tags, '')) LIKE '%etapa:em_qualificacao%' THEN 1 ELSE 0 END), 0) AS inQualificationCount,
+       COALESCE(SUM(CASE WHEN status = 'lead' AND (
+         LOWER(COALESCE(tags, '')) LIKE '%etapa:qualificado%'
+         OR EXISTS (
+           SELECT 1 FROM megadesk_crm_opportunities o_q
+           WHERE o_q.client_id = megadesk_crm_clients.client_id
+             AND o_q.crm_client_id = megadesk_crm_clients.crm_client_id
+             AND o_q.status = 'open'
+         )
+       ) THEN 1 ELSE 0 END), 0) AS qualifiedCount
      FROM megadesk_crm_clients
      WHERE client_id = ? AND lifecycle_state = 'active'`,
     [clientId]
@@ -361,6 +409,11 @@ export async function getLeadsSummary(clientId: string): Promise<{
     convertedLeads: Number(r.convertedLeads || 0),
     inactiveLeads: Number(r.inactiveLeads || 0),
     cancelledLeads: Number(r.cancelledLeads || 0),
+    newLeadsCohortCount: Number(r.newLeadsCohortCount || 0),
+    oldLeadsCohortCount: Number(r.oldLeadsCohortCount || 0),
+    recent7DaysCount: Number(r.recent7DaysCount || 0),
+    inQualificationCount: Number(r.inQualificationCount || 0),
+    qualifiedCount: Number(r.qualifiedCount || 0),
   };
 }
 

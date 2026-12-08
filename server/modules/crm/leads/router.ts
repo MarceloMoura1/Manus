@@ -8,6 +8,17 @@ import {
   leadConvertInputSchema,
 } from "./contracts";
 import * as service from "./service";
+import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
+
+function emitLeadsUpdatedSafe(tenantId: string, leadId: string | null, action: string) {
+  Promise.resolve(
+    emitOperationalTenantEventAsync(tenantId, "crm:leads_updated", {
+      clientId: tenantId,
+      leadId,
+      action,
+    })
+  ).catch(() => {});
+}
 
 function actorName(ctx: { userName?: string; userEmail?: string }): string {
   return ctx.userName?.trim() || ctx.userEmail?.trim() || "Operador";
@@ -40,7 +51,9 @@ export const leadsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
       const actor = actorName(ctx);
-      return service.createLead(tenantId, input, actor);
+      const res = await service.createLead(tenantId, input, actor);
+      emitLeadsUpdatedSafe(tenantId, res.crmClientId, "created");
+      return res;
     }),
 
   update: megadeskProcedure
@@ -48,7 +61,9 @@ export const leadsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
       const actor = actorName(ctx);
-      return service.updateLead(tenantId, input, actor);
+      const res = await service.updateLead(tenantId, input, actor);
+      emitLeadsUpdatedSafe(tenantId, input.crmClientId, "updated");
+      return res;
     }),
 
   convert: megadeskProcedure
@@ -56,7 +71,9 @@ export const leadsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
       const actor = actorName(ctx);
-      return service.convertLeadToClient(tenantId, input, actor);
+      const res = await service.convertLeadToClient(tenantId, input, actor);
+      emitLeadsUpdatedSafe(tenantId, input.crmClientId, "converted");
+      return res;
     }),
 
   timeline: megadeskProcedure
@@ -80,20 +97,26 @@ export const leadsRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
       const actor = actorName(ctx);
-      return service.discardLead(tenantId, input.crmClientId, actor, input.reason);
+      const res = await service.discardLead(tenantId, input.crmClientId, actor, input.reason);
+      emitLeadsUpdatedSafe(tenantId, input.crmClientId, "discarded");
+      return res;
     }),
 
   delete: megadeskProcedure
     .input(z.object({ crmClientId: z.string().min(1) }).strict())
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
-      return service.deleteLead(tenantId, input.crmClientId);
+      const res = await service.deleteLead(tenantId, input.crmClientId);
+      emitLeadsUpdatedSafe(tenantId, input.crmClientId, "deleted");
+      return res;
     }),
 
   deleteMany: megadeskProcedure
     .input(z.object({ crmClientIds: z.array(z.string().min(1)).min(1).max(100) }).strict())
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
-      return service.deleteLeadsBatch(tenantId, input.crmClientIds);
+      const res = await service.deleteLeadsBatch(tenantId, input.crmClientIds);
+      emitLeadsUpdatedSafe(tenantId, input.crmClientIds[0] ?? null, "deleted_batch");
+      return res;
     }),
 });

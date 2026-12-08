@@ -1,0 +1,104 @@
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+import { trpc } from "@/lib/trpc";
+
+export interface UseCrmLiveSyncOptions {
+  invalidateOpportunities?: boolean;
+  invalidateLeads?: boolean;
+  invalidateClients?: boolean;
+}
+
+/**
+ * Conecta no Socket.IO operacional (/api/ws/whatsapp) para invalidar consultas
+ * do CRM em tempo real quando houver triagem B2B, movimentações de funil ou
+ * alterações de leads no backend.
+ */
+export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
+  const {
+    invalidateOpportunities = true,
+    invalidateLeads = true,
+    invalidateClients = false,
+  } = options;
+
+  const utils = trpc.useUtils();
+  const [isConnected, setIsConnected] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const socket = io(window.location.origin, {
+      path: "/api/ws/whatsapp",
+      withCredentials: true,
+    });
+
+    let refreshTimer: number | undefined;
+
+    const triggerRefresh = (target: "all" | "opportunities" | "leads") => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        if ((target === "all" || target === "opportunities") && invalidateOpportunities) {
+          void utils.crm.opportunities.list.invalidate();
+          void utils.crm.opportunities.metrics.invalidate();
+          void utils.crm.opportunities.radar.invalidate();
+          void utils.crm.opportunities.listActivities.invalidate();
+        }
+        if ((target === "all" || target === "leads") && invalidateLeads) {
+          void utils.crm.leads.list.invalidate();
+          void utils.crm.leads.summary.invalidate();
+        }
+        if (invalidateClients) {
+          void utils.crm.list.invalidate();
+        }
+      }, 200);
+    };
+
+    const handleConnect = () => {
+      setIsConnected(true);
+      triggerRefresh("all");
+    };
+
+    const handleDisconnect = () => {
+      setIsConnected(false);
+    };
+
+    const handlePipelineUpdated = () => triggerRefresh("opportunities");
+    const handleOpportunityChanged = () => triggerRefresh("opportunities");
+    const handleLeadsUpdated = () => triggerRefresh("leads");
+
+    const handleVisibleOrOnline = () => {
+      if (document.visibilityState === "visible") {
+        triggerRefresh("all");
+      }
+    };
+
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("crm:pipeline_updated", handlePipelineUpdated);
+    socket.on("crm:opportunity.changed", handleOpportunityChanged);
+    socket.on("crm:leads_updated", handleLeadsUpdated);
+
+    window.addEventListener("focus", handleVisibleOrOnline);
+    window.addEventListener("online", handleVisibleOrOnline);
+    document.addEventListener("visibilitychange", handleVisibleOrOnline);
+
+    if (socket.connected) {
+      setIsConnected(true);
+    }
+
+    return () => {
+      window.clearTimeout(refreshTimer);
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("crm:pipeline_updated", handlePipelineUpdated);
+      socket.off("crm:opportunity.changed", handleOpportunityChanged);
+      socket.off("crm:leads_updated", handleLeadsUpdated);
+      window.removeEventListener("focus", handleVisibleOrOnline);
+      window.removeEventListener("online", handleVisibleOrOnline);
+      document.removeEventListener("visibilitychange", handleVisibleOrOnline);
+      socket.disconnect();
+    };
+  }, [utils, invalidateOpportunities, invalidateLeads, invalidateClients]);
+
+  return { isConnected };
+}
+

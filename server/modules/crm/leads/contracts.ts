@@ -48,11 +48,15 @@ export const leadStageValues = [
 ] as const;
 export type LeadStage = (typeof leadStageValues)[number];
 
+export const leadCohortValues = ["new", "old", "all"] as const;
+export type LeadCohort = (typeof leadCohortValues)[number];
+
 export const leadListInputSchema = z.object({
   search: z.string().trim().optional(),
   origin: z.enum(leadOriginValues).optional(),
   status: z.union([z.enum(leadStatusValues), z.literal("all")]).optional().default("lead"),
   leadStage: z.union([z.enum(leadStageValues), z.literal("all")]).optional(),
+  cohort: z.enum(leadCohortValues).optional(),
   internalResponsible: z.string().trim().optional(),
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inicial inválida (AAAA-MM-DD).").optional(),
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data final inválida (AAAA-MM-DD).").optional(),

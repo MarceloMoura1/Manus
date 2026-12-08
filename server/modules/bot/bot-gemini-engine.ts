@@ -27,6 +27,7 @@ import { DEFAULT_BOT_SETTINGS, getBotSettings, stripEmojisFromText } from "./bot
 import {
   executeDismissB2bProspect,
   executeQualifyB2bProspect,
+  executeRecordB2bInterestProgress,
   loadB2bProspectingContext,
 } from "../crm/prospecting/prospecting-triage";
 
@@ -266,6 +267,34 @@ export async function processCognitiveBotMessage(
         },
       } as any),
 
+      record_b2b_interest_progress: tool({
+        description:
+          "Registra imediatamente o progresso de interesse inicial de um prospect B2B quando ele respondeu demonstrando interesse (sem ser apenas recusa ou navegação de URA), mantendo-o em Em Qualificação enquanto você coleta detalhes finais antes de qualificar no funil.",
+        parameters: z.object({
+          summary: z
+            .string()
+            .min(5)
+            .describe("Resumo breve do avanço ou interesse demonstrado pelo contato nesta mensagem"),
+        }),
+        execute: async ({ summary }: { summary: string }) => {
+          try {
+            const res = await executeRecordB2bInterestProgress(
+              { tenantId, conversationId, summary },
+              { pool }
+            );
+            return {
+              ...res,
+              message: "Progresso da triagem salvo no CRM em tempo real.",
+            };
+          } catch (err: any) {
+            return {
+              success: false,
+              error: err?.message || "Falha ao registrar progresso B2B.",
+            };
+          }
+        },
+      } as any),
+
       qualify_b2b_prospect: tool({
         description:
           "Qualifica uma empresa prospectada via B2B quando ela demonstra interesse real ou pede orçamento, criando o card na etapa Qualificação do Funil de Vendas, gerando tarefa de retorno em Atividades e transferindo para atendimento humano.",
@@ -465,7 +494,7 @@ DIRETRIZES OBRIGATÓRIAS PARA RESPOSTAS DE PROSPECÇÃO B2B:
 - NAVEGAÇÃO EM MENUS AUTOMÁTICOS (URAs / BOTS): Se a empresa abordada responder com um menu automático numerado ou lista de setores (ex.: [Opções do Menu Recebido]), NUNCA repita sua apresentação nem ignore o menu. Analise as opções disponíveis e responda imediatamente escolhendo apenas o número ou o nome exato da opção mais alinhada ao objetivo da abordagem (ex.: 'Compras', 'Comercial', 'Vendas', 'Orçamentos' ou 'Informações Gerais'), para avançar até um atendente humano ou setor responsável.
 - Continue o assunto naturalmente a partir da abordagem inicial acima, com tom consultivo, direto, educado e humano (mensagens curtas de WhatsApp, sem textões ou listas longas).
 - Se o contato disser que NÃO precisa no momento, que já tem fornecedor ou não tem interesse: chame IMEDIATAMENTE \`dismiss_b2b_prospect\` com o motivo e despeça-se agradecendo de forma cordial.
-- Se o contato pedir orçamento, preço, catálogo ou demonstrar interesse real: faça no máximo 1 ou 2 perguntas rápidas para levantar necessidade/itens, data ou prazo e cidade/local. Assim que tiver o contexto mínimo, acione IMEDIATAMENTE \`qualify_b2b_prospect\` e avise que um especialista já vai enviar a proposta.`
+- Se o contato responder demonstrando interesse inicial, dúvidas comerciais ou abertura de diálogo (fora apenas recusa ou menu de URA), registre o avanço com \`record_b2b_interest_progress\` enquanto faz as perguntas curtas de contexto, e assim que tiver o contexto mínimo (necessidade/itens, prazo e cidade/local), acione IMEDIATAMENTE \`qualify_b2b_prospect\` e avise que um especialista já vai enviar a proposta.`
       : "";
 
     const systemInstruction = `${strictLiteralPrefix}Você é o assistente virtual de atendimento da empresa "${companyName}".

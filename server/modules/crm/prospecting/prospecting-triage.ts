@@ -390,6 +390,23 @@ export async function executeQualifyB2bProspect(
     })
   ).catch(() => {});
 
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:pipeline_updated", {
+      clientId: params.tenantId,
+      opportunityId: opportunityPublicId,
+      stageId,
+      action: "qualified",
+    })
+  ).catch(() => {});
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:leads_updated", {
+      clientId: params.tenantId,
+      leadId,
+      action: "qualified",
+    })
+  ).catch(() => {});
+
   return {
     success: true,
     leadId,
@@ -480,6 +497,110 @@ export async function executeDismissB2bProspect(
     emitEvent(params.tenantId, "conversation:updated", {
       clientId: params.tenantId,
       conversationId: params.conversationId,
+    })
+  ).catch(() => {});
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:leads_updated", {
+      clientId: params.tenantId,
+      leadId,
+      action: "dismissed",
+    })
+  ).catch(() => {});
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:pipeline_updated", {
+      clientId: params.tenantId,
+      opportunityId: null,
+      stageId: null,
+      action: "dismissed",
+    })
+  ).catch(() => {});
+
+  return {
+    success: true,
+    leadId,
+  };
+}
+
+export async function executeRecordB2bInterestProgress(
+  params: {
+    tenantId: string;
+    conversationId: string;
+    summary: string;
+  },
+  deps?: {
+    pool?: Pick<Pool, "execute">;
+    emitEvent?: (
+      clientId: string,
+      event: string,
+      payload: Record<string, unknown>
+    ) => Promise<void> | void;
+  }
+): Promise<{
+  success: true;
+  leadId: string | null;
+}> {
+  const pool = deps?.pool ?? getPool();
+  const emitEvent =
+    deps?.emitEvent ??
+    ((clientId: string, event: string, payload: Record<string, unknown>) =>
+      emitOperationalTenantEventAsync(clientId, event, payload));
+
+  const ctx = await loadB2bProspectingContext(
+    params.tenantId,
+    params.conversationId,
+    pool
+  );
+  const leadId = ctx.leadId;
+
+  if (leadId) {
+    const [leadRows] = (await pool.execute(
+      `SELECT tags, observations
+       FROM megadesk_crm_clients
+       WHERE client_id = ? AND crm_client_id = ?
+       LIMIT 1`,
+      [params.tenantId, leadId]
+    )) as [Array<{ tags: string; observations: string }>, unknown];
+
+    const currentLead = leadRows?.[0];
+    if (currentLead) {
+      const nextTags = replaceStageTags(currentLead.tags, "etapa:em_qualificacao");
+      const trimmedSummary = params.summary.trim();
+      const entryLine = `[Triagem IA • Em Qualificação] ${trimmedSummary}`;
+      const existingObs = currentLead.observations?.trim() || "";
+      const nextObservations =
+        trimmedSummary && !existingObs.includes(trimmedSummary)
+          ? [existingObs, entryLine].filter(Boolean).join("\n")
+          : existingObs;
+
+      await pool.execute(
+        `UPDATE megadesk_crm_clients
+         SET status = 'lead',
+             tags = ?,
+             observations = ?,
+             last_interaction_at = NOW(),
+             updated_at = NOW()
+         WHERE client_id = ? AND crm_client_id = ?`,
+        [nextTags, nextObservations, params.tenantId, leadId]
+      );
+    }
+  }
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:leads_updated", {
+      clientId: params.tenantId,
+      leadId,
+      action: "progress",
+    })
+  ).catch(() => {});
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:pipeline_updated", {
+      clientId: params.tenantId,
+      opportunityId: null,
+      stageId: null,
+      action: "progress",
     })
   ).catch(() => {});
 

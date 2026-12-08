@@ -5,6 +5,7 @@ import { evaluateConditions, evaluateConditionsDetailed, type RuleCondition, typ
 import { generateAIResponse } from "../../../_core/gemini";
 import { getClientGeminiToken } from "../../../gemini-client";
 import { addCrmTimeline } from "../../../db-crm";
+import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
 
 export interface ActionResult {
   actionType: string;
@@ -224,12 +225,27 @@ export async function executeAutomationRule(
                 `UPDATE megadesk_crm_clients SET internal_responsible = ? WHERE client_id = ? AND crm_client_id = ?`,
                 [newOwner, clientId, crmClientId]
               );
+              Promise.resolve(
+                emitOperationalTenantEventAsync(clientId, "crm:leads_updated", {
+                  clientId,
+                  leadId: crmClientId,
+                  action: "automation_assign_owner",
+                })
+              ).catch(() => {});
             }
             if (opportunityPublicId) {
               await pool.execute(
                 `UPDATE megadesk_crm_opportunities SET internal_responsible = ? WHERE client_id = ? AND public_id = ?`,
                 [newOwner, clientId, opportunityPublicId]
               );
+              Promise.resolve(
+                emitOperationalTenantEventAsync(clientId, "crm:pipeline_updated", {
+                  clientId,
+                  opportunityId: opportunityPublicId,
+                  stageId: null,
+                  action: "automation_assign_owner",
+                })
+              ).catch(() => {});
             }
 
             results.push({
