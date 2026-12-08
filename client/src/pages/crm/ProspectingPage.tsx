@@ -8,10 +8,12 @@ import {
   Clock,
   ExternalLink,
   Globe,
+  Info,
   Loader2,
   MapPin,
   PauseCircle,
   Phone,
+  Plus,
   Search,
   Send,
   ShieldCheck,
@@ -20,12 +22,14 @@ import {
   Star,
   UserPlus,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ProspectingOutreachModal } from "@/components/crm/ProspectingOutreachModal";
 import type {
   ProspectedPlaceView,
+  ProspectingSearchMeta,
   WebsiteFilter,
 } from "../../../../server/modules/crm/prospecting/contracts";
 
@@ -101,24 +105,51 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
 
   // Filtros de busca
   const [niche, setNiche] = useState("");
+  const [extraTerms, setExtraTerms] = useState<string[]>([]);
+  const [suggestedSynonyms, setSuggestedSynonyms] = useState<string[]>([]);
+  const [synonymSource, setSynonymSource] = useState<"dictionary" | "ai" | null>(null);
   const [stateUf, setStateUf] = useState("PR");
   const [city, setCity] = useState("Curitiba");
-  const [limit, setLimit] = useState<number>(20);
+  const [limit, setLimit] = useState<number>(40);
+  const [maxCreditsPerSearch, setMaxCreditsPerSearch] = useState<number>(15);
   const [websiteFilter, setWebsiteFilter] = useState<WebsiteFilter>("all");
   const [onlyWithPhone, setOnlyWithPhone] = useState<boolean>(false);
 
-  // Resultados e seleção
+  // Resultados, metadados e filtros locais instantâneos (zero créditos)
   const [results, setResults] = useState<ProspectedPlaceView[]>([]);
+  const [searchMeta, setSearchMeta] = useState<ProspectingSearchMeta | null>(null);
+  const [localSearch, setLocalSearch] = useState("");
+  const [localQuickFilter, setLocalQuickFilter] = useState<"all" | "with_phone" | "without_website" | "rating_4_plus">("all");
   const [lastQuery, setLastQuery] = useState<string>("");
   const [hasSearched, setHasSearched] = useState(false);
   const [configWarning, setConfigWarning] = useState<string | null>(null);
   const [selectedPlaceIds, setSelectedPlaceIds] = useState<string[]>([]);
   const [lastImportedCount, setLastImportedCount] = useState<number>(0);
 
+  const suggestSynonymsMutation = trpc.crm.prospecting.suggestSynonyms.useMutation({
+    onSuccess: (data) => {
+      setSuggestedSynonyms(data.suggestions);
+      setSynonymSource(data.source);
+      if (data.suggestions.length === 0) {
+        toast.info("Nenhum sinônimo adicional encontrado para este termo.");
+      } else {
+        toast.success(
+          `${data.suggestions.length} sinônimo(s) sugerido(s) (${data.source === "dictionary" ? "Dicionário Comercial" : "IA Gemini"}).`
+        );
+      }
+    },
+    onError: (err) => {
+      toast.error(err.message || "Falha ao sugerir sinônimos.");
+    },
+  });
+
   const searchMutation = trpc.crm.prospecting.search.useMutation({
     onSuccess: (data) => {
       setHasSearched(true);
       setLastQuery(data.query);
+      setSearchMeta(data.meta ?? null);
+      setLocalSearch("");
+      setLocalQuickFilter("all");
       if (!data.configured) {
         setConfigWarning(
           data.configurationMessage ||
@@ -136,7 +167,9 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
       if (data.items.length === 0) {
         toast.info("Nenhuma empresa encontrada com os filtros informados.");
       } else {
-        toast.success(`${data.items.length} empresa(s) encontrada(s)!`);
+        toast.success(
+          `${data.items.length} empresa(s) única(s) encontrada(s) (${data.meta?.creditsUsed ?? 1} crédito(s))!`
+        );
       }
     },
     onError: (err) => {
@@ -223,14 +256,81 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     },
   });
 
+  const activeTermsList = useMemo(() => {
+    const parts = [
+      ...niche
+        .split(/[,;]+/)
+        .map((p) => p.trim())
+        .filter((p) => p.length >= 2),
+      ...extraTerms,
+    ];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const p of parts) {
+      const k = p.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(p);
+      }
+      if (out.length >= 6) break;
+    }
+    return out;
+  }, [niche, extraTerms]);
+
+  const localFilterCounts = useMemo(() => {
+    const withPhone = results.filter((r) => Boolean(r.phone)).length;
+    const withoutWebsite = results.filter((r) => !r.website || !r.website.trim()).length;
+    const rating4Plus = results.filter((r) => typeof r.rating === "number" && r.rating >= 4.0).length;
+    return { total: results.length, withPhone, withoutWebsite, rating4Plus };
+  }, [results]);
+
+  const displayedResults = useMemo(() => {
+    const q = localSearch.trim().toLowerCase();
+    return results.filter((item) => {
+      if (localQuickFilter === "with_phone" && !item.phone) return false;
+      if (localQuickFilter === "without_website" && item.website && item.website.trim()) return false;
+      if (localQuickFilter === "rating_4_plus" && !(typeof item.rating === "number" && item.rating >= 4.0)) return false;
+      if (q) {
+        const hay = `${item.name} ${item.address} ${item.category} ${item.matchedTerm || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [results, localSearch, localQuickFilter]);
+
   const selectableItems = useMemo(
-    () => results.filter((item) => !item.alreadyInCrm),
-    [results]
+    () => displayedResults.filter((item) => !item.alreadyInCrm),
+    [displayedResults]
   );
 
   const allNewSelected =
     selectableItems.length > 0 &&
     selectableItems.every((item) => selectedPlaceIds.includes(item.placeId));
+
+  const handleToggleExtraTerm = (term: string) => {
+    const norm = term.trim().toLowerCase();
+    setExtraTerms((prev) => {
+      const exists = prev.some((t) => t.toLowerCase() === norm);
+      if (exists) return prev.filter((t) => t.toLowerCase() !== norm);
+      if (prev.length >= 5) {
+        toast.info("Máximo de 6 termos ativos por busca atingido.");
+        return prev;
+      }
+      return [...prev, term.trim()];
+    });
+  };
+
+  const handleSuggestSynonyms = () => {
+    const base = niche.split(/[,;]+/)[0]?.trim() || "";
+    if (base.length < 2) {
+      toast.error("Digite um nicho principal (mín. 2 letras) para sugerir sinônimos.");
+      return;
+    }
+    suggestSynonymsMutation.mutate({
+      niche: base,
+      city: city.trim() || undefined,
+    });
+  };
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -240,9 +340,11 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     }
     searchMutation.mutate({
       niche: niche.trim(),
+      extraTerms,
       state: stateUf,
       city: city.trim(),
       limit,
+      maxCreditsPerSearch,
       websiteFilter,
       onlyWithPhone,
     });
@@ -627,25 +729,102 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
         onSubmit={handleSearch}
         className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-5 shadow-sm space-y-4"
       >
-        {/* Sugestões rápidas de nicho */}
-        <div className="space-y-2">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            Nicho / Tipo de Empresa *
-          </label>
-          <input
-            type="text"
-            value={niche}
-            onChange={(e) => setNiche(e.target.value)}
-            placeholder="Ex.: Produtora de eventos, Buffet, Transportadora, Clínica odontológica..."
-            className={inputClass}
-          />
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">Sugestões:</span>
+        {/* Campo Multi-Termo + Sugerir Sinônimos */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              Nicho / Palavra-chave (aceita múltiplos termos separados por vírgula) *
+            </label>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Até 6 termos simultâneos
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={niche}
+              onChange={(e) => setNiche(e.target.value)}
+              placeholder="Ex.: Mercado, Supermercado, Minimercado ou Oficina Mecânica..."
+              className={`${inputClass} flex-1`}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleSuggestSynonyms}
+              disabled={suggestSynonymsMutation.isPending || niche.trim().length < 2}
+              className="shrink-0 gap-1.5 rounded-xl border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-xs font-semibold"
+            >
+              {suggestSynonymsMutation.isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              Sugerir Sinônimos
+            </Button>
+          </div>
+
+          {/* Chips de termos extras ativos */}
+          {extraTerms.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mr-1">
+                Sinônimos ativos:
+              </span>
+              {extraTerms.map((term) => (
+                <span
+                  key={term}
+                  className="inline-flex items-center gap-1 rounded-full border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 dark:text-indigo-200"
+                >
+                  {term}
+                  <button
+                    type="button"
+                    onClick={() => handleToggleExtraTerm(term)}
+                    className="rounded-full p-0.5 hover:bg-indigo-200/70 dark:hover:bg-indigo-800/70"
+                    title={`Remover ${term}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Chips sugeridos clicáveis */}
+          {suggestedSynonyms.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-indigo-200/70 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 px-3 py-2">
+              <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 mr-1">
+                {synonymSource === "ai" ? "Sugestões IA:" : "Sinônimos:"}
+              </span>
+              {suggestedSynonyms.map((syn) => {
+                const isAdded = extraTerms.some((t) => t.toLowerCase() === syn.toLowerCase());
+                return (
+                  <button
+                    key={syn}
+                    type="button"
+                    onClick={() => handleToggleExtraTerm(syn)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                      isAdded
+                        ? "border-indigo-500 bg-indigo-600 text-white"
+                        : "border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 hover:border-indigo-400"
+                    }`}
+                  >
+                    {isAdded ? <CheckCircle2 className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    {syn}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 mr-1">Sugestões rápidas:</span>
             {QUICK_NICHES.map((suggestion) => (
               <button
                 key={suggestion}
                 type="button"
-                onClick={() => setNiche(suggestion)}
+                onClick={() => {
+                  setNiche(suggestion);
+                  setSuggestedSynonyms([]);
+                }}
                 className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
                   niche === suggestion
                     ? "border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300"
@@ -659,7 +838,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
         </div>
 
         {/* Grid de filtros regionais e critérios */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
               Estado (UF)
@@ -703,7 +882,28 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
               <option value={40}>Até 40 empresas</option>
               <option value={60}>Até 60 empresas</option>
               <option value={100}>Até 100 empresas</option>
+              <option value={150}>Até 150 empresas</option>
+              <option value={200}>Até 200 empresas</option>
             </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+              Teto de créditos (busca)
+            </label>
+            <input
+              type="number"
+              min={5}
+              max={50}
+              step={1}
+              value={maxCreditsPerSearch}
+              onChange={(e) =>
+                setMaxCreditsPerSearch(
+                  Math.max(1, Math.min(60, Number.parseInt(e.target.value || "15", 10) || 15))
+                )
+              }
+              className={`${inputClass} tabular-nums`}
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -723,34 +923,58 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
         </div>
 
         {/* Rodapé do Card de Filtros */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 dark:border-slate-800 pt-4">
-          <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={onlyWithPhone}
-              onChange={(e) => setOnlyWithPhone(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
-            />
-            Apenas empresas com telefone
-          </label>
+        <div className="space-y-2.5 border-t border-slate-200 dark:border-slate-800 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyWithPhone}
+                onChange={(e) => setOnlyWithPhone(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
+              />
+              Apenas empresas com telefone
+            </label>
 
-          <Button
-            type="submit"
-            disabled={searchMutation.isPending}
-            className="bg-blue-600 hover:bg-blue-700 text-white font-semibold gap-2 px-5"
-          >
-            {searchMutation.isPending ? (
+            <Button
+              type="submit"
+              disabled={searchMutation.isPending}
+              className="bg-blue-600 hover:bg-blue-700 text-white font-semibold gap-2 px-5"
+            >
+              {searchMutation.isPending ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Pesquisando Empresas...
+                </>
+              ) : (
+                <>
+                  <Search className="h-4 w-4" />
+                  Pesquisar Empresas
+                </>
+              )}
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            <span>
+              Termos ativos: <strong className="text-slate-700 dark:text-slate-200">{Math.max(1, activeTermsList.length)}</strong>
+            </span>
+            <span>•</span>
+            <span>
+              Limite: <strong className="text-slate-700 dark:text-slate-200">{limit} empresas</strong>
+            </span>
+            <span>•</span>
+            <span>
+              Teto: <strong className="text-slate-700 dark:text-slate-200">até {maxCreditsPerSearch} créditos</strong>
+            </span>
+            {quotaStatusQuery.data && (
               <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Pesquisando Empresas...
-              </>
-            ) : (
-              <>
-                <Search className="h-4 w-4" />
-                Pesquisar Empresas
+                <span>•</span>
+                <span>
+                  Saldo: <strong className="text-slate-700 dark:text-slate-200">{quotaStatusQuery.data.remainingThisMonth} créditos</strong>
+                </span>
               </>
             )}
-          </Button>
+          </div>
         </div>
       </form>
 
@@ -777,6 +1001,23 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
         </div>
       )}
 
+      {/* Banner informativo de Parada Suave por Teto de Créditos / Cota Mensal */}
+      {searchMeta &&
+        (searchMeta.stopReason === "credit_cap_reached" ||
+          searchMeta.stopReason === "monthly_quota_reached") && (
+          <div className="flex items-start gap-3 rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/80 dark:bg-blue-950/30 px-4 py-3 text-xs text-blue-900 dark:text-blue-200">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+            <p>
+              <strong>Parada suave:</strong> Busca encerrada ao atingir o teto de{" "}
+              <strong className="tabular-nums">{searchMeta.creditsUsed}</strong> crédito(s) com{" "}
+              <strong className="tabular-nums">{searchMeta.uniqueFound}</strong> empresa(s) única(s) encontrada(s).
+              {searchMeta.stopReason === "monthly_quota_reached"
+                ? " Seu saldo mensal de créditos foi utilizado integralmente."
+                : " Para ampliar ainda mais, aumente o teto de créditos por busca."}
+            </p>
+          </div>
+        )}
+
       {/* Resultados */}
       {hasSearched && !configWarning && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] shadow-sm overflow-hidden">
@@ -793,7 +1034,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                 Selecionar Todos (Novos: {selectableItems.length})
               </label>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                • {results.length} resultado(s) para &quot;{lastQuery}&quot;
+                • {displayedResults.length} de {results.length} resultado(s) para &quot;{lastQuery}&quot;
               </span>
             </div>
 
@@ -808,7 +1049,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                     const targetPhones = (
                       selectedPlaceIds.length > 0
                         ? results.filter((r) => selectedPlaceIds.includes(r.placeId))
-                        : results
+                        : displayedResults
                     )
                       .map((r) => r.phone)
                       .filter(Boolean);
@@ -825,7 +1066,7 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                   ) : (
                     <Smartphone className="h-3.5 w-3.5 text-emerald-500" />
                   )}
-                  Validar WhatsApp ({selectedPlaceIds.length > 0 ? selectedPlaceIds.length : results.filter((r) => Boolean(r.phone)).length})
+                  Validar WhatsApp ({selectedPlaceIds.length > 0 ? selectedPlaceIds.length : displayedResults.filter((r) => Boolean(r.phone)).length})
                 </Button>
               )}
 
@@ -858,20 +1099,70 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
             </div>
           </div>
 
-          {results.length === 0 ? (
+          {/* Barra de Filtros Instantâneos Locais (zero créditos) */}
+          {results.length > 0 && (
+            <div className="flex flex-col gap-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] px-5 py-3 md:flex-row md:items-center md:justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={localSearch}
+                  onChange={(e) => setLocalSearch(e.target.value)}
+                  placeholder={`Filtrar nos ${results.length} resultados por nome, bairro ou endereço...`}
+                  className="h-8 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { key: "all", label: `Todos (${localFilterCounts.total})` },
+                    { key: "with_phone", label: `Com WhatsApp/Tel (${localFilterCounts.withPhone})` },
+                    { key: "without_website", label: `Sem Site (${localFilterCounts.withoutWebsite})` },
+                    { key: "rating_4_plus", label: `Nota 4.0+ (${localFilterCounts.rating4Plus})` },
+                  ] as const
+                ).map((pill) => (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setLocalQuickFilter(pill.key)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer tabular-nums ${
+                      localQuickFilter === pill.key
+                        ? "border-blue-500 bg-blue-600 text-white"
+                        : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {displayedResults.length === 0 ? (
             <div className="p-12 text-center">
               <Building2 className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
               <p className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
                 Nenhuma empresa encontrada
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Tente ampliar o nicho, remover o filtro de site ou testar outra cidade.
+                {results.length > 0
+                  ? "Nenhum resultado corresponde ao filtro instantâneo aplicado acima."
+                  : "Tente ampliar o nicho, adicionar sinônimos ou testar outra cidade."}
               </p>
             </div>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {results.map((item) => {
+              {displayedResults.map((item) => {
                 const isSelected = selectedPlaceIds.includes(item.placeId);
+                const score = item.leadScore ?? 0;
+                const scoreLabel = score >= 80 ? "Alta" : score >= 50 ? "Média" : "Básica";
+                const scoreClass =
+                  score >= 80
+                    ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                    : score >= 50
+                      ? "border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300"
+                      : "border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400";
                 return (
                   <div
                     key={item.placeId}
@@ -897,6 +1188,17 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
                           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                             {item.name}
                           </h3>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${scoreClass}`}
+                            title={`Score de completude comercial: ${score}/100`}
+                          >
+                            {scoreLabel}
+                          </span>
+                          {item.matchedTerm && (
+                            <span className="rounded-full border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/80 dark:bg-indigo-950/40 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                              Via: {item.matchedTerm}
+                            </span>
+                          )}
                           {item.category && (
                             <span className="rounded-full border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
                               {item.category}

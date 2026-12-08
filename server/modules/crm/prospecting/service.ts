@@ -17,6 +17,7 @@ import type {
   ProspectingImportInput,
   ProspectingSearchInput,
   ProspectingSearchResult,
+  ProspectingStopReason,
   ProspectedPlaceView,
   ValidateWhatsappInput,
   WebsiteFilter,
@@ -34,6 +35,7 @@ export interface RawProspectedPlace {
   rating: number | null;
   userRatingCount: number | null;
   googleMapsUri: string;
+  matchedTerm?: string;
 }
 
 export function normalizeBrazilianPhone(raw: string | null | undefined): {
@@ -262,6 +264,173 @@ export const GEO_EXPANSION_SECTORS = [
   "Região Metropolitana",
 ] as const;
 
+export function calculateLeadScore(
+  item: Pick<RawProspectedPlace, "phone" | "website" | "rating" | "userRatingCount">
+): number {
+  let score = 0;
+  if (item.phone && item.phone.trim().length > 0) score += 40;
+  if (item.website && item.website.trim().length > 0) score += 20;
+  if (typeof item.rating === "number" && item.rating >= 4.0) score += 20;
+  if (typeof item.userRatingCount === "number" && item.userRatingCount >= 10) score += 20;
+  return score;
+}
+
+const COMMERCIAL_SYNONYM_FAMILIES: Array<{
+  triggers: string[];
+  terms: string[];
+}> = [
+  {
+    triggers: ["mercado", "supermercado", "minimercado", "mercearia", "atacadista", "hipermercado"],
+    terms: ["Supermercado", "Mercado", "Minimercado", "Mercearia", "Atacadista"],
+  },
+  {
+    triggers: ["oficina", "mecanica", "automotivo", "auto eletrica", "funilaria"],
+    terms: ["Oficina Mecânica", "Centro Automotivo", "Auto Mecânica", "Auto Elétrica", "Funilaria e Pintura"],
+  },
+  {
+    triggers: ["clinica", "dentista", "odonto", "odontologia", "odontologica"],
+    terms: ["Clínica Odontológica", "Consultório Odontológico", "Dentista", "Implantes Dentários"],
+  },
+  {
+    triggers: ["academia", "fitness", "crossfit", "funcional", "treinamento"],
+    terms: ["Academia", "Studio Funcional", "Crossfit", "Centro de Treinamento"],
+  },
+  {
+    triggers: ["restaurante", "lanchonete", "hamburgueria", "pizzaria", "marmitaria"],
+    terms: ["Restaurante", "Lanchonete", "Hamburgueria", "Pizzaria", "Marmitaria"],
+  },
+  {
+    triggers: ["salao", "barbearia", "estetica", "beleza", "cabeleireiro"],
+    terms: ["Salão de Beleza", "Barbearia", "Clínica de Estética", "Studio de Beleza"],
+  },
+  {
+    triggers: ["pet", "veterinaria", "veterinario", "banho e tosa"],
+    terms: ["Pet Shop", "Clínica Veterinária", "Hospital Veterinário", "Banho e Tosa"],
+  },
+  {
+    triggers: ["contabilidade", "contador", "contabil"],
+    terms: ["Escritório de Contabilidade", "Contabilidade", "Assessoria Contábil"],
+  },
+  {
+    triggers: ["advocacia", "advogado", "juridica", "juridico"],
+    terms: ["Escritório de Advocacia", "Advogado", "Assessoria Jurídica"],
+  },
+  {
+    triggers: ["construtora", "engenharia", "empreiteira", "incorporadora"],
+    terms: ["Construtora", "Engenharia Civil", "Empreiteira", "Incorporadora"],
+  },
+];
+
+export function parseSearchTerms(niche: string, extraTerms?: string[]): string[] {
+  const rawParts = [
+    ...String(niche || "")
+      .split(/[,;]+/)
+      .map((p) => p.trim()),
+    ...(Array.isArray(extraTerms) ? extraTerms.map((t) => String(t || "").trim()) : []),
+  ].filter((t) => t.length >= 2);
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const term of rawParts) {
+    const key = normalizeDedupText(term);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(term);
+    if (unique.length >= 6) break;
+  }
+  return unique;
+}
+
+export async function suggestNicheSynonyms(
+  niche: string,
+  city?: string
+): Promise<{ baseTerm: string; suggestions: string[]; source: "dictionary" | "ai" }> {
+  const firstPart = String(niche || "")
+    .split(/[,;]+/)[0]
+    ?.trim();
+  const baseTerm = firstPart || String(niche || "").trim();
+  const normBase = normalizeDedupText(baseTerm);
+
+  if (!normBase) {
+    return { baseTerm, suggestions: [], source: "dictionary" };
+  }
+
+  // Camada 1: Dicionário comercial instantâneo (custo zero)
+  for (const family of COMMERCIAL_SYNONYM_FAMILIES) {
+    const matched = family.triggers.some(
+      (trigger) => normBase === trigger || normBase.includes(trigger) || trigger.includes(normBase)
+    );
+    if (matched) {
+      const suggestions = family.terms.filter(
+        (term) => normalizeDedupText(term) !== normBase
+      );
+      return { baseTerm, suggestions, source: "dictionary" };
+    }
+  }
+
+  // Camada 2: Fallback inteligente via Gemini (gemini-2.5-flash-lite)
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!geminiKey) {
+    return { baseTerm, suggestions: [], source: "ai" };
+  }
+
+  try {
+    const cityHint = city?.trim() ? ` na região de ${city.trim()}` : "";
+    const prompt = [
+      `Você é um especialista em prospecção B2B no Google Maps do Brasil.`,
+      `Para o nicho comercial "${baseTerm}"${cityHint}, retorne EXCLUSIVAMENTE um JSON array de strings com 4 a 5 sinônimos ou termos comerciais exatos usados por empresas desse ramo no Google Maps brasileiro.`,
+      `Não repita "${baseTerm}", não inclua explicações, apenas o JSON array.`,
+    ].join(" ");
+
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: 200 },
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      return { baseTerm, suggestions: [], source: "ai" };
+    }
+
+    const json = (await response.json()) as any;
+    const rawText = String(
+      json?.candidates?.[0]?.content?.parts?.[0]?.text || ""
+    ).trim();
+    const cleaned = rawText
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/```$/i, "")
+      .trim();
+
+    const parsed = JSON.parse(cleaned);
+    if (!Array.isArray(parsed)) {
+      return { baseTerm, suggestions: [], source: "ai" };
+    }
+
+    const seen = new Set<string>([normBase]);
+    const suggestions: string[] = [];
+    for (const entry of parsed) {
+      const term = String(entry || "").trim();
+      const normTerm = normalizeDedupText(term);
+      if (term.length >= 2 && term.length <= 100 && normTerm && !seen.has(normTerm)) {
+        seen.add(normTerm);
+        suggestions.push(term);
+        if (suggestions.length >= 5) break;
+      }
+    }
+
+    return { baseTerm, suggestions, source: "ai" };
+  } catch {
+    return { baseTerm, suggestions: [], source: "ai" };
+  }
+}
+
 export function buildGeoSectorQueries(
   input: Pick<ProspectingSearchInput, "niche" | "city" | "state">
 ): string[] {
@@ -318,26 +487,34 @@ function matchesSearchFilters(
 }
 
 async function fetchFromSerper(params: {
-  query: string;
-  input: Pick<ProspectingSearchInput, "niche" | "city" | "state">;
+  terms: string[];
+  city?: string;
+  state?: string;
   limit: number;
   websiteFilter: WebsiteFilter;
   onlyWithPhone: boolean;
-  maxApiCalls: number;
-}): Promise<{ items: RawProspectedPlace[]; apiCallsCount: number }> {
+  effectiveCreditBudget: number;
+  remainingThisMonth: number;
+  maxCreditsPerSearch?: number;
+}): Promise<{
+  items: RawProspectedPlace[];
+  apiCallsCount: number;
+  stopReason: ProspectingStopReason;
+}> {
   const apiKey = process.env.SERPER_API_KEY?.trim();
-  if (!apiKey) return { items: [], apiCallsCount: 0 };
+  if (!apiKey) return { items: [], apiCallsCount: 0, stopReason: "exhausted" };
 
   const collected: RawProspectedPlace[] = [];
   const seenKeys = new Set<string>();
   let apiCallsCount = 0;
+  let stoppedByBudget = false;
 
   const isDuplicate = (item: RawProspectedPlace): boolean => {
     const keys = getPlaceDedupKeys(item);
     return keys.some((k) => seenKeys.has(k));
   };
 
-  const registerItem = (item: RawProspectedPlace): boolean => {
+  const registerItem = (item: RawProspectedPlace, matchedTerm: string): boolean => {
     if (isDuplicate(item)) return false;
     for (const k of getPlaceDedupKeys(item)) {
       seenKeys.add(k);
@@ -348,19 +525,21 @@ async function fetchFromSerper(params: {
         onlyWithPhone: params.onlyWithPhone,
       })
     ) {
-      collected.push(item);
+      collected.push({ ...item, matchedTerm });
     }
     return true;
   };
 
-  const runSerperQueryPages = async (q: string, maxPagesForQuery: number) => {
-    for (
-      let page = 1;
-      page <= maxPagesForQuery &&
-      collected.length < params.limit &&
-      apiCallsCount < params.maxApiCalls;
-      page++
-    ) {
+  const runSerperQueryPages = async (
+    q: string,
+    matchedTerm: string,
+    maxPagesForQuery: number
+  ) => {
+    for (let page = 1; page <= maxPagesForQuery && collected.length < params.limit; page++) {
+      if (apiCallsCount >= params.effectiveCreditBudget) {
+        stoppedByBudget = true;
+        return;
+      }
       apiCallsCount++;
       const response = await fetch("https://google.serper.dev/places", {
         method: "POST",
@@ -388,7 +567,7 @@ async function fetchFromSerper(params: {
 
       let newlyRegisteredOnPage = 0;
       for (const item of normalized) {
-        if (registerItem(item)) {
+        if (registerItem(item, matchedTerm)) {
           newlyRegisteredOnPage++;
         }
       }
@@ -396,21 +575,51 @@ async function fetchFromSerper(params: {
     }
   };
 
-  // 1) Busca principal: até 5 páginas sequenciais (1..5)
-  await runSerperQueryPages(params.query, 5);
+  // Fase A: Cobertura ampla de todos os termos/sinônimos na cidade inteira (páginas 1..5)
+  for (const term of params.terms) {
+    if (collected.length >= params.limit || stoppedByBudget) break;
+    const primaryQuery = buildProspectingQuery({
+      niche: term,
+      city: params.city || "",
+      state: params.state || "",
+    });
+    await runSerperQueryPages(primaryQuery, term, 5);
+  }
 
-  // 2) Expansão geográfica automática por zonas/setores quando ainda faltar para atingir o limite
-  if (collected.length < params.limit && apiCallsCount < params.maxApiCalls) {
-    const sectorQueries = buildGeoSectorQueries(params.input);
-    for (const sectorQuery of sectorQueries) {
-      if (collected.length >= params.limit || apiCallsCount >= params.maxApiCalls) {
-        break;
+  // Fase B: Expansão por zonas geográficas nos até 3 primeiros termos
+  if (collected.length < params.limit && !stoppedByBudget && (params.city?.trim() || params.state?.trim())) {
+    const topTerms = params.terms.slice(0, 3);
+    const locationSuffix = [params.city?.trim(), params.state?.trim().toUpperCase()]
+      .filter(Boolean)
+      .join(" ");
+
+    for (const sector of GEO_EXPANSION_SECTORS) {
+      if (collected.length >= params.limit || stoppedByBudget) break;
+      for (const term of topTerms) {
+        if (collected.length >= params.limit || stoppedByBudget) break;
+        const sectorQuery = `${term} ${sector} ${locationSuffix}`.trim();
+        await runSerperQueryPages(sectorQuery, term, 3);
       }
-      await runSerperQueryPages(sectorQuery, 3);
     }
   }
 
-  return { items: collected.slice(0, params.limit), apiCallsCount };
+  let stopReason: ProspectingStopReason;
+  if (collected.length >= params.limit) {
+    stopReason = "completed";
+  } else if (stoppedByBudget || apiCallsCount >= params.effectiveCreditBudget) {
+    stopReason =
+      apiCallsCount >= params.remainingThisMonth
+        ? "monthly_quota_reached"
+        : "credit_cap_reached";
+  } else {
+    stopReason = "exhausted";
+  }
+
+  return {
+    items: collected.slice(0, params.limit),
+    apiCallsCount,
+    stopReason,
+  };
 }
 
 export async function loadExistingTenantPhoneSuffixes(clientId: string): Promise<Set<string>> {
@@ -662,7 +871,13 @@ export async function searchBusinesses(
   input: ProspectingSearchInput,
   actor?: { userId?: string; userName?: string }
 ): Promise<ProspectingSearchResult> {
-  const query = buildProspectingQuery(input);
+  const terms = parseSearchTerms(input.niche, input.extraTerms);
+  const primaryTerm = terms[0] || input.niche.trim();
+  const query = buildProspectingQuery({
+    niche: primaryTerm,
+    city: input.city || "",
+    state: input.state || "",
+  });
   const provider = getActiveProspectingProvider();
 
   if (provider === "none") {
@@ -677,34 +892,45 @@ export async function searchBusinesses(
     };
   }
 
-  // Trava estrita de cota mensal por tenant antes de consumir API externa
+  // Trava estrita apenas se não houver nenhum crédito disponível antes da 1ª requisição
   const quota = await getProspectingQuotaStatus(clientId);
-  if (quota.monthlyLimit <= 0 || quota.usedThisMonth >= quota.monthlyLimit) {
+  if (quota.monthlyLimit <= 0 || quota.remainingThisMonth <= 0) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: `Cota mensal de Prospecção B2B esgotada (${quota.usedThisMonth}/${quota.monthlyLimit} créditos utilizados neste mês). Solicite ampliação de franquia ao suporte.`,
     });
   }
 
-  const maxApiCalls = Math.min(
-    Math.max(1, quota.remainingThisMonth),
-    Math.max(12, Math.ceil(input.limit / 5))
+  const effectiveCreditBudget = Math.min(
+    quota.remainingThisMonth,
+    input.maxCreditsPerSearch ?? quota.remainingThisMonth
   );
 
-  const fetched =
-    provider === "google_places"
-      ? await fetchFromGooglePlaces(query, input.limit)
-      : await fetchFromSerper({
-          query,
-          input,
-          limit: input.limit,
-          websiteFilter: input.websiteFilter,
-          onlyWithPhone: input.onlyWithPhone,
-          maxApiCalls,
-        });
+  let rawItems: RawProspectedPlace[] = [];
+  let creditsUsed = 1;
+  let stopReason: ProspectingStopReason = "completed";
 
-  const rawItems = fetched.items;
-  const creditsUsed = Math.max(1, fetched.apiCallsCount || Math.ceil(rawItems.length / 20));
+  if (provider === "google_places") {
+    const fetched = await fetchFromGooglePlaces(query, input.limit);
+    rawItems = fetched.items.map((item) => ({ ...item, matchedTerm: primaryTerm }));
+    creditsUsed = Math.max(1, fetched.apiCallsCount || Math.ceil(rawItems.length / 20));
+    stopReason = rawItems.length >= input.limit ? "completed" : "exhausted";
+  } else {
+    const fetched = await fetchFromSerper({
+      terms: terms.length > 0 ? terms : [primaryTerm],
+      city: input.city,
+      state: input.state,
+      limit: input.limit,
+      websiteFilter: input.websiteFilter,
+      onlyWithPhone: input.onlyWithPhone,
+      effectiveCreditBudget,
+      remainingThisMonth: quota.remainingThisMonth,
+      maxCreditsPerSearch: input.maxCreditsPerSearch,
+    });
+    rawItems = fetched.items;
+    creditsUsed = Math.max(1, fetched.apiCallsCount || Math.ceil(rawItems.length / 20));
+    stopReason = fetched.stopReason;
+  }
 
   const filtered =
     provider === "serper"
@@ -722,15 +948,19 @@ export async function searchBusinesses(
     return {
       ...item,
       alreadyInCrm,
+      matchedTerm: item.matchedTerm || primaryTerm,
+      leadScore: calculateLeadScore(item),
     };
   });
+
+  const searchedTerms = terms.length > 0 ? terms : [primaryTerm];
 
   await recordProspectingUsageLog({
     clientId,
     userId: actor?.userId || "operator",
     userName: actor?.userName || null,
     provider,
-    niche: input.niche,
+    niche: searchedTerms.join(", ").slice(0, 255),
     city: input.city || "",
     state: input.state || "",
     requestedLimit: input.limit,
@@ -744,6 +974,12 @@ export async function searchBusinesses(
     query,
     items,
     total: items.length,
+    meta: {
+      creditsUsed,
+      searchedTerms,
+      stopReason,
+      uniqueFound: items.length,
+    },
   };
 }
 

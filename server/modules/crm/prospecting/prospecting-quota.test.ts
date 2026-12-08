@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  calculateLeadScore,
   getAdminClientProspectingUsage,
   getProspectingQuotaStatus,
+  parseSearchTerms,
   searchBusinesses,
+  suggestNicheSynonyms,
 } from "./service";
 
 const mockQuery = vi.fn();
@@ -326,6 +329,139 @@ describe("CRM Prospecção B2B — Cota Mensal & Auditoria de Uso", () => {
     // Confirmar que deduplicou os 2 duplicados do Centro
     const uniqueIds = new Set(result.items.map((i) => i.placeId));
     expect(uniqueIds.size).toBe(40);
+  });
+
+  it("sugere sinônimos via dicionário comercial (custo zero) e via fallback Gemini IA", async () => {
+    const dictRes = await suggestNicheSynonyms("Mercado", "Curitiba");
+    expect(dictRes.source).toBe("dictionary");
+    expect(dictRes.suggestions).toContain("Supermercado");
+    expect(dictRes.suggestions).toContain("Minimercado");
+    expect(dictRes.suggestions.map((s) => s.toLowerCase())).not.toContain("mercado");
+
+    const origGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "test-gemini-key";
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: '```json\n["Instalação de Energia Solar", "Energia Fotovoltaica", "Placas Solares", "Energia Solar"]\n```',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    }) as any;
+
+    try {
+      const aiRes = await suggestNicheSynonyms("Energia Solar", "Curitiba");
+      expect(aiRes.source).toBe("ai");
+      expect(aiRes.suggestions).toEqual([
+        "Instalação de Energia Solar",
+        "Energia Fotovoltaica",
+        "Placas Solares",
+      ]);
+    } finally {
+      if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origGemini;
+    }
+  });
+
+  it("executa busca multi-termo com parada suave ao atingir maxCreditsPerSearch e calcula leadScore + matchedTerm", async () => {
+    expect(parseSearchTerms("Mercado, Supermercado; mercado", ["Minimercado"])).toEqual([
+      "Mercado",
+      "Supermercado",
+      "Minimercado",
+    ]);
+
+    expect(
+      calculateLeadScore({
+        phone: "5541999990000",
+        website: "https://ex.com",
+        rating: 4.5,
+        userRatingCount: 25,
+      })
+    ).toBe(100);
+    expect(
+      calculateLeadScore({
+        phone: "",
+        website: "",
+        rating: 3.8,
+        userRatingCount: 4,
+      })
+    ).toBe(0);
+
+    let callNum = 0;
+    globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init: any) => {
+      callNum++;
+      const body = JSON.parse(init.body);
+      const isSuper = body.q.startsWith("Supermercado");
+      const prefix = isSuper ? "super" : "merc";
+      return {
+        ok: true,
+        json: async () => ({
+          places: Array.from({ length: 10 }, (_, idx) => {
+            const id = `${prefix}-c${callNum}-${idx}`;
+            return {
+              cid: id,
+              title: `${isSuper ? "Super" : "Mercado"} ${callNum}-${idx}`,
+              category: "Mercado",
+              phoneNumber: `(41) 98${String(callNum * 100 + idx).padStart(7, "0")}`,
+              website: idx % 2 === 0 ? "https://site.com.br" : "",
+              address: `Rua ${callNum}, ${idx} - Curitiba, PR`,
+              rating: idx % 2 === 0 ? 4.6 : 3.5,
+              ratingCount: idx % 2 === 0 ? 45 : 3,
+            };
+          }),
+        }),
+      };
+    }) as any;
+
+    let loggedCredits: number | null = null;
+    mockQuery.mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("monthly_prospecting_limit")) {
+        return [[{ monthly_prospecting_limit: 100 }]];
+      }
+      if (sql.includes("SUM(credits_used)")) {
+        return [[{ used_credits: 10 }]];
+      }
+      if (sql.includes("FROM megadesk_crm_clients")) {
+        return [[]];
+      }
+      if (sql.includes("INSERT INTO megadesk_crm_prospecting_usage_logs")) {
+        loggedCredits = params?.[9] ?? null;
+        return [{ insertId: 1 }];
+      }
+      return [[]];
+    });
+
+    // Pede 200 empresas mas coloca teto de 3 créditos -> deve parar suavemente com 30 empresas e stopReason = "credit_cap_reached"
+    const result = await searchBusinesses("tenant-cap", {
+      niche: "Mercado",
+      extraTerms: ["Supermercado"],
+      city: "Curitiba",
+      state: "PR",
+      limit: 200,
+      maxCreditsPerSearch: 3,
+      websiteFilter: "all",
+      onlyWithPhone: false,
+    });
+
+    expect(result.total).toBe(30);
+    expect(result.meta).toEqual({
+      creditsUsed: 3,
+      searchedTerms: ["Mercado", "Supermercado"],
+      stopReason: "credit_cap_reached",
+      uniqueFound: 30,
+    });
+    expect(loggedCredits).toBe(3);
+    expect(result.items[0]?.matchedTerm).toBe("Mercado");
+    expect(result.items[0]?.leadScore).toBe(100);
+    expect(result.items[1]?.leadScore).toBe(40);
   });
 });
 

@@ -4,6 +4,7 @@ import {
   enqueueOutreachInputSchema,
   prospectingImportInputSchema,
   prospectingSearchInputSchema,
+  suggestSynonymsInputSchema,
   validateWhatsappInputSchema,
 } from "./contracts";
 import * as service from "./service";
@@ -26,6 +27,13 @@ export const prospectingRouter = router({
     const tenantId = requireCrmLeadAccess(ctx);
     return service.getProspectingQuotaStatus(tenantId);
   }),
+
+  suggestSynonyms: megadeskProcedure
+    .input(suggestSynonymsInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      requireCrmLeadAccess(ctx);
+      return service.suggestNicheSynonyms(input.niche, input.city);
+    }),
 
   search: megadeskProcedure
     .input(prospectingSearchInputSchema)
