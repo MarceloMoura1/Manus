@@ -6,6 +6,10 @@ import { getSession, instanceNameFor } from "../../../evolution/session-store";
 import { executeOutboundAttempt } from "../../../conversation-outbound";
 import { withPublicCodeRetry } from "../../../conversation-public-code";
 import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
+import {
+  contactPhoneStorageDigitsVariants,
+  normalizeContactPhone,
+} from "../../../../shared/contact-phone";
 
 const BRASILIA_TZ = "America/Sao_Paulo";
 const WORKER_INTERVAL_MS = 15_000;
@@ -366,7 +370,27 @@ async function appendTagToLead(
   );
 }
 
-async function ensureOutreachConversation(
+export function resolveCanonicalOutreachPhone(rawPhone: string): {
+  canonicalPhone: string;
+  variants: string[];
+} {
+  const digits = String(rawPhone || "").replace(/\D/g, "");
+  const normalized = normalizeContactPhone(rawPhone);
+  const canonicalPhone =
+    normalized.status === "valid" && normalized.value ? normalized.value : digits;
+  const variants = Array.from(
+    new Set(
+      [
+        canonicalPhone,
+        ...contactPhoneStorageDigitsVariants(rawPhone),
+        digits,
+      ].filter(Boolean)
+    )
+  );
+  return { canonicalPhone, variants: variants.length ? variants : [canonicalPhone].filter(Boolean) };
+}
+
+export async function ensureOutreachConversation(
   pool: Pool,
   params: {
     clientId: string;
@@ -376,56 +400,118 @@ async function ensureOutreachConversation(
     integrationId: string;
     userId: string;
   }
-): Promise<{ conversationId: string; isNew: boolean }> {
-  const canonicalPhone = params.phone.replace(/\D/g, "");
+): Promise<{ conversationId: string; contactId: string; canonicalPhone: string; isNew: boolean }> {
+  const { canonicalPhone, variants: phoneVariants } = resolveCanonicalOutreachPhone(params.phone);
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const newContactId = `contact-${randomUUID()}`;
-    await connection.execute(
-      `INSERT INTO megadesk_conversation_contacts
-       (contact_id, client_id, display_name, canonical_phone, channel, provider, external_identity, crm_client_id)
-       VALUES (?, ?, ?, ?, 'whatsapp', 'evolution', ?, ?)
-       ON DUPLICATE KEY UPDATE
-         display_name = CASE
-           WHEN (display_name = canonical_phone OR display_name = external_identity) AND VALUES(display_name) <> '' THEN VALUES(display_name)
-           ELSE display_name
-         END,
-         crm_client_id = COALESCE(VALUES(crm_client_id), crm_client_id)`,
-      [
-        newContactId,
-        params.clientId,
-        params.customerName,
-        canonicalPhone,
-        canonicalPhone,
-        params.crmClientId,
-      ]
-    );
-    const [contactRows] = (await connection.execute(
-      `SELECT contact_id AS contactId
+
+    // 1. Reaproveitar contato existente do tenant por qualquer variante canônica (8/9 dígitos + DDI 55)
+    const variantPlaceholders = phoneVariants.map(() => "?").join(", ");
+    const [existingContacts] = (await connection.execute(
+      `SELECT contact_id AS contactId, external_identity AS externalIdentity, canonical_phone AS canonicalPhone
        FROM megadesk_conversation_contacts
-       WHERE client_id = ? AND channel = 'whatsapp' AND provider = 'evolution' AND external_identity = ?
-       LIMIT 1 FOR UPDATE`,
-      [params.clientId, canonicalPhone]
-    )) as [Array<{ contactId: string }>, unknown];
-    const contactId = contactRows[0].contactId;
+       WHERE client_id = ? AND channel = 'whatsapp' AND provider = 'evolution'
+         AND (external_identity IN (${variantPlaceholders}) OR canonical_phone IN (${variantPlaceholders}))
+       ORDER BY
+         CASE WHEN external_identity = ? THEN 0 WHEN canonical_phone = ? THEN 1 ELSE 2 END,
+         created_at ASC
+       FOR UPDATE`,
+      [
+        params.clientId,
+        ...phoneVariants,
+        ...phoneVariants,
+        canonicalPhone,
+        canonicalPhone,
+      ]
+    )) as [Array<{ contactId: string; externalIdentity: string; canonicalPhone: string }>, unknown];
+
+    let contactId: string;
+    const allContactIds: string[] = [];
+
+    if (existingContacts && existingContacts.length > 0) {
+      contactId = existingContacts[0].contactId;
+      for (const row of existingContacts) {
+        if (row.contactId) allContactIds.push(row.contactId);
+      }
+      await connection.execute(
+        `UPDATE megadesk_conversation_contacts
+         SET crm_client_id = COALESCE(crm_client_id, ?),
+             display_name = CASE
+               WHEN (display_name IS NULL OR TRIM(display_name) = '' OR display_name = canonical_phone OR display_name = external_identity OR display_name = CONCAT('+', canonical_phone) OR display_name = 'Contato sem nome') AND ? <> ''
+               THEN ?
+               ELSE display_name
+             END
+         WHERE client_id = ? AND contact_id = ?`,
+        [params.crmClientId, params.customerName, params.customerName, params.clientId, contactId]
+      );
+    } else {
+      const newContactId = `contact-${randomUUID()}`;
+      await connection.execute(
+        `INSERT INTO megadesk_conversation_contacts
+         (contact_id, client_id, display_name, canonical_phone, channel, provider, external_identity, crm_client_id)
+         VALUES (?, ?, ?, ?, 'whatsapp', 'evolution', ?, ?)
+         ON DUPLICATE KEY UPDATE
+           display_name = CASE
+             WHEN (display_name = canonical_phone OR display_name = external_identity) AND VALUES(display_name) <> '' THEN VALUES(display_name)
+             ELSE display_name
+           END,
+           crm_client_id = COALESCE(VALUES(crm_client_id), crm_client_id)`,
+        [
+          newContactId,
+          params.clientId,
+          params.customerName,
+          canonicalPhone,
+          canonicalPhone,
+          params.crmClientId,
+        ]
+      );
+      const [contactRows] = (await connection.execute(
+        `SELECT contact_id AS contactId
+         FROM megadesk_conversation_contacts
+         WHERE client_id = ? AND channel = 'whatsapp' AND provider = 'evolution' AND external_identity = ?
+         LIMIT 1 FOR UPDATE`,
+        [params.clientId, canonicalPhone]
+      )) as [Array<{ contactId: string }>, unknown];
+      contactId = contactRows[0].contactId;
+      allContactIds.push(contactId);
+    }
 
     const activeKey = createHash("sha256")
       .update(`${params.clientId}\0evolution\0${params.integrationId}\0${contactId}`)
       .digest("hex");
 
+    const contactPlaceholders = allContactIds.map(() => "?").join(", ");
     const [activeRows] = (await connection.execute(
-      `SELECT conversation_id AS conversationId
+      `SELECT conversation_id AS conversationId, status, assigned_user_id AS assignedUserId
        FROM megadesk_domain_conversations
-       WHERE client_id = ? AND status IN ('open','bot')
-         AND (active_key = ? OR (active_key IS NULL AND phone = ?))
-       ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
-      [params.clientId, activeKey, canonicalPhone]
-    )) as [Array<{ conversationId: string }>, unknown];
+       WHERE client_id = ? AND (status IN ('open','bot','in_progress','waiting_human') OR status = 'pending')
+         AND (
+           active_key = ?
+           OR contact_id IN (${contactPlaceholders})
+           OR phone IN (${variantPlaceholders})
+         )
+       ORDER BY CASE WHEN origin = 'prospeccao_b2b' THEN 0 ELSE 1 END, created_at DESC
+       LIMIT 1 FOR UPDATE`,
+      [params.clientId, activeKey, ...allContactIds, ...phoneVariants]
+    )) as [Array<{ conversationId: string; status: string; assignedUserId: string | null }>, unknown];
 
     if (activeRows.length > 0) {
+      const existingConv = activeRows[0];
+      await connection.execute(
+        `UPDATE megadesk_domain_conversations
+         SET crm_client_id = COALESCE(crm_client_id, ?),
+             phone = ?,
+             origin = CASE
+               WHEN assigned_user_id IS NULL OR assigned_user_id = 'bot_system' THEN 'prospeccao_b2b'
+               ELSE origin
+             END,
+             updated_at = NOW()
+         WHERE conversation_id = ? AND client_id = ?`,
+        [params.crmClientId, canonicalPhone, existingConv.conversationId, params.clientId]
+      );
       await connection.commit();
-      return { conversationId: activeRows[0].conversationId, isNew: false };
+      return { conversationId: existingConv.conversationId, contactId, canonicalPhone, isNew: false };
     }
 
     const conversationId = `conv-${randomUUID()}`;
@@ -466,7 +552,7 @@ async function ensureOutreachConversation(
     );
 
     await connection.commit();
-    return { conversationId, isNew: true };
+    return { conversationId, contactId, canonicalPhone, isNew: true };
   } catch (err) {
     await connection.rollback().catch(() => {});
     throw err;
@@ -604,7 +690,7 @@ export async function processPendingProspectingQueueOnce(
 
     // 5. Envio real + persistência na timeline do Atendimento + atualização do Lead
     try {
-      const { conversationId, isNew } = await ensureOutreachConversation(pool, {
+      const { conversationId, canonicalPhone, isNew } = await ensureOutreachConversation(pool, {
         clientId: item.clientId,
         crmClientId: item.leadId,
         customerName: item.companyName,
@@ -624,7 +710,7 @@ export async function processPendingProspectingQueueOnce(
           clientId: item.clientId,
           provider: "evolution",
           integrationId: instanceName,
-          recipient: item.phone,
+          recipient: canonicalPhone,
           messageType: "text",
           sender: "agent",
           senderUserId: item.userId,
@@ -640,18 +726,20 @@ export async function processPendingProspectingQueueOnce(
           },
           replyToMessageId: null,
         },
-        () => evoSendText(instanceName, item.phone, item.messageText)
+        () => evoSendText(instanceName, canonicalPhone, item.messageText)
       );
 
       await pool.execute(
         `UPDATE megadesk_domain_conversations
          SET last_message = ?,
              time_label = ?,
+             phone = ?,
              updated_at = NOW()
          WHERE conversation_id = ? AND client_id = ?`,
         [
           item.messageText,
           now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+          canonicalPhone,
           conversationId,
           item.clientId,
         ]

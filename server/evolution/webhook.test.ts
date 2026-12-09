@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const webhookMocks = vi.hoisted(() => ({ poolExecute: vi.fn(), getConnection: vi.fn(), upsertSession: vi.fn(), socketEmit: vi.fn() }));
+const webhookMocks = vi.hoisted(() => ({ poolExecute: vi.fn(), getConnection: vi.fn(), upsertSession: vi.fn(), socketEmit: vi.fn(), enqueueDebouncedBotMessage: vi.fn() }));
 vi.mock("../db", () => ({ getPool: () => ({ execute: webhookMocks.poolExecute, getConnection: webhookMocks.getConnection }) }));
 vi.mock("./config", () => ({ getEvolutionWebhookSecret: () => "webhook-secret" }));
 vi.mock("./session-store", () => ({ upsertSession: webhookMocks.upsertSession, instanceNameFor: (clientId: string) => `megadesk-${clientId}` }));
 vi.mock("../modules/whatsapp/socket/whatsapp.socket", () => ({ emitOperationalTenantEventAsync: webhookMocks.socketEmit }));
+vi.mock("../modules/bot/bot-debounce", () => ({ enqueueDebouncedBotMessage: webhookMocks.enqueueDebouncedBotMessage }));
 
 import { canonicalEvolutionEventTimestamp, canonicalEvolutionReceiptStatus, emitToClient, evolutionMediaDownloadEnvelope, evolutionPhoneCandidates, extractEvolutionProviderName, extractEvolutionQuotedExternalMessageId, extractInboundInteractiveContent, handleEvolutionWebhook, handleMessagesUpdate, normalizeEvolutionEvent, normalizeMessagesUpsertPayload, parseEvolutionIncomingMessage, parseEvolutionMessageStatusUpdates, prepareInboundConversationMedia, saveIncomingMessage, selectInboundContactName, type EvolutionRealtimeDeliveryResult } from "./webhook";
 
@@ -839,5 +840,110 @@ describe("Evolution interactive menus & buttons extraction", () => {
     expect(parsed?.text).toContain("1. Orçamentos e Compras — Cotar produtos");
     expect(parsed?.text).toContain("2. Informações Gerais");
     expect(parsed?.text).toContain("3. Falar com Recepção");
+  });
+});
+
+describe("Evolution B2B prospecting conversation unification", () => {
+  it("unifies inbound reply (13-digit / @lid resolved) into existing prospeccao_b2b conversation without duplicating or diverting to Typebot", async () => {
+    webhookMocks.enqueueDebouncedBotMessage.mockReset();
+    webhookMocks.enqueueDebouncedBotMessage.mockResolvedValue(undefined);
+
+    // Simula inbound vindo via @lid com remoteJidAlt de 13 dígitos (+55 41 99992-6530)
+    const inboundCandidates = evolutionPhoneCandidates({
+      remoteJid: "12345678901234@lid",
+      remoteJidAlt: "5541999926530@s.whatsapp.net",
+    });
+    expect(inboundCandidates[0]).toBe("5541999926530");
+
+    const connection = {
+      beginTransaction: vi.fn().mockResolvedValue(undefined),
+      commit: vi.fn().mockResolvedValue(undefined),
+      rollback: vi.fn().mockResolvedValue(undefined),
+      release: vi.fn(),
+      execute: vi.fn()
+        // 1. GET_LOCK
+        .mockResolvedValueOnce([[{ acquired: 1 }]])
+        // 2. Dedup external_message_id
+        .mockResolvedValueOnce([[]])
+        // 3. Upsert canonical contact
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        // 4. SELECT contact_id across 12/13-digit variants (retorna ambos os contatos se legado existir)
+        .mockResolvedValueOnce([
+          [{ contact_id: "contact-cris-13d" }, { contact_id: "contact-b2b-12d" }],
+        ])
+        // 5. SELECT conversa ativa (prioriza origin = 'prospeccao_b2b')
+        .mockResolvedValueOnce([
+          [
+            {
+              conversation_id: "conv-b2b-existing",
+              messages_json: "[]",
+              customer_name: "Aluguel Organizadores de Filas",
+              status: "bot",
+              origin: "prospeccao_b2b",
+              ia_active: 1,
+              assigned_user_id: "bot_system",
+              bot_suspended_at: null,
+            },
+          ],
+        ])
+        // 6. INSERT canonical message
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        // 7. SELECT messages_json (legacy sync)
+        .mockResolvedValueOnce([[{ messages_json: "[]" }]])
+        // 8..10 UPDATE conversation + RELEASE_LOCK
+        .mockResolvedValue([{ affectedRows: 1 }]),
+    };
+    webhookMocks.getConnection.mockResolvedValue(connection);
+
+    await expect(
+      saveIncomingMessage(
+        "tenant-fayers",
+        "megadesk-fayers",
+        "evt-b2b-reply-1",
+        inboundCandidates,
+        "Cris",
+        "Boa noite, tenho interesse",
+        new Date("2026-12-09T23:31:11.000Z"),
+        { type: "text" }
+      )
+    ).resolves.toBe("persisted");
+
+    // Aguarda o setImmediate interno que enfileira no debouncer do bot
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Verifica que a busca de contatos e conversas incluiu as variantes 12 e 13 dígitos
+    const contactSelectCall = connection.execute.mock.calls[3];
+    expect(contactSelectCall[1]).toEqual(
+      expect.arrayContaining(["5541999926530", "554199926530"])
+    );
+
+    const convSelectCall = connection.execute.mock.calls[4];
+    expect(String(convSelectCall[0])).toContain(
+      "ORDER BY CASE WHEN origin = 'prospeccao_b2b' THEN 0 ELSE 1 END"
+    );
+    expect(convSelectCall[1]).toEqual(
+      expect.arrayContaining([
+        "contact-cris-13d",
+        "contact-b2b-12d",
+        "5541999926530",
+        "554199926530",
+      ])
+    );
+
+    // NÃO deve criar uma segunda conversa
+    const newConvInsert = connection.execute.mock.calls.find((call) =>
+      String(call[0]).includes("INSERT INTO megadesk_domain_conversations\n")
+    );
+    expect(newConvInsert).toBeUndefined();
+
+    // Deve disparar a IA em modo isB2bProspecting = true na conversa existente (sem cair no Typebot)
+    expect(webhookMocks.enqueueDebouncedBotMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "tenant-fayers",
+        conversationId: "conv-b2b-existing",
+        isB2bProspecting: true,
+      })
+    );
   });
 });

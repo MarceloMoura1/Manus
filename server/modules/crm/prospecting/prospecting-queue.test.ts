@@ -3,12 +3,14 @@ import { megadeskDomainConversations } from "../../../../drizzle/schema";
 import { evoCheckWhatsappNumbers } from "../../../evolution/client";
 import {
   computeStaggeredScheduleDates,
+  ensureOutreachConversation,
   getBrasiliaParts,
   interpolateOutreachTemplate,
   isWithinBusinessWindow,
   makeBrasiliaDate,
   nextBusinessWindowStart,
   processPendingProspectingQueueOnce,
+  resolveCanonicalOutreachPhone,
 } from "./prospecting-queue-worker";
 import {
   cancelPendingProspectingQueue,
@@ -421,5 +423,74 @@ describe("Fix origin column — prospeccao_b2b conversation creation & dispatch"
     const clearedAll = await clearFinishedProspectingQueue("tenant-queue-1", "all_finished");
     expect(clearedAll.deletedCount).toBe(12);
     expect(String(executeMock.mock.calls[3][0])).toContain("status <> 'pending'");
+  });
+
+  it("reuses pre-existing 13-digit contact without duplication when B2B outreach targets 12-digit BR phone", async () => {
+    const resolved = resolveCanonicalOutreachPhone("554199926530");
+    expect(resolved.canonicalPhone).toBe("5541999926530");
+    expect(resolved.variants).toEqual(
+      expect.arrayContaining(["5541999926530", "554199926530"])
+    );
+
+    const txQueries: Array<{ sql: string; values: unknown[] }> = [];
+    const fakeConnection = {
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+      async execute(sql: string, values: unknown[] = []) {
+        txQueries.push({ sql, values });
+        if (/SELECT contact_id AS contactId/i.test(sql)) {
+          // Simula contato pré-existente "Cris" já cadastrado com 13 dígitos
+          return [
+            [
+              {
+                contactId: "contact-cris-existing",
+                externalIdentity: "5541999926530",
+                canonicalPhone: "5541999926530",
+              },
+            ],
+            [],
+          ] as any;
+        }
+        if (/SELECT conversation_id AS conversationId/i.test(sql)) {
+          return [[], []] as any;
+        }
+        return [{ affectedRows: 1 }, []] as any;
+      },
+    };
+
+    const fakePool = {
+      async getConnection() {
+        return fakeConnection;
+      },
+    };
+
+    const ensured = await ensureOutreachConversation(fakePool as any, {
+      clientId: "cliente-fayers",
+      crmClientId: "lead-fayers-1",
+      integrationId: "megadesk-fayers",
+      phone: "554199926530", // 12 dígitos vindo do lead B2B
+      customerName: "Aluguel Organizadores de Filas | (JC Unifilas Curitiba)",
+      userId: "user-fayers-1",
+    });
+
+    expect(ensured.contactId).toBe("contact-cris-existing");
+    expect(ensured.canonicalPhone).toBe("5541999926530");
+
+    // NÃO deve criar novo contato duplicado
+    const contactInsert = txQueries.find((q) =>
+      /INSERT INTO megadesk_conversation_contacts/i.test(q.sql)
+    );
+    expect(contactInsert).toBeUndefined();
+
+    // Deve criar a conversa com o contact_id existente, telefone canônico de 13 dígitos e origin = 'prospeccao_b2b'
+    const convInsert = txQueries.find((q) =>
+      /INSERT INTO megadesk_domain_conversations/i.test(q.sql)
+    );
+    expect(convInsert).toBeDefined();
+    expect(convInsert?.sql).toContain("'prospeccao_b2b'");
+    expect(convInsert?.values).toContain("contact-cris-existing");
+    expect(convInsert?.values).toContain("5541999926530");
   });
 });

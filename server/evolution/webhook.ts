@@ -22,6 +22,7 @@ import {
 import { getEvolutionWebhookSecret } from "./config";
 import { WriteFreezeError, type PreparedWebhook } from "../write-freeze";
 import { evoGetMediaBase64, normalizeEvolutionRecipient } from "./client";
+import { contactPhoneStorageDigitsVariants } from "../../shared/contact-phone";
 import {
   cleanupExpiredConversationReceipts,
   persistConversationReceipt,
@@ -1125,6 +1126,17 @@ export async function saveIncomingMessage(
     payload = preparedMedia.payload;
     storedMediaReference = preparedMedia.reference;
     const contactName = pushName || "Contato sem nome";
+    const expandedPhoneVariants = Array.from(
+      new Set(
+        [
+          ...phoneCandidates.map((p) => String(p || "").replace(/\D/g, "")).filter(Boolean),
+          ...contactPhoneStorageDigitsVariants(phone),
+        ].filter(Boolean)
+      )
+    );
+    const allPhoneVariants = expandedPhoneVariants.length ? expandedPhoneVariants : [phone];
+    const phonePlaceholders = allPhoneVariants.map(() => "?").join(", ");
+
     await connection.execute(
       `INSERT INTO megadesk_conversation_contacts
        (contact_id, client_id, display_name, canonical_phone, channel, provider, external_identity)
@@ -1138,22 +1150,37 @@ export async function saveIncomingMessage(
        END`,
       [`contact-${randomUUID()}`, clientId, contactName, phone, phone],
     );
+    // Resolve todos os contact_ids que correspondam às variantes do telefone (ex: 12 vs 13 dígitos BR)
     const [contactRows] = await connection.execute(
-      `SELECT contact_id FROM megadesk_conversation_contacts
-       WHERE client_id = ? AND channel = 'whatsapp' AND provider = 'evolution' AND external_identity = ? LIMIT 1`,
-      [clientId, phone],
+      `SELECT contact_id
+       FROM megadesk_conversation_contacts
+       WHERE client_id = ? AND channel = 'whatsapp' AND provider = 'evolution'
+         AND (external_identity IN (${phonePlaceholders}) OR canonical_phone IN (${phonePlaceholders}))
+       ORDER BY
+         CASE WHEN external_identity = ? THEN 0 WHEN canonical_phone = ? THEN 1 ELSE 2 END,
+         created_at ASC`,
+      [clientId, ...allPhoneVariants, ...allPhoneVariants, phone, phone],
     ) as any[];
-    const contactId = contactRows[0].contact_id as string;
+    const matchedContactIds: string[] = Array.isArray(contactRows)
+      ? contactRows.map((r: any) => String(r?.contact_id || "")).filter(Boolean)
+      : [];
+    const contactId = matchedContactIds[0] as string;
     const activeKey = createHash("sha256").update(`${clientId}\0evolution\0${integrationId}\0${contactId}`).digest("hex");
-    // 1. Busca conversa existente pelo telefone
+    const contactIdPlaceholders = (matchedContactIds.length ? matchedContactIds : [contactId]).map(() => "?").join(", ");
+    const contactIdParams = matchedContactIds.length ? matchedContactIds : [contactId];
+    // 1. Busca conversa ativa existente cruzando active_key, contact_id(s) resolvidos e variantes de telefone
     const [convRows] = await connection.execute(
       `SELECT conversation_id, messages_json, customer_name, status, origin, ia_active, assigned_user_id, bot_suspended_at
        FROM megadesk_domain_conversations
-       WHERE client_id = ? AND status IN ('open', 'bot', 'in_progress', 'waiting_human')
-         AND (active_key = ? OR (active_key IS NULL AND phone IN (?, ?, ?)))
-       ORDER BY created_at DESC
+       WHERE client_id = ? AND (status IN ('open', 'bot', 'in_progress', 'waiting_human') OR status = 'pending')
+         AND (
+           active_key = ?
+           OR contact_id IN (${contactIdPlaceholders})
+           OR phone IN (${phonePlaceholders})
+         )
+       ORDER BY CASE WHEN origin = 'prospeccao_b2b' THEN 0 ELSE 1 END, created_at DESC
        LIMIT 1 FOR UPDATE`,
-      [clientId, activeKey, phoneCandidates[0], phoneCandidates[1] ?? phoneCandidates[0], phoneCandidates[2] ?? phoneCandidates[0]]
+      [clientId, activeKey, ...contactIdParams, ...allPhoneVariants]
     ) as any[];
 
     const newMsg = {

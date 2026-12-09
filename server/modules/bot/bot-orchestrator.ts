@@ -115,8 +115,8 @@ export async function dispatchBotConversationMessage(input: BotDispatchInput): P
   // Indicador "digitando..." somente quando o bot realmente começa a processar/enviar.
   await sendBotComposing({ tenantId, phone });
 
-  // 2. Roteiros com palavra-chave: resposta exata cadastrada (fora de um passo ativo do Typebot)
-  if (!hasActiveTypebotSession(tenantId, conversationId)) {
+  // 2. Roteiros com palavra-chave: resposta exata cadastrada (fora de um passo ativo do Typebot e fora da triagem B2B)
+  if (!input.isB2bProspecting && !hasActiveTypebotSession(tenantId, conversationId)) {
     const keywordScript = await findKeywordScriptForMessage(tenantId, text);
     if (keywordScript) {
       console.log(`[BotWebhook] Gatilho de roteiro "${keywordScript.name}" acionado. Enviando texto exato.`);
