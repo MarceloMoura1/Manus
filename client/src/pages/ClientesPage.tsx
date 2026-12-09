@@ -15,6 +15,45 @@ function cn(...classes: Array<string | false | undefined | null>) {
   return classes.filter(Boolean).join(" ");
 }
 
+function getClientInitials(name: string): string {
+  const parts = String(name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "CL";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ""}${parts[1][0] || ""}`.toUpperCase();
+}
+
+function formatClientPhone(raw: string | null | undefined): string {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  const local = digits.startsWith("55") && digits.length >= 12 ? digits.slice(2) : digits;
+  if (local.length === 11) return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`;
+  if (local.length === 10) return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`;
+  return String(raw || "").trim();
+}
+
+function formatClientOriginLabel(origin: string | null | undefined, tags?: string | null): string | null {
+  if (String(tags || "").toLowerCase().includes("origem:prospeccao_google")) {
+    return "Prospecção B2B";
+  }
+  switch (origin) {
+    case "whatsapp":
+      return "WhatsApp";
+    case "site":
+      return "Site";
+    case "indicacao":
+      return "Indicação";
+    case "instagram":
+      return "Instagram";
+    case "facebook":
+      return "Facebook";
+    default:
+      return null;
+  }
+}
+
 function safeLifecycleMessage(error: unknown) {
   const message = typeof error === "object" && error && "message" in error ? String(error.message) : "";
   const allowed = ["Este cliente possui histórico ou vínculos e não pode ser excluído. Arquive o cadastro para preservá-los.", "O cliente foi alterado por outra pessoa. Atualize a página e tente novamente.", "Esta ação não está disponível no estado atual do cliente.", "Somente administradores podem excluir clientes definitivamente.", "Cliente não encontrado."];
@@ -1533,6 +1572,9 @@ export function ClientesPage({
 
   const [search, setSearch] = useState("");
   const [lifecycleFilter, setLifecycleFilter] = useState<"active" | "inactive" | "archived" | "all">("active");
+  const [sortBy, setSortBy] = useState<"recent" | "name">("recent");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<15 | 25>(15);
   const [selectedClientId, setSelectedClientId] = useState<string | null>(initialSelectedId ?? null);
   const [showModal, setShowModal] = useState(false);
   const [editClient, setEditClient] = useState<CrmClient | null>(null);
@@ -1647,10 +1689,35 @@ export function ClientesPage({
 
   const clients: CrmClient[] = (data?.clients ?? []) as unknown as CrmClient[];
 
-  // Sem filtro de status, mostrar todos os clientes
   const filteredClients = useMemo(() => {
+    if (sortBy === "name") {
+      return [...clients].sort((a, b) =>
+        (a.companyName || "").localeCompare(b.companyName || "", "pt-BR", { sensitivity: "base" })
+      );
+    }
     return clients;
-  }, [clients]);
+  }, [clients, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredClients.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedClients = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredClients.slice(start, start + pageSize);
+  }, [filteredClients, safePage, pageSize]);
+
+  const walletStats = useMemo(() => {
+    const companies = filteredClients.filter(c => c.customerType === "company").length;
+    const persons = filteredClients.filter(c => c.customerType === "person").length;
+    const withWhatsapp = filteredClients.filter(
+      c => normalizeContactPhone(c.whatsapp || c.phone || "").status === "valid"
+    ).length;
+    return {
+      total: filteredClients.length,
+      companies,
+      persons,
+      withWhatsapp,
+    };
+  }, [filteredClients]);
 
   const selectedClient = filteredClients.find(c => c.crmClientId === selectedClientId) ?? null;
 
@@ -1666,46 +1733,81 @@ export function ClientesPage({
   }, [initialSelectedId, clients, selectedClient]);
 
   return (
-    <div data-testid="clients-page" className="flex h-full min-w-0 flex-col gap-0 overflow-hidden rounded-[28px] border border-slate-200/80 bg-slate-100/70 shadow-sm dark:border-slate-800 dark:bg-slate-950/70 lg:flex-row">
+    <div data-testid="clients-page" className="flex h-full min-w-0 flex-col gap-0 overflow-hidden rounded-[24px] border border-slate-200/80 bg-slate-100/70 shadow-sm dark:border-slate-800 dark:bg-slate-950/70 lg:flex-row">
       {/* ─── Lista de Clientes (esquerda) ─── */}
-      <div className={cn("flex min-h-0 min-w-0 flex-col bg-white transition-all duration-200 dark:bg-slate-900 lg:border-r lg:border-slate-200/80 dark:lg:border-slate-800", selectedClient ? "hidden flex-shrink-0 lg:flex lg:w-80 xl:w-96" : "flex-1")}>
+      <div className={cn("flex min-h-0 min-w-0 w-full flex-col bg-white transition-all duration-200 dark:bg-[#0B1120] lg:w-[390px] xl:w-[420px] lg:shrink-0 lg:border-r lg:border-slate-200/80 dark:lg:border-slate-800", selectedClient ? "hidden lg:flex" : "flex")}>
         {/* Header da lista */}
-        <div className="border-b border-slate-200/80 bg-slate-50/90 p-4 dark:border-slate-800 dark:bg-slate-900/90 sm:p-5">
-          <div className="mb-3.5 flex flex-col gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-bold tracking-tight text-slate-950 dark:text-slate-50">Clientes</h2>
-                <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-bold text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">{filteredClients.length}</span>
-              </div>
+        <div className="border-b border-slate-200/80 bg-slate-50/90 p-4 dark:border-slate-800 dark:bg-[#0B1120]/95">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-lg font-bold tracking-tight text-slate-950 dark:text-slate-50">Clientes</h2>
+              <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-bold tabular-nums text-blue-800 dark:bg-blue-500/20 dark:text-blue-300">
+                {filteredClients.length}
+              </span>
             </div>
-            <div className="grid w-full grid-cols-3 gap-1.5">
-              {/* Botão de importar CSV */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <input ref={csvInputRef} type="file" accept=".csv" className="hidden" onChange={handleCsvFile} />
-              <button onClick={() => csvInputRef.current?.click()} disabled={csvImporting} className="flex min-w-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700" title="Importar clientes via CSV">
-                {csvImporting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UploadCloud className="w-4 h-4" />}
-                {csvImporting ? "Importando..." : "CSV"}
-              </button>
-              <button type="button" onClick={() => void handleCsvExport()} disabled={exportCsvQuery.isFetching} className="flex min-w-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700" title="Exportar clientes em CSV">
-                <Download className="w-4 h-4" />
-                Exportar
+              <button
+                type="button"
+                onClick={() => csvInputRef.current?.click()}
+                disabled={csvImporting}
+                className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                title="Importar clientes via CSV"
+              >
+                {csvImporting ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <UploadCloud className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">{csvImporting ? "Importando..." : "CSV"}</span>
               </button>
               <button
+                type="button"
+                onClick={() => void handleCsvExport()}
+                disabled={exportCsvQuery.isFetching}
+                className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                title="Exportar clientes em CSV"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Exportar</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setEditClient(null);
                   setShowModal(true);
                 }}
-                className="flex min-w-0 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="h-3.5 w-3.5" />
                 Novo
               </button>
             </div>
           </div>
 
-          {/* Busca */}
-          <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
-            <input type="text" value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por nome, telefone, CNPJ..." className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500" />
+          {/* Busca + Ordenação */}
+          <div className="mb-3 flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+              <input
+                type="text"
+                value={search}
+                onChange={e => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Buscar por nome, telefone, CPF/CNPJ..."
+                className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500"
+              />
+            </div>
+            <select
+              aria-label="Ordenar clientes"
+              value={sortBy}
+              onChange={e => {
+                setSortBy(e.target.value as "recent" | "name");
+                setPage(1);
+              }}
+              className="h-8 shrink-0 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
+            >
+              <option value="recent">Mais recentes</option>
+              <option value="name">Nome (A–Z)</option>
+            </select>
           </div>
 
           <div className="flex flex-wrap gap-1" aria-label="Filtrar clientes por estado">
@@ -1724,8 +1826,9 @@ export function ClientesPage({
                 onClick={() => {
                   setLifecycleFilter(value);
                   setSelectedClientId(null);
+                  setPage(1);
                 }}
-                className={cn("inline-flex min-h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors", lifecycleFilter === value ? "bg-blue-600 text-white shadow-xs" : "bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700")}
+                className={cn("inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors", lifecycleFilter === value ? "bg-blue-600 text-white shadow-xs" : "bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700")}
               >
                 <span>{label}</span>
                 {typeof count === "number" && (
@@ -1745,54 +1848,170 @@ export function ClientesPage({
           </div>
         </div>
 
-        {/* Lista */}
-        <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
+        {/* Lista em Cards Individuais Clicáveis */}
+        <div className="flex-1 space-y-2.5 overflow-y-auto bg-slate-50/50 p-3 dark:bg-[#080D1A]/60">
           {isLoading ? (
-            <div className="flex h-32 items-center justify-center">
-              <RefreshCw className="h-6 w-6 animate-spin text-blue-500" />
+            <div className="space-y-2.5">
+              {[1, 2, 3, 4].map(n => (
+                <div key={n} className="h-20 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" />
+              ))}
             </div>
           ) : isError ? (
             <div className="flex flex-col items-center justify-center h-48 text-center p-4" role="alert">
               <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />
-              <p className="text-slate-700 font-medium text-sm">Não foi possível carregar os clientes</p>
+              <p className="text-slate-700 dark:text-slate-200 font-medium text-sm">Não foi possível carregar os clientes</p>
               <p className="text-slate-400 text-xs mt-1">{error.message}</p>
               <button type="button" onClick={() => void refetch()} className="mt-3 px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium">
                 Tentar novamente
               </button>
             </div>
-          ) : filteredClients.length === 0 ? (
+          ) : paginatedClients.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-48 text-center p-4">
-              <Building2 className="w-12 h-12 text-slate-200 mb-3" />
-              <p className="text-slate-500 font-medium text-sm">{search ? "Nenhum cliente encontrado" : "Nenhum cliente cadastrado"}</p>
-              <p className="text-slate-400 text-xs mt-1">{search ? "Tente outro termo de busca" : 'Clique em "Novo Cliente" para começar'}</p>
+              <Building2 className="w-12 h-12 text-slate-300 dark:text-slate-700 mb-3" />
+              <p className="text-slate-600 dark:text-slate-300 font-medium text-sm">{search ? "Nenhum cliente encontrado" : "Nenhum cliente cadastrado"}</p>
+              <p className="text-slate-400 text-xs mt-1">{search ? "Tente outro termo de busca" : 'Clique em "+ Novo" para cadastrar'}</p>
             </div>
           ) : (
-            filteredClients.map(client => (
-              <button key={client.crmClientId} onClick={() => setSelectedClientId(client.crmClientId)} className={cn("group w-full rounded-2xl border p-3 text-left shadow-xs transition-all duration-150", selectedClientId === client.crmClientId ? "border-blue-200 bg-blue-50/80 ring-1 ring-blue-200 dark:border-blue-800 dark:bg-blue-950/40 dark:ring-blue-800" : "border-transparent bg-white hover:border-slate-200 hover:bg-slate-50/80 dark:bg-slate-900 dark:hover:border-slate-700 dark:hover:bg-slate-800/60")}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">{client.companyName}</p>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{client.customerType === "person" ? "Pessoa" : client.customerType === "company" ? "Empresa" : "Cadastro legado"}</span>
-                      <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold", client.lifecycleState === "active" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300" : client.lifecycleState === "inactive" ? "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-400" : "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300")}>{client.lifecycleState === "archived" ? "Arquivado" : client.lifecycleState === "inactive" ? "Inativo" : "Ativo"}</span>
-                      <StatusBadge status={client.status} />
+            paginatedClients.map(client => {
+              const isSelected = selectedClientId === client.crmClientId;
+              const isPerson = client.customerType === "person";
+              const isCompany = client.customerType === "company";
+              const formattedPhone = formatClientPhone(client.whatsapp || client.phone);
+              const cityUf = [client.city?.trim(), client.state?.trim()].filter(Boolean).join("/");
+              const subtitle =
+                [formattedPhone, cityUf].filter(Boolean).join(" • ") ||
+                client.email?.trim() ||
+                "Sem contato cadastrado";
+              const originLabel = formatClientOriginLabel(client.origin, client.tags);
+              const singleStatusBadge =
+                client.lifecycleState === "archived"
+                  ? { label: "Arquivado", cls: "border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300" }
+                  : client.lifecycleState === "inactive"
+                    ? { label: "Inativo", cls: "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300" }
+                    : client.status === "inadimplente"
+                      ? { label: "Inadimplente", cls: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300" }
+                      : client.status === "cancelado"
+                        ? { label: "Cancelado", cls: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300" }
+                        : { label: "Ativo", cls: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300" };
+
+              return (
+                <button
+                  key={client.crmClientId}
+                  type="button"
+                  onClick={() => setSelectedClientId(client.crmClientId)}
+                  className={cn(
+                    "group relative w-full cursor-pointer rounded-xl border p-3.5 text-left transition-all",
+                    isSelected
+                      ? "border-blue-500 border-l-4 border-l-blue-500 bg-blue-50/80 ring-1 ring-blue-500/40 shadow-sm dark:bg-blue-950/35"
+                      : "border-slate-200/90 bg-white hover:border-blue-400/70 hover:bg-slate-50/90 hover:shadow-sm dark:border-slate-800/90 dark:bg-[#0F172A]/90 dark:hover:border-blue-500/60 dark:hover:bg-slate-800/60"
+                  )}
+                >
+                  <div className="flex items-start gap-3">
+                    {/* Avatar com iniciais */}
+                    <div
+                      className={cn(
+                        "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-semibold",
+                        isPerson
+                          ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200/70 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30"
+                          : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/70 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30"
+                      )}
+                    >
+                      {getClientInitials(client.companyName)}
+                      <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-slate-100 text-slate-600 dark:border-slate-900 dark:bg-slate-800 dark:text-slate-300">
+                        {isPerson ? <User className="h-2.5 w-2.5" /> : <Building2 className="h-2.5 w-2.5" />}
+                      </span>
                     </div>
-                    {client.responsibleName && <p className="mt-3 truncate text-xs font-medium text-slate-500">Responsável: {client.responsibleName}</p>}
+
+                    {/* Centro + Status único */}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {client.companyName}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                            {subtitle}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold",
+                              singleStatusBadge.cls
+                            )}
+                          >
+                            {singleStatusBadge.label}
+                          </span>
+                          <ChevronRight className="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-0.5 dark:text-slate-500" />
+                        </div>
+                      </div>
+
+                      {/* Linha 2: Metadados discretos */}
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {isPerson ? "Pessoa Física" : isCompany ? "Empresa" : "Legado"}
+                        </span>
+                        {originLabel && (
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {originLabel}
+                          </span>
+                        )}
+                        {client.internalResponsible && (
+                          <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            • Resp: {client.internalResponsible}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <ChevronRight className="mt-1 h-4 w-4 flex-shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 dark:text-slate-600" />
-                </div>
-              </button>
-            ))
+                </button>
+              );
+            })
           )}
         </div>
 
-        {/* Contador */}
+        {/* Rodapé de Paginação Compacto */}
         {filteredClients.length > 0 && (
-          <div className="border-t border-slate-200/80 bg-slate-50 p-2.5 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
-            <p>
-              {filteredClients.length} cliente
-              {filteredClients.length !== 1 ? "s" : ""}
-            </p>
+          <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 bg-white px-3 py-2.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-400">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="truncate">
+                Pág. <strong className="text-slate-900 dark:text-slate-100">{safePage}</strong> de{" "}
+                <strong className="text-slate-900 dark:text-slate-100">{totalPages}</strong> ({filteredClients.length})
+              </span>
+              <select
+                aria-label="Clientes por página"
+                value={pageSize}
+                onChange={e => {
+                  setPageSize(Number(e.target.value) as 15 | 25);
+                  setPage(1);
+                }}
+                className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                <option value={15}>15</option>
+                <option value={25}>25</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage(p => Math.max(1, p - 1))}
+                className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Anterior
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                Próxima
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -1837,11 +2056,62 @@ export function ClientesPage({
           />
         </div>
       ) : (
-        <div className="hidden flex-1 items-center justify-center bg-slate-50/60 p-8 dark:bg-slate-950/40 lg:flex">
-          <div className="text-center">
-            <Building2 className="w-16 h-16 text-slate-200 mx-auto mb-4" />
-            <h3 className="text-lg font-bold text-slate-900 mb-2">Selecione um cliente</h3>
-            <p className="text-slate-500 text-sm">Clique em um cliente da lista para ver os detalhes</p>
+        <div className="hidden flex-1 items-center justify-center bg-slate-50/70 p-8 dark:bg-[#070B14] lg:flex">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200/90 bg-white p-7 text-center shadow-sm dark:border-slate-800 dark:bg-[#0B1120]">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+              <Building2 className="h-7 w-7" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              Visão Rápida da Carteira
+            </h3>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Selecione um cliente na lista ao lado para visualizar histórico, chamados, vendas, financeiro e arquivos.
+            </p>
+
+            <div className="mt-6 grid grid-cols-3 gap-3 text-left">
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Na aba atual</p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  {walletStats.total}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Empresas / PF</p>
+                <p className="mt-1 text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                  {walletStats.companies} PJ • {walletStats.persons} PF
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Com WhatsApp</p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {walletStats.withWhatsapp}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditClient(null);
+                  setShowModal(true);
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700"
+              >
+                <Plus className="h-4 w-4" />
+                Cadastrar Novo Cliente
+              </button>
+              {filteredClients.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedClientId(filteredClients[0].crmClientId)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  Abrir Primeiro Cliente
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
