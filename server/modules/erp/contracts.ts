@@ -7,7 +7,9 @@ export const productPublicId = z.string().uuid();
 
 export const productInput = z.object({
   name: z.string().trim().min(2).max(180), sku: z.string().trim().min(1).max(80),
-  barcode: optionalText(80), description: optionalText(2_000), category: optionalText(120),
+  barcode: optionalText(80), description: optionalText(2_000),
+  technicalSpecs: optionalText(4_000), dimensions: optionalText(120),
+  category: optionalText(120),
   categoryPublicId: z.string().uuid().nullable().optional(),
   brandPublicId: z.string().uuid().nullable().optional(),
   unit: z.enum(erpUnits), costPriceCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),

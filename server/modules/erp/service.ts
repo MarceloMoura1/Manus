@@ -20,7 +20,9 @@ import { ProductAuditRepository } from "./product-audit/repository";
 import { InventoryRepository } from "./inventory/repository";
 
 type ProductCommand = {
-  name: string; sku: string; barcode: string | null; description: string | null; category: string | null;
+  name: string; sku: string; barcode: string | null; description: string | null;
+  technicalSpecs?: string | null; dimensions?: string | null;
+  category: string | null;
   categoryPublicId?: string | null;
   brandPublicId?: string | null;
   unit: "unit" | "kg" | "liter" | "meter"; costPriceCents: number; salePriceCents: number; minimumStock: string;
@@ -38,10 +40,12 @@ export function projectStockBalance(previous: string, quantity: string, directio
   if (projected < 0n) throw new ErpDomainError("INSUFFICIENT_STOCK", "Estoque insuficiente para concluir a saída.");
   return millisQuantity(projected);
 }
-function normalizedProduct(input: ProductCommand): ProductCommand { return { ...input, name: input.name.trim().replace(/\s+/g, " "), sku: normalizeSku(input.sku), barcode: normalizeBarcode(input.barcode), description: input.description?.trim() || null, category: input.category?.trim() || null, minimumStock: normalizeQuantity(input.minimumStock) }; }
+function normalizedProduct(input: ProductCommand): ProductCommand { return { ...input, name: input.name.trim().replace(/\s+/g, " "), sku: normalizeSku(input.sku), barcode: normalizeBarcode(input.barcode), description: input.description?.trim() || null, technicalSpecs: input.technicalSpecs?.trim() || null, dimensions: input.dimensions?.trim() || null, category: input.category?.trim() || null, minimumStock: normalizeQuantity(input.minimumStock) }; }
 function publicProduct(row: ProductRow) {
   return {
     publicId: row.public_id, name: row.name, sku: row.sku, barcode: row.barcode, description: row.description,
+    technicalSpecs: row.technical_specs ?? null,
+    dimensions: row.dimensions ?? null,
     category: row.category,
     categoryId: row.category_id ?? null,
     categoryPublicId: row.category_public_id ?? null,

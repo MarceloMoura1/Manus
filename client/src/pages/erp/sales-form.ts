@@ -16,6 +16,8 @@ export type SalesFormItem = {
   variantName?: string | null;
   sku?: string;
   unit?: string;
+  technicalSpecs?: string | null;
+  dimensions?: string | null;
   imagePath?: string | null;
   availableQuantity?: string | null;
   quantity: string;
@@ -49,6 +51,8 @@ export type SalesForm = {
   paymentTerms: string;
   paymentMethod: string;
   expectedDate: string;
+  rentalStartDate?: string;
+  rentalEndDate?: string;
   documentCustomName?: string | null;
   serviceMetadata?: Record<string, any> | null;
   shippingAddress?: SalesAddress | null;
@@ -70,6 +74,8 @@ type SaleDetailForForm = {
   paymentTerms?: string | null;
   paymentMethod?: string | null;
   expectedDate: string | null;
+  rentalStartDate?: string | null;
+  rentalEndDate?: string | null;
   documentCustomName?: string | null;
   serviceMetadata?: unknown;
   shippingAddress?: SalesAddress | null;
@@ -100,6 +106,8 @@ export const blankSalesForm = (documentType: "quote" | "sale" = "sale"): SalesFo
   paymentTerms: "",
   paymentMethod: "",
   expectedDate: "",
+  rentalStartDate: "",
+  rentalEndDate: "",
   documentCustomName: "",
   serviceMetadata: null,
   shippingAddress: blankSalesAddress(),
@@ -172,6 +180,8 @@ export function salesFormFromDetail(detail: SaleDetailForForm): SalesForm {
     paymentTerms: detail.paymentTerms ?? "",
     paymentMethod: detail.paymentMethod ?? "",
     expectedDate: detail.expectedDate ?? "",
+    rentalStartDate: (detail as any).rentalStartDate ?? "",
+    rentalEndDate: (detail as any).rentalEndDate ?? "",
     documentCustomName: (detail as any).documentCustomName ?? "",
     serviceMetadata: typeof detail.serviceMetadata === "object" && detail.serviceMetadata !== null ? (detail.serviceMetadata as Record<string, any>) : null,
     shippingAddress: detail.shippingAddress ?? blankSalesAddress(),
@@ -206,6 +216,8 @@ export function salesDraftFromForm(form: SalesForm) {
     paymentTerms: form.paymentTerms || undefined,
     paymentMethod: form.paymentMethod || undefined,
     expectedDate: form.expectedDate || undefined,
+    rentalStartDate: form.rentalStartDate?.trim() || undefined,
+    rentalEndDate: form.rentalEndDate?.trim() || undefined,
     documentCustomName: form.documentCustomName?.trim() || undefined,
     serviceMetadata: form.serviceMetadata ?? undefined,
     shippingAddress: form.shippingAddress ?? undefined,
@@ -219,6 +231,8 @@ export function salesDraftFromForm(form: SalesForm) {
       quantity: item.quantity,
       unitPriceCents: item.unitPriceCents,
       discountCents: item.discountCents ?? 0,
+      technicalSpecs: item.technicalSpecs ?? null,
+      dimensions: item.dimensions ?? null,
     })),
   };
 }

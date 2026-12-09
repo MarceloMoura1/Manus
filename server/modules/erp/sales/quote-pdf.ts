@@ -1,4 +1,8 @@
 import {
+  isRentalEventsQuoteEnabled,
+  RENTAL_EVENTS_DEFAULT_FISCAL,
+} from "../../../../shared/rental-events";
+import {
   A4,
   QUOTE_GEOMETRY,
   QUOTE_COLUMNS,
@@ -29,6 +33,8 @@ export type QuotePdfCompany = {
 export type QuotePdfItem = {
   description: string;
   sku: string;
+  technicalSpecs?: string | null;
+  dimensions?: string | null;
   quantity: string;
   unit: string;
   unitPriceCents: number;
@@ -37,10 +43,12 @@ export type QuotePdfItem = {
 };
 
 export type QuotePdfInput = {
+  clientId?: string | null;
   company: QuotePdfCompany;
   template?: {
     name?: string | null;
-    niche?: "automotive" | "services" | "general" | string | null;
+    niche?: "automotive" | "services" | "general" | "locacao_eventos" | string | null;
+    layoutConfig?: Record<string, unknown> | null;
     backgroundBytes?: Buffer | null;
     hasBackground?: boolean;
   } | null;
@@ -49,11 +57,17 @@ export type QuotePdfInput = {
     issuedOn: string;
     customerName: string;
     customerPhone?: string | null;
+    customerCpfCnpj?: string | null;
+    customerCity?: string | null;
+    customerState?: string | null;
     customerAddress?: string | null;
     customerAddressNumber?: string | null;
     commercialStatus: string;
+    paymentMethod?: string | null;
     paymentTerms?: string | null;
     notes?: string | null;
+    rentalStartDate?: string | null;
+    rentalEndDate?: string | null;
     documentCustomName?: string | null;
     serviceMetadata?: {
       brandModel?: string | null;
@@ -424,7 +438,272 @@ function buildPdf(pages: string[], backgroundImage?: Buffer | null): Buffer {
   return Buffer.concat(chunks);
 }
 
-export function isAutomotiveQuote(input: QuotePdfInput): boolean {
+export function formatBrDateSafe(dateStr: string | null | undefined, fallback = "A definir"): string {
+  if (!dateStr) return fallback;
+  const raw = String(dateStr).trim();
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(raw)) return raw;
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T12:00:00` : raw);
+  if (Number.isNaN(d.getTime())) return normalizeText(raw, fallback, 24);
+  return d.toLocaleDateString("pt-BR");
+}
+
+function formatLongBrDate(dateStr: string | null | undefined): string {
+  const raw = String(dateStr || "").trim();
+  const d = raw ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T12:00:00` : raw) : new Date();
+  const target = Number.isNaN(d.getTime()) ? new Date() : d;
+  return target.toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" });
+}
+
+function formatRentalOrderCode(orderNumber: string): string {
+  const cleaned = String(orderNumber || "").replace(/^#?(ORC-|O\s*-\s*)?/i, "").trim();
+  return `#O - ${cleaned || orderNumber}`;
+}
+
+export function isRentalEventsQuote(input: QuotePdfInput): boolean {
+  const tplNiche = String(input.template?.niche || "").toLowerCase();
+  const tplLayout = String((input.template?.layoutConfig as any)?.layout || "").toLowerCase();
+  const tplName = String(input.template?.name || "").toLowerCase();
+
+  if (tplNiche === "locacao_eventos" || tplLayout === "locacao_eventos") {
+    return true;
+  }
+  if (tplName.includes("locação") || tplName.includes("locacao")) {
+    return true;
+  }
+
+  if (isRentalEventsQuoteEnabled(input.clientId)) {
+    const hasCustomOverride =
+      Boolean(input.template?.hasBackground) ||
+      tplNiche === "automotive" ||
+      tplNiche === "services";
+    return !hasCustomOverride;
+  }
+
+  return false;
+}
+
+function rentalEventsQuotePages(input: QuotePdfInput): string[] {
+  const padX = mmToPt(10);
+  const contentWidth = mmToPt(190);
+  const items = input.quote.items;
+
+  const groups: QuotePdfItem[][] = [];
+  if (items.length <= 9) {
+    groups.push(items);
+  } else {
+    groups.push(items.slice(0, 9));
+    const remaining = items.slice(9);
+    for (let offset = 0; offset < remaining.length; offset += 12) {
+      groups.push(remaining.slice(offset, offset + 12));
+    }
+  }
+
+  const totalPages = groups.length;
+  const brandTitle = RENTAL_EVENTS_DEFAULT_FISCAL.brandTitle;
+  const legalName = RENTAL_EVENTS_DEFAULT_FISCAL.legalName;
+  const cnpj = RENTAL_EVENTS_DEFAULT_FISCAL.cnpj;
+  const address = RENTAL_EVENTS_DEFAULT_FISCAL.address;
+  const city = RENTAL_EVENTS_DEFAULT_FISCAL.city;
+
+  const cityUf = [input.quote.customerCity?.trim(), input.quote.customerState?.trim()]
+    .filter(Boolean)
+    .join("/");
+
+  return groups.map((pageItems, pageIndex) => {
+    const pageNumber = pageIndex + 1;
+    const isFirstPage = pageNumber === 1;
+    const isLastPage = pageNumber === totalPages;
+    const commands: string[] = [];
+
+    // 1. Monochromatic Executive Header (#141619 -> #23272E with silver hairlines)
+    if (isFirstPage) {
+      commands.push(fillRect(padX, yFromTopMm(10, 38), contentWidth, mmToPt(38), "0.08 0.09 0.10"));
+      commands.push(fillRect(padX + mmToPt(122), yFromTopMm(10, 38), mmToPt(68), mmToPt(38), "0.14 0.15 0.18"));
+      // Subtle diagonal silver accents
+      const yBottom = PAGE_HEIGHT - mmToPt(48);
+      const yTop = PAGE_HEIGHT - mmToPt(10);
+      commands.push(
+        fillPolygon(
+          [
+            [padX + mmToPt(118), yBottom],
+            [padX + mmToPt(120), yBottom],
+            [padX + mmToPt(128), yTop],
+            [padX + mmToPt(126), yTop],
+          ],
+          "0.58 0.64 0.72"
+        )
+      );
+      commands.push(
+        fillPolygon(
+          [
+            [padX + mmToPt(122), yBottom],
+            [padX + mmToPt(123), yBottom],
+            [padX + mmToPt(131), yTop],
+            [padX + mmToPt(130), yTop],
+          ],
+          "0.35 0.39 0.45"
+        )
+      );
+      // Silver top & bottom hairline
+      commands.push(strokeRect(padX, yFromTopMm(10, 38), contentWidth, mmToPt(38), "0.58 0.64 0.72"));
+
+      // JC Eventos Emblem Badge (black/white square with silver border)
+      commands.push(fillRect(padX + mmToPt(4), yFromTopMm(15, 16), mmToPt(16), mmToPt(16), "0.05 0.06 0.07"));
+      commands.push(strokeRect(padX + mmToPt(4), yFromTopMm(15, 16), mmToPt(16), mmToPt(16), "0.80 0.84 0.88"));
+      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(23, 12), 12, "JC", "1 1 1"));
+      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(28, 5.5), 5.5, "EVENTOS", "0.80 0.84 0.88"));
+
+      // Company Fiscal Info (Left)
+      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(17.5, 11), 11, brandTitle, "1 1 1"));
+      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(24, 7.5), 7.5, `Razao social: ${legalName}`, "0.89 0.91 0.94"));
+      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(29.5, 7.5), 7.5, `CNPJ: ${cnpj}`, "0.80 0.84 0.88"));
+      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(35, 7.2), 7.2, address, "0.65 0.70 0.77"));
+
+      // Title, #O - {number} & Emission Date (Right, no seller or payment in header)
+      commands.push(rightText(padX + contentWidth - mmToPt(5), yBaselineFromTopMm(18, 7.5), 7.5, "ORCAMENTO DE LOCACAO", "0.80 0.84 0.88"));
+      commands.push(rightText(padX + contentWidth - mmToPt(5), yBaselineFromTopMm(28, 15), 15, formatRentalOrderCode(input.quote.number), "1 1 1"));
+      commands.push(rightText(padX + contentWidth - mmToPt(5), yBaselineFromTopMm(36, 7.5), 7.5, `Emissao: ${formatBrDateSafe(input.quote.issuedOn, "—")}`, "0.80 0.84 0.88"));
+    } else {
+      commands.push(fillRect(padX, yFromTopMm(10, 16), contentWidth, mmToPt(16), "0.09 0.10 0.12"));
+      commands.push(strokeRect(padX, yFromTopMm(10, 16), contentWidth, mmToPt(16), "0.58 0.64 0.72"));
+      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(19.5, 9), 9, brandTitle, "1 1 1"));
+      commands.push(rightText(padX + contentWidth - mmToPt(4), yBaselineFromTopMm(19.5, 8.5), 8.5, `ORCAMENTO DE LOCACAO ${formatRentalOrderCode(input.quote.number)}`, "0.80 0.84 0.88"));
+    }
+
+    // 2. Parallel Info Cards (First Page Only)
+    let cursorTopMm = isFirstPage ? 52 : 30;
+    if (isFirstPage) {
+      const cardW = mmToPt(93);
+      const cardH = mmToPt(32);
+      const rightCardX = padX + mmToPt(97);
+
+      // Left: DADOS DO CLIENTE
+      commands.push(fillRect(padX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.97 0.98 0.99"));
+      commands.push(strokeRect(padX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.80 0.84 0.88"));
+      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 6, 7.5), 7.5, "DADOS DO CLIENTE", "0.20 0.25 0.33"));
+      commands.push(strokeLine(padX + mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), padX + cardW - mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), "0.86 0.89 0.93"));
+      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 14, 9), 9, normalizeText(input.quote.customerName, "Cliente", 42), "0.06 0.09 0.16"));
+      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 20, 7.5), 7.5, `Telefone: ${normalizeText(input.quote.customerPhone, "—", 24)}`, "0.28 0.33 0.41"));
+      const docCity = [
+        input.quote.customerCpfCnpj ? `CPF/CNPJ: ${normalizeText(input.quote.customerCpfCnpj, "", 20)}` : "",
+        cityUf ? `Cidade/UF: ${normalizeText(cityUf, "", 24)}` : "",
+      ]
+        .filter(Boolean)
+        .join("  •  ");
+      if (docCity) {
+        commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 26, 7.2), 7.2, docCity, "0.28 0.33 0.41"));
+      }
+
+      // Right: DADOS DA LOCAÇÃO
+      commands.push(fillRect(rightCardX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.97 0.98 0.99"));
+      commands.push(strokeRect(rightCardX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.80 0.84 0.88"));
+      commands.push(text(rightCardX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 6, 7.5), 7.5, "DADOS DA LOCACAO", "0.20 0.25 0.33"));
+      commands.push(strokeLine(rightCardX + mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), rightCardX + cardW - mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), "0.86 0.89 0.93"));
+      commands.push(text(rightCardX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 15, 7.5), 7.5, `Data Prevista para Locacao: ${formatBrDateSafe(input.quote.rentalStartDate)}`, "0.12 0.16 0.23"));
+      commands.push(text(rightCardX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 23, 7.5), 7.5, `Data de Retirada: ${formatBrDateSafe(input.quote.rentalEndDate)}`, "0.12 0.16 0.23"));
+
+      cursorTopMm += 36;
+    }
+
+    // 3. DETALHAMENTO DOS EQUIPAMENTOS Table (#1E2229 header)
+    commands.push(fillRect(padX, yFromTopMm(cursorTopMm, 7), contentWidth, mmToPt(7), "0.12 0.13 0.16"));
+    commands.push(text(padX + mmToPt(3), yBaselineFromTopMm(cursorTopMm + 4.8, 7.5), 7.5, "DETALHAMENTO DOS EQUIPAMENTOS", "1 1 1"));
+    cursorTopMm += 7;
+
+    commands.push(fillRect(padX, yFromTopMm(cursorTopMm, 7.5), contentWidth, mmToPt(7.5), "0.15 0.17 0.21"));
+    const colQtd = padX;
+    const colEquip = padX + mmToPt(16);
+    const colTech = padX + mmToPt(70);
+    const colMeas = padX + mmToPt(132);
+    const colVal = padX + mmToPt(162);
+
+    commands.push(centerText(colQtd + mmToPt(8), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "QTD", "0.95 0.96 0.98"));
+    commands.push(text(colEquip + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "EQUIPAMENTO", "0.95 0.96 0.98"));
+    commands.push(text(colTech + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "INFORMACAO TECNICA", "0.95 0.96 0.98"));
+    commands.push(centerText(colMeas + mmToPt(15), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "MEDIDAS", "0.95 0.96 0.98"));
+    commands.push(rightText(padX + contentWidth - mmToPt(3), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "VALOR", "0.95 0.96 0.98"));
+    cursorTopMm += 7.5;
+
+    pageItems.forEach((item, idx) => {
+      const equipLines = wrapDescription(item.description, 28).slice(0, 2);
+      const techLines = wrapDescription(item.technicalSpecs || "—", 32).slice(0, 2);
+      const lineCount = Math.max(1, equipLines.length, techLines.length);
+      const rowH = 7.5 + (lineCount - 1) * 4;
+
+      if (idx % 2 === 1) {
+        commands.push(fillRect(padX, yFromTopMm(cursorTopMm, rowH), contentWidth, mmToPt(rowH), "0.97 0.98 0.99"));
+      }
+      commands.push(strokeLine(padX, yFromTopMm(cursorTopMm + rowH, 0), padX + contentWidth, yFromTopMm(cursorTopMm + rowH, 0), "0.89 0.91 0.94"));
+
+      commands.push(centerText(colQtd + mmToPt(8), yBaselineFromTopMm(cursorTopMm + 5, 7.5), 7.5, formatQuantity(item.quantity), "0.06 0.09 0.16"));
+      equipLines.forEach((ln, lIdx) => {
+        commands.push(text(colEquip + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5 + lIdx * 4, 7.3), 7.3, ln, "0.06 0.09 0.16"));
+      });
+      techLines.forEach((ln, lIdx) => {
+        commands.push(text(colTech + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5 + lIdx * 4, 7), 7, ln, "0.25 0.30 0.38"));
+      });
+      commands.push(centerText(colMeas + mmToPt(15), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, normalizeText(item.dimensions, "—", 18), "0.25 0.30 0.38"));
+      commands.push(rightText(padX + contentWidth - mmToPt(3), yBaselineFromTopMm(cursorTopMm + 5, 7.5), 7.5, money(item.lineTotalCents), "0.06 0.09 0.16"));
+
+      cursorTopMm += rowH;
+    });
+
+    // 4. Structured Footer (Last Page Only)
+    if (isLastPage) {
+      const footTop = Math.max(cursorTopMm + 6, 215);
+      const leftW = mmToPt(108);
+      const rightX = padX + mmToPt(112);
+      const rightW = mmToPt(78);
+
+      // Left: CONDIÇÕES COMERCIAIS + Signature
+      commands.push(fillRect(padX, yFromTopMm(footTop, 56), leftW, mmToPt(56), "0.97 0.98 0.99"));
+      commands.push(strokeRect(padX, yFromTopMm(footTop, 56), leftW, mmToPt(56), "0.80 0.84 0.88"));
+      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(footTop + 6, 7.5), 7.5, "CONDICOES COMERCIAIS", "0.20 0.25 0.33"));
+      commands.push(strokeLine(padX + mmToPt(4), yFromTopMm(footTop + 8, 0), padX + leftW - mmToPt(4), yFromTopMm(footTop + 8, 0), "0.86 0.89 0.93"));
+
+      let condY = footTop + 13;
+      if (input.quote.paymentMethod) {
+        commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(condY, 7.2), 7.2, `Forma de Pagamento: ${normalizeText(input.quote.paymentMethod, "", 42)}`, "0.15 0.20 0.28"));
+        condY += 5.5;
+      }
+      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(condY, 7.2), 7.2, `Condicoes: ${normalizeText(input.quote.paymentTerms, "A combinar", 46)}`, "0.15 0.20 0.28"));
+      if (input.quote.notes) {
+        commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(condY + 5.5, 6.8), 6.8, `Obs: ${normalizeText(input.quote.notes, "", 54)}`, "0.35 0.40 0.48"));
+      }
+
+      commands.push(strokeLine(padX + mmToPt(5), yFromTopMm(footTop + 46, 0), padX + mmToPt(65), yFromTopMm(footTop + 46, 0), "0.25 0.30 0.38"));
+      commands.push(centerText(padX + mmToPt(35), yBaselineFromTopMm(footTop + 50, 6.8), 6.8, "Assinatura do Cliente", "0.25 0.30 0.38"));
+      commands.push(strokeLine(padX + mmToPt(72), yFromTopMm(footTop + 46, 0), padX + mmToPt(102), yFromTopMm(footTop + 46, 0), "0.25 0.30 0.38"));
+      commands.push(centerText(padX + mmToPt(87), yBaselineFromTopMm(footTop + 50, 6.8), 6.8, "Data: ___/___/_____", "0.25 0.30 0.38"));
+
+      // Right: Financial Summary + #181B20 TOTAL GERAL
+      commands.push(fillRect(rightX, yFromTopMm(footTop, 56), rightW, mmToPt(56), "0.97 0.98 0.99"));
+      commands.push(strokeRect(rightX, yFromTopMm(footTop, 56), rightW, mmToPt(56), "0.80 0.84 0.88"));
+      commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(footTop + 10, 7.5), 7.5, "Subtotal", "0.28 0.33 0.41"));
+      commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(footTop + 10, 7.5), 7.5, money(input.quote.subtotalCents), "0.06 0.09 0.16"));
+      commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(footTop + 18, 7.5), 7.5, "Frete", "0.28 0.33 0.41"));
+      commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(footTop + 18, 7.5), 7.5, money(input.quote.freightCents), "0.06 0.09 0.16"));
+      if (input.quote.discountCents > 0) {
+        commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(footTop + 26, 7.5), 7.5, "Desconto", "0.10 0.45 0.40"));
+        commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(footTop + 26, 7.5), 7.5, `-${money(input.quote.discountCents)}`, "0.10 0.45 0.40"));
+      }
+
+      const totalBarTop = footTop + 43;
+      commands.push(fillRect(rightX, yFromTopMm(totalBarTop, 13), rightW, mmToPt(13), "0.09 0.11 0.13"));
+      commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(totalBarTop + 8.5, 8.5), 8.5, "TOTAL GERAL:", "0.80 0.84 0.88"));
+      commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(totalBarTop + 8.5, 11.5), 11.5, money(input.quote.totalCents), "1 1 1"));
+    }
+
+    // 5. Bottom Footer (Every Page)
+    commands.push(strokeLine(padX, yFromTopMm(286, 0), padX + contentWidth, yFromTopMm(286, 0), "0.80 0.84 0.88"));
+    commands.push(text(padX, yBaselineFromTopMm(291, 7), 7, `${city}, ${formatLongBrDate(input.quote.issuedOn)} • Documento emitido via MegaDesk`, "0.40 0.45 0.53"));
+    commands.push(rightText(padX + contentWidth, yBaselineFromTopMm(291, 7), 7, `Pagina ${pageNumber} de ${totalPages}`, "0.40 0.45 0.53"));
+
+    return commands.join("\n");
+  });
+}
+
+function isAutomotiveQuote(input: QuotePdfInput): boolean {
   if (input.template?.niche === "automotive") return true;
   if (input.template?.name?.toLowerCase().includes("garage")) return true;
   if (input.template?.name?.toLowerCase().includes("oficina")) return true;
@@ -664,6 +943,11 @@ function automotiveQuotePages(input: QuotePdfInput): string[] {
 /** Produces a self-contained, immutable PDF snapshot without fetching external assets. */
 export function renderQuotePdf(input: QuotePdfInput): Buffer {
   assertInput(input);
+
+  if (isRentalEventsQuote(input)) {
+    const pages = rentalEventsQuotePages(input);
+    return buildPdf(pages, null);
+  }
 
   if (isAutomotiveQuote(input)) {
     const pages = automotiveQuotePages(input);

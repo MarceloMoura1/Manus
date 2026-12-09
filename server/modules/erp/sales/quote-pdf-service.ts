@@ -60,12 +60,18 @@ export class QuotePdfService {
     const company = await this.companySettings(identity.clientId);
 
     // Look for active quote template (by input.templatePublicId or default template for tenant)
-    let templateData: { name: string; niche?: string; backgroundBytes?: Buffer | null; hasBackground: boolean } | null = null;
+    let templateData: {
+      name: string;
+      niche?: string;
+      layoutConfig?: Record<string, unknown> | null;
+      backgroundBytes?: Buffer | null;
+      hasBackground: boolean;
+    } | null = null;
     try {
       const { getPool } = await import("../../../db");
       const pool = getPool();
       const [tplRows] = await pool.execute<any[]>(
-        `SELECT public_id, name, niche, background_image_url FROM megadesk_crm_quote_templates
+        `SELECT public_id, name, niche, layout_config, background_image_url FROM megadesk_crm_quote_templates
          WHERE client_id = ? ${input.templatePublicId ? "AND public_id = ?" : "ORDER BY is_default DESC, created_at DESC"} LIMIT 1`,
         input.templatePublicId ? [identity.clientId, input.templatePublicId] : [identity.clientId]
       );
@@ -84,6 +90,10 @@ export class QuotePdfService {
         templateData = {
           name: String(tplRows[0].name),
           niche: tplRows[0].niche ? String(tplRows[0].niche) : undefined,
+          layoutConfig:
+            typeof tplRows[0].layout_config === "string"
+              ? JSON.parse(tplRows[0].layout_config)
+              : (tplRows[0].layout_config ?? null),
           backgroundBytes,
           hasBackground: Boolean(backgroundBytes),
         };
@@ -94,6 +104,7 @@ export class QuotePdfService {
     }
 
     const bytes = renderQuotePdf({
+      clientId: identity.clientId,
       company: {
         name: company?.companyName ?? null,
         email: company?.primaryEmail ?? null,
@@ -107,16 +118,24 @@ export class QuotePdfService {
         issuedOn: quote.commercialDate,
         customerName: quote.customerName,
         customerPhone: (quote as any).customerPhone ?? null,
+        customerCpfCnpj: (quote as any).customerCpfCnpj ?? null,
+        customerCity: (quote as any).customerCity ?? null,
+        customerState: (quote as any).customerState ?? null,
         customerAddress: (quote as any).customerAddress ?? null,
         customerAddressNumber: (quote as any).customerAddressNumber ?? null,
         commercialStatus: quote.commercialStatus,
+        paymentMethod: quote.paymentMethod ?? null,
         paymentTerms: quote.paymentTerms,
         notes: quote.notes,
+        rentalStartDate: (quote as any).rentalStartDate ?? null,
+        rentalEndDate: (quote as any).rentalEndDate ?? null,
         documentCustomName: (quote as any).documentCustomName ?? null,
         serviceMetadata: (quote as any).serviceMetadata ?? null,
         items: quote.items.map(item => ({
           description: item.productName,
           sku: item.sku,
+          technicalSpecs: (item as any).technicalSpecs ?? null,
+          dimensions: (item as any).dimensions ?? null,
           quantity: item.quantity,
           unit: item.unit,
           unitPriceCents: item.unitPriceCents,

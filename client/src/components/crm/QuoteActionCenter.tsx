@@ -126,7 +126,7 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
   const [selectedTemplateId, setSelectedTemplateId] = React.useState<string>("");
   const [newTemplateModalOpen, setNewTemplateModalOpen] = React.useState(false);
   const [newTemplateName, setNewTemplateName] = React.useState("");
-  const [newTemplateNiche, setNewTemplateNiche] = React.useState<"automotive" | "services" | "general">("automotive");
+  const [newTemplateNiche, setNewTemplateNiche] = React.useState<"automotive" | "services" | "general" | "locacao_eventos">("automotive");
   const [newTemplateFileBase64, setNewTemplateFileBase64] = React.useState<string | null>(null);
   const [newTemplateMimeType, setNewTemplateMimeType] = React.useState<string | null>(null);
   const [newTemplateIsDefault, setNewTemplateIsDefault] = React.useState(false);
@@ -840,6 +840,7 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
                 <option value="automotive">Automotivo (Oficinas, Funilaria, Peças)</option>
                 <option value="services">Prestação de Serviços Gerais</option>
                 <option value="general">Comércio Geral / Venda Balcão</option>
+                <option value="locacao_eventos">Locação de Eventos / Equipamentos (JC Eventos)</option>
               </select>
             </div>
 

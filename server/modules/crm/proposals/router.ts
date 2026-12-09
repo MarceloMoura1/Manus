@@ -302,7 +302,7 @@ export const proposalsRouter = router({
     .input(
       z.object({
         name: z.string().trim().min(1).max(150),
-        niche: z.enum(["automotive", "services", "general"]).default("automotive"),
+        niche: z.enum(["automotive", "services", "general", "locacao_eventos"]).default("automotive"),
         backgroundImageUrl: z.string().trim().optional().nullable(),
         fileBase64: z.string().optional().nullable(),
         mimeType: z.string().optional().nullable(),

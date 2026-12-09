@@ -16,6 +16,8 @@ import { QuotePdfService } from "../../erp/sales/quote-pdf-service";
 import { SaleDocumentService } from "../../erp/sales/documents-service";
 import type { OperationalRole } from "../../erp/contracts";
 import { renderAutomotiveQuotePages } from "./quote-automotive-html";
+import { renderRentalEventsQuotePages } from "./quote-rental-html";
+import { isRentalEventsQuoteEnabled, RENTAL_EVENTS_DEFAULT_FISCAL } from "../../../../shared/rental-events";
 import { generateConversationPublicCode, withPublicCodeRetry } from "../../../conversation-public-code";
 
 export type Identity = {
@@ -28,7 +30,7 @@ export type Identity = {
 export type QuoteTemplateItem = {
   publicId: string;
   name: string;
-  niche: "automotive" | "services" | "general";
+  niche: "automotive" | "services" | "general" | "locacao_eventos";
   backgroundImageUrl: string | null;
   layoutConfig: Record<string, unknown> | null;
   isDefault: boolean;
@@ -38,7 +40,7 @@ export type QuoteTemplateItem = {
 
 export type CreateQuoteTemplateInput = {
   name: string;
-  niche?: "automotive" | "services" | "general";
+  niche?: "automotive" | "services" | "general" | "locacao_eventos";
   backgroundImageUrl?: string | null;
   fileBase64?: string | null;
   mimeType?: string | null;
@@ -356,6 +358,93 @@ export class QuoteTemplatesService {
     const serviceMeta = (quote as any).serviceMetadata as QuoteServiceMetadata | null;
     const defaultDocName = `Orçamento - ${quote.customerName} - ${formatDate(quote.commercialDate)}`;
     const documentCustomName = (quote as any).documentCustomName?.trim() || defaultDocName;
+
+    const tplLayout = String((template?.layoutConfig as any)?.layout || "").toLowerCase();
+    const isRentalEvents =
+      template?.niche === ("locacao_eventos" as any) ||
+      tplLayout === "locacao_eventos" ||
+      Boolean(
+        template?.name?.toLowerCase().includes("locação") ||
+          template?.name?.toLowerCase().includes("locacao")
+      ) ||
+      (isRentalEventsQuoteEnabled(identity.clientId) &&
+        !template?.backgroundImageUrl &&
+        template?.niche !== "automotive" &&
+        template?.niche !== "services");
+
+    if (isRentalEvents) {
+      let logoUrl: string | null = template?.backgroundImageUrl || (company as any)?.logoUrl || null;
+      if (template) {
+        try {
+          const fileBytes = await readQuoteTemplateFile(identity.clientId, template.publicId);
+          const mime = (template.layoutConfig as any)?.mimeType || "image/png";
+          logoUrl = `data:${mime};base64,${fileBytes.toString("base64")}`;
+        } catch {
+          // Use default JC Eventos monogram when no logo file is uploaded
+        }
+      }
+
+      const layoutCfg = (template?.layoutConfig || {}) as Record<string, unknown>;
+      const rentalPages = renderRentalEventsQuotePages({
+        company: {
+          brandTitle:
+            typeof layoutCfg.brandTitle === "string"
+              ? layoutCfg.brandTitle
+              : RENTAL_EVENTS_DEFAULT_FISCAL.brandTitle,
+          legalName:
+            typeof layoutCfg.legalName === "string"
+              ? layoutCfg.legalName
+              : RENTAL_EVENTS_DEFAULT_FISCAL.legalName,
+          cnpj:
+            typeof layoutCfg.cnpj === "string"
+              ? layoutCfg.cnpj
+              : RENTAL_EVENTS_DEFAULT_FISCAL.cnpj,
+          address:
+            typeof layoutCfg.address === "string"
+              ? layoutCfg.address
+              : RENTAL_EVENTS_DEFAULT_FISCAL.address,
+          city:
+            typeof layoutCfg.city === "string"
+              ? layoutCfg.city
+              : RENTAL_EVENTS_DEFAULT_FISCAL.city,
+          logoUrl,
+        },
+        quote: {
+          orderNumber: quote.orderNumber,
+          commercialDate: quote.commercialDate,
+          customerName: quote.customerName,
+          customerPhone: (quote as any).customerPhone || null,
+          customerCpfCnpj: (quote as any).customerCpfCnpj || null,
+          customerCity: (quote as any).customerCity || null,
+          customerState: (quote as any).customerState || null,
+          rentalStartDate: (quote as any).rentalStartDate || null,
+          rentalEndDate: (quote as any).rentalEndDate || null,
+          paymentMethod: quote.paymentMethod || null,
+          paymentTerms: quote.paymentTerms || null,
+          notes: quote.notes || null,
+          items: items.map(item => ({
+            productName: item.productName || (item as any).description,
+            technicalSpecs: (item as any).technicalSpecs || null,
+            dimensions: (item as any).dimensions || null,
+            quantity: item.quantity,
+            lineTotalCents: item.lineTotalCents,
+          })),
+          subtotalCents: quote.subtotalCents,
+          discountCents: quote.discountCents,
+          freightCents: quote.freightCents,
+          totalCents: quote.totalCents,
+        },
+      });
+
+      return {
+        pages: rentalPages,
+        totalPages: rentalPages.length,
+        documentCustomName,
+        templateName: template?.name || "Orçamento de Locação (JC Eventos)",
+        hasServiceMetadata: false,
+        itemsCount: items.length,
+      };
+    }
 
     const isAutomotive =
       template?.niche === "automotive" ||

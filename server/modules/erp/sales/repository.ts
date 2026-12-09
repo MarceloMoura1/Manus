@@ -90,6 +90,8 @@ type OrderRow = RowDataPacket & {
   current_stage: SaleStage | null;
   notes: string | null;
   expected_date: string | null;
+  rental_start_date?: string | null;
+  rental_end_date?: string | null;
   document_custom_name?: string | null;
   service_metadata?: unknown;
   shipping_address_snapshot: string | null;
@@ -132,6 +134,8 @@ type ItemRow = RowDataPacket & {
   product_public_id: string;
   product_name_snapshot: string;
   sku_snapshot: string;
+  technical_specs?: string | null;
+  dimensions?: string | null;
   quantity: string;
   unit_price_cents: number;
   discount_cents: number;
@@ -422,7 +426,8 @@ export class SaleRepository {
     const [rows] = await this.db().execute<RowDataPacket[]>(
       `SELECT i.public_id inventoryItemPublicId,p.public_id productPublicId,p.name,
               CASE WHEN i.kind='variant' THEN v.sku ELSE p.sku END sku,
-              p.unit,COALESCE(v.sale_price_cents,p.sale_price_cents) salePriceCents,
+              p.unit,p.technical_specs technicalSpecs,p.dimensions,
+              COALESCE(v.sale_price_cents,p.sale_price_cents) salePriceCents,
               COALESCE(b.quantity,'0.000') availableQuantity,i.kind,
               v.public_id variantPublicId,v.name variantName,pm.media_id mediaId,
               GROUP_CONCAT(CONCAT(t.name, ': ',av.name) ORDER BY t.name SEPARATOR ' · ') variantAttributes
@@ -447,6 +452,8 @@ export class SaleRepository {
         name: String(row.name),
         sku: String(row.sku),
         unit: String(row.unit),
+        technicalSpecs: row.technicalSpecs ? String(row.technicalSpecs) : null,
+        dimensions: row.dimensions ? String(row.dimensions) : null,
         availableQuantity: String(row.availableQuantity ?? "0.000"),
         kind: String(row.kind),
         variantPublicId: row.variantPublicId ? String(row.variantPublicId) : null,
@@ -701,7 +708,8 @@ export class SaleRepository {
   ) {
     const [orders] = await connection.execute<OrderRow[]>(
       `SELECT o.*, COALESCE(NULLIF(seller_u.name,''), o.seller_name_snapshot) AS seller_name_snapshot,
-              c.phone AS customer_phone, c.whatsapp AS customer_whatsapp
+              c.phone AS customer_phone, c.whatsapp AS customer_whatsapp,
+              c.cpf_cnpj AS customer_cpf_cnpj, c.city AS customer_city, c.state AS customer_state
        FROM erp_sale_orders o
        LEFT JOIN megadesk_domain_client_users seller_u
          ON seller_u.client_id = o.client_id AND seller_u.user_id = o.seller_user_id
@@ -823,6 +831,8 @@ export class SaleRepository {
           productName: entry.product_name_snapshot,
           variantName: entry.variant_attributes || entry.variant_name || null,
           sku: entry.sku_snapshot,
+          technicalSpecs: entry.technical_specs ?? null,
+          dimensions: entry.dimensions ?? null,
           unit: isService ? "serviço" : (entry.unit ?? "unit"),
           quantity: entry.quantity,
           unitPriceCents: Number(entry.unit_price_cents),
@@ -906,6 +916,8 @@ export class SaleRepository {
       sku: string;
       productPublicId: string;
       inventoryItemPublicId?: string | null;
+      technicalSpecs?: string | null;
+      dimensions?: string | null;
       quantity: string;
       unitPriceCents: number;
       discountCents: number;
@@ -914,7 +926,7 @@ export class SaleRepository {
     }> = [];
     for (const requested of input.items) {
       const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT id,public_id,name,sku,active,minimum_stock
+        `SELECT id,public_id,name,sku,active,minimum_stock,technical_specs,dimensions
          FROM erp_products WHERE client_id=? AND public_id=? LIMIT 1`,
         [clientId, requested.productPublicId]
       );
@@ -961,6 +973,8 @@ export class SaleRepository {
         name: variantLabel ? `${rows[0].name} · ${variantLabel}` : String(rows[0].name),
         sku: variant[0]?.sku ? String(variant[0].sku) : String(rows[0].sku),
         ...requested,
+        technicalSpecs: requested.technicalSpecs ?? (rows[0].technical_specs ? String(rows[0].technical_specs) : null),
+        dimensions: requested.dimensions ?? (rows[0].dimensions ? String(rows[0].dimensions) : null),
         lineTotalCents:
           lineTotalCents(requested.quantity, requested.unitPriceCents) - requested.discountCents,
         inventoryItemId: inventoryItem.id,
@@ -1217,9 +1231,9 @@ export class SaleRepository {
           `INSERT INTO erp_sale_orders
            (public_id,client_id,order_number,document_type,commercial_status,commercial_date,
             crm_client_id,customer_name_snapshot,seller_user_id,seller_name_snapshot,status,current_stage,
-            notes,payment_terms_snapshot,payment_method_snapshot,expected_date,document_custom_name,service_metadata,
+            notes,payment_terms_snapshot,payment_method_snapshot,expected_date,rental_start_date,rental_end_date,document_custom_name,service_metadata,
             shipping_address_snapshot,billing_address_snapshot,subtotal_cents,discount_cents,freight_cents,charges_cents,total_cents,created_by)
-           VALUES(?,?,?,?,?,?, ?,?,?,?,'draft','created', ?,?,?,?,?,?,?,?,0,0,0,0,0,?)`,
+           VALUES(?,?,?,?,?,?, ?,?,?,?,'draft','created', ?,?,?,?,?,?,?,?,?,?,0,0,0,0,0,?)`,
           [
             target,
             clientId,
@@ -1235,6 +1249,8 @@ export class SaleRepository {
             input.paymentTerms,
             input.paymentMethod,
             input.expectedDate,
+            input.rentalStartDate ?? null,
+            input.rentalEndDate ?? null,
             input.documentCustomName ?? null,
             input.serviceMetadata ? json(input.serviceMetadata) : null,
             json(shippingAddress),
@@ -1265,13 +1281,15 @@ export class SaleRepository {
         if (existingId) {
           await connection.execute(
             `UPDATE erp_sale_order_items SET product_id=?,inventory_item_id=?,product_name_snapshot=?,
-             sku_snapshot=?,quantity=?,unit_price_cents=?,discount_cents=?,line_total_cents=?
+             sku_snapshot=?,technical_specs=?,dimensions=?,quantity=?,unit_price_cents=?,discount_cents=?,line_total_cents=?
              WHERE sale_order_id=? AND id=?`,
             [
               product.id,
               product.inventoryItemId,
               product.name,
               product.sku,
+              product.technicalSpecs ?? null,
+              product.dimensions ?? null,
               product.quantity,
               product.unitPriceCents,
               product.discountCents,
@@ -1284,8 +1302,8 @@ export class SaleRepository {
         } else {
           const [created] = await connection.execute<ResultSetHeader>(
             `INSERT INTO erp_sale_order_items
-             (public_id,sale_order_id,product_id,inventory_item_id,product_name_snapshot,sku_snapshot,quantity,unit_price_cents,discount_cents,line_total_cents)
-             VALUES(?,?,?,?,?,?,?,?,?,?)`,
+             (public_id,sale_order_id,product_id,inventory_item_id,product_name_snapshot,sku_snapshot,technical_specs,dimensions,quantity,unit_price_cents,discount_cents,line_total_cents)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
             [
               randomUUID(),
               orderId,
@@ -1293,6 +1311,8 @@ export class SaleRepository {
               product.inventoryItemId,
               product.name,
               product.sku,
+              product.technicalSpecs ?? null,
+              product.dimensions ?? null,
               product.quantity,
               product.unitPriceCents,
               product.discountCents,
@@ -1312,7 +1332,7 @@ export class SaleRepository {
       await connection.execute(
         `UPDATE erp_sale_orders SET crm_client_id=?,customer_name_snapshot=?,seller_user_id=?,seller_name_snapshot=?,
          commercial_date=?,notes=?,payment_terms_snapshot=?,payment_method_snapshot=?,
-         expected_date=?,document_custom_name=COALESCE(?,document_custom_name),service_metadata=COALESCE(?,service_metadata),
+         expected_date=?,rental_start_date=?,rental_end_date=?,document_custom_name=COALESCE(?,document_custom_name),service_metadata=COALESCE(?,service_metadata),
          shipping_address_snapshot=?,billing_address_snapshot=?,subtotal_cents=?,discount_cents=?,
          freight_cents=?,charges_cents=?,total_cents=?
          WHERE client_id=? AND id=?`,
@@ -1326,6 +1346,8 @@ export class SaleRepository {
           input.paymentTerms,
           input.paymentMethod,
           input.expectedDate,
+          input.rentalStartDate ?? current?.rentalStartDate ?? null,
+          input.rentalEndDate ?? current?.rentalEndDate ?? null,
           input.documentCustomName ?? null,
           input.serviceMetadata ? json(input.serviceMetadata) : null,
           json(shippingAddress),
@@ -2296,10 +2318,15 @@ function publicOrder(row: OrderRow) {
     cancelled: row.status === "cancelled",
     notes: row.notes,
     expectedDate: row.expected_date ? dateOnly(row.expected_date) : null,
+    rentalStartDate: row.rental_start_date ? String(row.rental_start_date) : null,
+    rentalEndDate: row.rental_end_date ? String(row.rental_end_date) : null,
     documentCustomName: typeof row.document_custom_name === "string" && row.document_custom_name.trim() !== "" ? row.document_custom_name.trim() : null,
     serviceMetadata: typeof row.service_metadata === "string" ? parseJson(row.service_metadata) : (row.service_metadata && typeof row.service_metadata === "object" ? row.service_metadata : null),
     customerPhone: (row as any).customer_whatsapp || (row as any).customer_phone || null,
     crmClientPhone: (row as any).customer_whatsapp || (row as any).customer_phone || null,
+    customerCpfCnpj: (row as any).customer_cpf_cnpj ?? null,
+    customerCity: (row as any).customer_city ?? null,
+    customerState: (row as any).customer_state ?? null,
     shippingAddress: parseJson<AddressSnapshot>(row.shipping_address_snapshot),
     billingAddress: parseJson<AddressSnapshot>(row.billing_address_snapshot),
     subtotalCents: Number(row.subtotal_cents),

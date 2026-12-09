@@ -18,6 +18,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { sanitizeErrorMessage as baseSanitizeErrorMessage } from "./ProductDetailPanel";
+import { isRentalEventsQuoteEnabled } from "@shared/rental-events";
 
 export function sanitizeErrorMessage(message?: string | null): string {
   if (!message) return "Ocorreu um erro ao processar a requisição.";
@@ -52,6 +53,8 @@ export type ProductForm = {
   sale: string;
   minimumStock: string;
   description: string;
+  technicalSpecs: string;
+  dimensions: string;
 };
 
 export const emptyProduct: ProductForm = {
@@ -66,6 +69,8 @@ export const emptyProduct: ProductForm = {
   sale: "0,00",
   minimumStock: "0",
   description: "",
+  technicalSpecs: "",
+  dimensions: "",
 };
 
 export const cents = (value: string): number => {
@@ -90,6 +95,8 @@ export function prepareProductCommand(form: ProductForm) {
     sku: form.sku,
     barcode: form.barcode.trim() || undefined,
     description: form.description.trim() || undefined,
+    technicalSpecs: form.technicalSpecs.trim() || undefined,
+    dimensions: form.dimensions.trim() || undefined,
     category: form.category.trim() || undefined,
     categoryPublicId: form.categoryPublicId ? form.categoryPublicId : null,
     brandPublicId: form.brandPublicId ? form.brandPublicId : null,
@@ -132,6 +139,7 @@ export type ProductFormDialogViewProps = {
   brandsError?: string | null;
   onOpenNewCategory?: () => void;
   onOpenNewBrand?: () => void;
+  showRentalFields?: boolean;
 };
 
 function FormField({
@@ -186,6 +194,7 @@ export type ProductFormContentProps = {
   brandsError?: string | null;
   onOpenNewCategory?: () => void;
   onOpenNewBrand?: () => void;
+  showRentalFields?: boolean;
 };
 
 export function ProductFormContent({
@@ -207,6 +216,7 @@ export function ProductFormContent({
   brandsError,
   onOpenNewCategory,
   onOpenNewBrand,
+  showRentalFields = false,
 }: ProductFormContentProps) {
   const hasLegacyCategory = Boolean(form.category && !form.categoryPublicId);
 
@@ -619,6 +629,38 @@ export function ProductFormContent({
                 onChange={e => setForm({ ...form, description: e.target.value })}
               />
             </div>
+
+            {showRentalFields && (
+              <>
+                <div className="sm:col-span-2">
+                  <label htmlFor="product-technical-specs-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Informação Técnica (Locação / Eventos)
+                  </label>
+                  <textarea
+                    id="product-technical-specs-input"
+                    data-testid="product-technical-specs-input"
+                    rows={2}
+                    className="mt-1.5 w-full resize-y rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    placeholder="Ex: Estrutura em aço galvanizado, lona antichamas branca..."
+                    value={form.technicalSpecs}
+                    onChange={e => setForm({ ...form, technicalSpecs: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="product-dimensions-input" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Medidas
+                  </label>
+                  <Input
+                    id="product-dimensions-input"
+                    data-testid="product-dimensions-input"
+                    className="mt-1.5 h-10 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    placeholder="Ex: 5m x 5m x 3m"
+                    value={form.dimensions}
+                    onChange={e => setForm({ ...form, dimensions: e.target.value })}
+                  />
+                </div>
+              </>
+            )}
           </div>
         </section>
 
@@ -678,6 +720,7 @@ export function ProductFormDialogView({
   brandsError,
   onOpenNewCategory,
   onOpenNewBrand,
+  showRentalFields,
 }: ProductFormDialogViewProps) {
   if (!form) return null;
 
@@ -719,6 +762,7 @@ export function ProductFormDialogView({
           brandsError={brandsError}
           onOpenNewCategory={onOpenNewCategory}
           onOpenNewBrand={onOpenNewBrand}
+          showRentalFields={showRentalFields}
         />
       </DialogContent>
     </Dialog>
@@ -981,6 +1025,9 @@ export function ProductFormDialog({
   const [categoryModalOpen, setCategoryModalOpen] = React.useState(false);
   const [brandModalOpen, setBrandModalOpen] = React.useState(false);
 
+  const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000, enabled: open });
+  const showRentalFields = isRentalEventsQuoteEnabled((meQuery.data as any)?.clientId);
+
   const categoriesQuery = trpc.erp.categories.list.useQuery(
     { pageSize: 100 },
     { staleTime: 30_000, enabled: open && !categoriesOverride }
@@ -1024,6 +1071,7 @@ export function ProductFormDialog({
         brandsError={brandsError}
         onOpenNewCategory={() => setCategoryModalOpen(true)}
         onOpenNewBrand={() => setBrandModalOpen(true)}
+        showRentalFields={showRentalFields}
       />
       <CategoryCreateModal
         open={categoryModalOpen}

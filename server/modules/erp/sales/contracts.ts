@@ -80,6 +80,8 @@ const item = z.object({
   quantity,
   unitPriceCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   discountCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
+  technicalSpecs: z.string().trim().max(4_000).nullish(),
+  dimensions: z.string().trim().max(120).nullish(),
 });
 
 export const saleDraftInput = z
@@ -94,6 +96,8 @@ export const saleDraftInput = z
     paymentTerms: z.string().trim().max(500).optional().transform(value => value || null),
     paymentMethod: z.string().trim().max(80).optional().transform(value => value || null),
     expectedDate: z.string().date().optional().transform(value => value || null),
+    rentalStartDate: z.string().trim().max(32).nullish(),
+    rentalEndDate: z.string().trim().max(32).nullish(),
     documentCustomName: z.string().trim().max(255).nullish().transform(value => value || null),
     serviceMetadata: z.record(z.string(), z.unknown()).nullish().transform(value => value ?? null),
     shippingAddress: saleAddressSchema.nullish().transform(value => value ?? null),

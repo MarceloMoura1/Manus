@@ -1928,6 +1928,8 @@ export const erpProducts = mysqlTable(
     sku: varchar({ length: 80 }).notNull(),
     barcode: varchar({ length: 80 }),
     description: text(),
+    technicalSpecs: text("technical_specs"),
+    dimensions: varchar("dimensions", { length: 120 }),
     category: varchar({ length: 120 }),
     categoryId: bigint("category_id", { mode: "number" }),
     brandId: bigint("brand_id", { mode: "number" }),
@@ -3060,6 +3062,8 @@ export const erpPurchaseOrderItems = mysqlTable(
       length: 180,
     }).notNull(),
     skuSnapshot: varchar("sku_snapshot", { length: 80 }).notNull(),
+    technicalSpecs: text("technical_specs"),
+    dimensions: varchar("dimensions", { length: 120 }),
     quantity: decimal({ precision: 18, scale: 3 }).notNull(),
     unitCostCents: bigint("unit_cost_cents", { mode: "number" }).notNull(),
     discountCents: bigint("discount_cents", { mode: "number" })
@@ -3507,6 +3511,8 @@ export const erpSaleOrders = mysqlTable(
     }),
     notes: text(),
     expectedDate: date("expected_date", { mode: "string" }),
+    rentalStartDate: varchar("rental_start_date", { length: 32 }),
+    rentalEndDate: varchar("rental_end_date", { length: 32 }),
     documentCustomName: varchar("document_custom_name", { length: 255 }),
     serviceMetadata: json("service_metadata"),
     subtotalCents: bigint("subtotal_cents", { mode: "number" })
@@ -3601,6 +3607,8 @@ export const erpSaleOrderItems = mysqlTable(
       length: 180,
     }).notNull(),
     skuSnapshot: varchar("sku_snapshot", { length: 80 }).notNull(),
+    technicalSpecs: text("technical_specs"),
+    dimensions: varchar("dimensions", { length: 120 }),
     quantity: decimal({ precision: 18, scale: 3 }).notNull(),
     unitPriceCents: bigint("unit_price_cents", { mode: "number" }).notNull(),
     discountCents: bigint("discount_cents", { mode: "number" })

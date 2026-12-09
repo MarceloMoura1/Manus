@@ -3,7 +3,8 @@ import { getPool } from "../../db";
 
 export type ProductRow = RowDataPacket & {
   id: number; public_id: string; client_id: string; name: string; sku: string; barcode: string | null;
-  description: string | null; category: string | null; category_id: number | null;
+  description: string | null; technical_specs?: string | null; dimensions?: string | null;
+  category: string | null; category_id: number | null;
   category_public_id?: string | null; category_name?: string | null; category_slug?: string | null;
   brand_id: number | null; brand_public_id?: string | null; brand_name?: string | null; brand_slug?: string | null;
   unit: "unit" | "kg" | "liter" | "meter";
@@ -93,6 +94,8 @@ export class ErpRepository {
       sku: string;
       barcode: string | null;
       description: string | null;
+      technicalSpecs?: string | null;
+      dimensions?: string | null;
       category: string | null;
       categoryId: number | null;
       brandId: number | null;
@@ -105,7 +108,7 @@ export class ErpRepository {
   ) {
     if (connection) {
       const [result] = await connection.execute<ResultSetHeader>(
-        "INSERT INTO erp_products (public_id,client_id,name,sku,barcode,description,category,category_id,brand_id,unit,cost_price_cents,sale_price_cents,minimum_stock,active,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
+        "INSERT INTO erp_products (public_id,client_id,name,sku,barcode,description,technical_specs,dimensions,category,category_id,brand_id,unit,cost_price_cents,sale_price_cents,minimum_stock,active,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
         [
           publicId,
           clientId,
@@ -113,6 +116,8 @@ export class ErpRepository {
           input.sku,
           input.barcode,
           input.description,
+          input.technicalSpecs ?? null,
+          input.dimensions ?? null,
           input.category,
           input.categoryId,
           input.brandId,
@@ -134,7 +139,7 @@ export class ErpRepository {
     try {
       await conn.beginTransaction();
       const [result] = await conn.execute<ResultSetHeader>(
-        "INSERT INTO erp_products (public_id,client_id,name,sku,barcode,description,category,category_id,brand_id,unit,cost_price_cents,sale_price_cents,minimum_stock,active,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
+        "INSERT INTO erp_products (public_id,client_id,name,sku,barcode,description,technical_specs,dimensions,category,category_id,brand_id,unit,cost_price_cents,sale_price_cents,minimum_stock,active,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
         [
           publicId,
           clientId,
@@ -142,6 +147,8 @@ export class ErpRepository {
           input.sku,
           input.barcode,
           input.description,
+          input.technicalSpecs ?? null,
+          input.dimensions ?? null,
           input.category,
           input.categoryId,
           input.brandId,
@@ -175,6 +182,8 @@ export class ErpRepository {
       sku: string;
       barcode: string | null;
       description: string | null;
+      technicalSpecs?: string | null;
+      dimensions?: string | null;
       category: string | null;
       categoryId: number | null;
       brandId: number | null;
@@ -186,12 +195,14 @@ export class ErpRepository {
     connection: Pool | PoolConnection = this.database()
   ) {
     const [result] = await connection.execute<ResultSetHeader>(
-      "UPDATE erp_products SET name=?,sku=?,barcode=?,description=?,category=?,category_id=?,brand_id=?,unit=?,cost_price_cents=?,sale_price_cents=?,minimum_stock=?,updated_by=? WHERE client_id=? AND public_id=? AND active <> -1",
+      "UPDATE erp_products SET name=?,sku=?,barcode=?,description=?,technical_specs=?,dimensions=?,category=?,category_id=?,brand_id=?,unit=?,cost_price_cents=?,sale_price_cents=?,minimum_stock=?,updated_by=? WHERE client_id=? AND public_id=? AND active <> -1",
       [
         input.name,
         input.sku,
         input.barcode,
         input.description,
+        input.technicalSpecs ?? null,
+        input.dimensions ?? null,
         input.category,
         input.categoryId,
         input.brandId,

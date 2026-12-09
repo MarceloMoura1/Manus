@@ -69,6 +69,7 @@ import { ErpPageHeader } from "@/components/erp/ErpPageHeader";
 import { MoneyInput } from "@/components/erp/MoneyInput";
 import { useDebounce } from "@/hooks/useDebounce";
 import { ENABLE_VEHICLE_QUOTE_FIELDS } from "@shared/tenant-modules";
+import { isRentalEventsQuoteEnabled } from "@shared/rental-events";
 import {
   Dialog,
   DialogContent,
@@ -2347,6 +2348,8 @@ function SaleFormDialog({
   const dedupedSellers = React.useMemo(() => {
     return Array.from(new Map(sellers.map(s => [s.publicId || s.name, s])).values());
   }, [sellers]);
+  const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000 });
+  const rentalEventsEnabled = isRentalEventsQuoteEnabled((meQuery.data as any)?.clientId);
   const resolveServiceMutation = trpc.erp.services.resolveForSale.useMutation();
   const [resolvingServiceId, setResolvingServiceId] = React.useState<number | null>(null);
   const totals = calculateSalesFormTotals(form);
@@ -2369,6 +2372,8 @@ function SaleFormDialog({
       variantName: product.variantAttributes || product.variantName,
       sku: product.sku,
       unit: product.unit,
+      technicalSpecs: (product as any).technicalSpecs ?? null,
+      dimensions: (product as any).dimensions ?? null,
       imagePath: product.canonicalImage?.thumbnailPath,
       availableQuantity: product.availableQuantity,
       quantity: "1.000",
@@ -2684,6 +2689,37 @@ function SaleFormDialog({
                   </div>
                   {form.documentType === "quote" && (
                     <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-800/40">
+                      {rentalEventsEnabled && (
+                        <div className="mb-4 rounded-xl border border-slate-300/90 bg-white p-3.5 dark:border-slate-700 dark:bg-slate-900/70">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                            Dados da Locação (JC Eventos)
+                          </p>
+                          <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Data prevista para locação
+                              <Input
+                                className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                                type="date"
+                                value={form.rentalStartDate ?? ""}
+                                onChange={e =>
+                                  setForm(c => (c ? { ...c, rentalStartDate: e.target.value } : c))
+                                }
+                              />
+                            </label>
+                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                              Data de retirada dos equipamentos
+                              <Input
+                                className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                                type="date"
+                                value={form.rentalEndDate ?? ""}
+                                onChange={e =>
+                                  setForm(c => (c ? { ...c, rentalEndDate: e.target.value } : c))
+                                }
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
                       {ENABLE_VEHICLE_QUOTE_FIELDS && (
                         <>
                           <p className="text-xs font-semibold text-blue-700 dark:text-blue-400">Nicho Automotivo & Serviços</p>
