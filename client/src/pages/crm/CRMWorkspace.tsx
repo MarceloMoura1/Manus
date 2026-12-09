@@ -140,7 +140,7 @@ export function CRMWorkspace({
 
     case "prospecting":
       content = isEnabled("crm.leads") ? (
-        <ProspectingPage onNavigate={onNavigate} />
+        <ProspectingPage onNavigate={onNavigate} onClientNavigate={onClientNavigate} />
       ) : denied;
       break;
 

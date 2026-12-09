@@ -1,13 +1,16 @@
 import { router, megadeskProcedure } from "../../../_core/trpc";
 import { requireCrmLeadAccess } from "../../../crm-access";
 import {
+  clearFinishedQueueInputSchema,
   deleteSavedSearchInputSchema,
   enqueueOutreachInputSchema,
   getSavedSearchInputSchema,
+  listQueueInputSchema,
   prepareDirectOutreachInputSchema,
   prospectingAiProfileSchema,
   prospectingImportInputSchema,
   prospectingSearchInputSchema,
+  queueItemIdInputSchema,
   suggestSynonymsInputSchema,
   validateWhatsappInputSchema,
 } from "./contracts";
@@ -102,10 +105,50 @@ export const prospectingRouter = router({
     return service.getProspectingQueueStatus(tenantId);
   }),
 
+  listQueue: megadeskProcedure
+    .input(listQueueInputSchema)
+    .query(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.listProspectingQueue(tenantId, input);
+    }),
+
+  cancelQueueItem: megadeskProcedure
+    .input(queueItemIdInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.cancelProspectingQueueItem(tenantId, input.queueId);
+    }),
+
   cancelPendingQueue: megadeskProcedure.mutation(async ({ ctx }) => {
     const tenantId = requireCrmLeadAccess(ctx);
     return service.cancelPendingProspectingQueue(tenantId);
   }),
+
+  cancelAllPendingQueue: megadeskProcedure.mutation(async ({ ctx }) => {
+    const tenantId = requireCrmLeadAccess(ctx);
+    return service.cancelPendingProspectingQueue(tenantId);
+  }),
+
+  retryFailedQueueItem: megadeskProcedure
+    .input(queueItemIdInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.retryFailedProspectingQueueItem(tenantId, input.queueId);
+    }),
+
+  clearFinishedQueue: megadeskProcedure
+    .input(clearFinishedQueueInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.clearFinishedProspectingQueue(tenantId, input.scope);
+    }),
+
+  removeQueueItem: megadeskProcedure
+    .input(queueItemIdInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.removeProspectingQueueItem(tenantId, input.queueId);
+    }),
 
   getAiProfile: megadeskProcedure.query(async ({ ctx }) => {
     const tenantId = requireCrmLeadAccess(ctx);

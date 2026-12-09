@@ -14,10 +14,15 @@ import {
 } from "./prospecting-queue-worker";
 import type {
   EnqueueOutreachInput,
+  ListQueueInput,
   PrepareDirectOutreachInput,
   ProspectingAiProfileInput,
   ProspectingAiProfileView,
   ProspectingImportInput,
+  ProspectingQueueCounts,
+  ProspectingQueueItemView,
+  ProspectingQueueListResult,
+  ProspectingQueueTab,
   ProspectingSearchInput,
   ProspectingSearchResult,
   ProspectingStopReason,
@@ -2166,5 +2171,343 @@ export async function cancelPendingProspectingQueue(
   return {
     cancelledCount: Number(result?.affectedRows ?? 0),
   };
+}
+
+const QUEUE_IS_QUALIFIED_SQL = `(
+  l.crm_client_id IS NOT NULL AND (
+    LOWER(COALESCE(l.tags, '')) LIKE '%etapa:qualificado%'
+    OR EXISTS (
+      SELECT 1 FROM megadesk_crm_opportunities o_q
+      WHERE o_q.client_id = q.client_id
+        AND o_q.crm_client_id = q.lead_id
+        AND o_q.status = 'open'
+    )
+  )
+)`;
+
+const QUEUE_IS_DISMISSED_SQL = `(
+  l.crm_client_id IS NOT NULL AND (
+    l.status IN ('inativo', 'cancelado')
+    OR LOWER(COALESCE(l.tags, '')) LIKE '%sem_demanda_atual%'
+    OR LOWER(COALESCE(l.tags, '')) LIKE '%etapa:descartado%'
+  )
+)`;
+
+export async function listProspectingQueue(
+  clientId: string,
+  input?: ListQueueInput
+): Promise<ProspectingQueueListResult> {
+  const pool = getPool();
+  const page = Math.max(1, input?.page ?? 1);
+  const pageSize = Math.min(100, Math.max(1, input?.pageSize ?? 25));
+  const search = input?.search?.trim() ?? "";
+
+  const baseWhere: string[] = ["q.client_id = ?"];
+  const baseParams: unknown[] = [clientId];
+
+  if (search) {
+    const like = `%${search}%`;
+    const digits = search.replace(/\D/g, "");
+    if (digits.length >= 3) {
+      baseWhere.push(
+        "(q.company_name LIKE ? OR q.phone LIKE ? OR q.phone LIKE ? OR q.message_text LIKE ?)"
+      );
+      baseParams.push(like, like, `%${digits}%`, like);
+    } else {
+      baseWhere.push("(q.company_name LIKE ? OR q.phone LIKE ? OR q.message_text LIKE ?)");
+      baseParams.push(like, like, like);
+    }
+  }
+
+  const baseWhereSql = baseWhere.join(" AND ");
+
+  const [countRows] = (await pool.query(
+    `SELECT
+       COUNT(*) AS totalAll,
+       COALESCE(SUM(CASE WHEN q.status = 'pending' THEN 1 ELSE 0 END), 0) AS totalScheduled,
+       COALESCE(SUM(CASE WHEN q.status = 'sent' AND (${QUEUE_IS_QUALIFIED_SQL} OR ${QUEUE_IS_DISMISSED_SQL}) THEN 1 ELSE 0 END), 0) AS totalCompleted,
+       COALESCE(SUM(CASE WHEN q.status = 'sent' AND NOT (${QUEUE_IS_QUALIFIED_SQL} OR ${QUEUE_IS_DISMISSED_SQL}) THEN 1 ELSE 0 END), 0) AS totalSent,
+       COALESCE(SUM(CASE WHEN q.status IN ('failed', 'cancelled', 'skipped') THEN 1 ELSE 0 END), 0) AS totalFailed
+     FROM megadesk_crm_prospecting_queue q
+     LEFT JOIN megadesk_crm_clients l
+       ON l.client_id = q.client_id AND l.crm_client_id = q.lead_id
+     WHERE ${baseWhereSql}`,
+    baseParams
+  )) as [
+    Array<{
+      totalAll: number;
+      totalScheduled: number;
+      totalCompleted: number;
+      totalSent: number;
+      totalFailed: number;
+    }>,
+    unknown,
+  ];
+
+  const c = countRows?.[0];
+  const counts: ProspectingQueueCounts = {
+    scheduled: Number(c?.totalScheduled ?? 0),
+    sent: Number(c?.totalSent ?? 0),
+    completed: Number(c?.totalCompleted ?? 0),
+    failed: Number(c?.totalFailed ?? 0),
+    all: Number(c?.totalAll ?? 0),
+  };
+
+  const activeTab: ProspectingQueueTab =
+    input?.tab ?? (counts.scheduled > 0 ? "scheduled" : "all");
+
+  let tabCondition = "1 = 1";
+  let orderBySql =
+    "CASE WHEN q.status = 'pending' THEN 0 ELSE 1 END, COALESCE(q.scheduled_for, q.created_at) DESC";
+
+  if (activeTab === "scheduled") {
+    tabCondition = "q.status = 'pending'";
+    orderBySql = "q.scheduled_for ASC, q.created_at ASC";
+  } else if (activeTab === "sent") {
+    tabCondition = `q.status = 'sent' AND NOT (${QUEUE_IS_QUALIFIED_SQL} OR ${QUEUE_IS_DISMISSED_SQL})`;
+    orderBySql = "q.sent_at DESC, q.created_at DESC";
+  } else if (activeTab === "completed") {
+    tabCondition = `q.status = 'sent' AND (${QUEUE_IS_QUALIFIED_SQL} OR ${QUEUE_IS_DISMISSED_SQL})`;
+    orderBySql = "COALESCE(l.updated_at, q.sent_at, q.created_at) DESC";
+  } else if (activeTab === "failed") {
+    tabCondition = "q.status IN ('failed', 'cancelled', 'skipped')";
+    orderBySql = "q.created_at DESC";
+  }
+
+  const totalCount =
+    activeTab === "scheduled"
+      ? counts.scheduled
+      : activeTab === "sent"
+        ? counts.sent
+        : activeTab === "completed"
+          ? counts.completed
+          : activeTab === "failed"
+            ? counts.failed
+            : counts.all;
+
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const offset = (safePage - 1) * pageSize;
+
+  const [rows] = (await pool.query(
+    `SELECT
+       q.id,
+       q.lead_id AS leadId,
+       q.company_name AS companyName,
+       q.phone,
+       q.message_text AS messageText,
+       q.status,
+       q.scheduled_for AS scheduledFor,
+       q.sent_at AS sentAt,
+       q.window_start AS windowStart,
+       q.window_end AS windowEnd,
+       q.error_message AS errorMessage,
+       (SELECT MIN(m.timestamp)
+        FROM megadesk_domain_conversations_messages m
+        JOIN megadesk_domain_conversations conv
+          ON conv.client_id = m.client_id AND conv.conversation_id = m.conversation_id
+        WHERE conv.client_id = q.client_id
+          AND conv.crm_client_id = q.lead_id
+          AND m.direction = 'inbound'
+          AND (q.sent_at IS NULL OR m.timestamp >= q.sent_at)) AS repliedAt,
+       (SELECT conv2.conversation_id
+        FROM megadesk_domain_conversations conv2
+        WHERE conv2.client_id = q.client_id AND conv2.crm_client_id = q.lead_id
+        ORDER BY conv2.updated_at DESC
+        LIMIT 1) AS conversationId,
+       (SELECT o3.public_id
+        FROM megadesk_crm_opportunities o3
+        WHERE o3.client_id = q.client_id AND o3.crm_client_id = q.lead_id
+        ORDER BY o3.created_at DESC
+        LIMIT 1) AS opportunityId,
+       CASE WHEN ${QUEUE_IS_QUALIFIED_SQL} THEN 1 ELSE 0 END AS isQualified,
+       CASE WHEN ${QUEUE_IS_DISMISSED_SQL} THEN 1 ELSE 0 END AS isDismissed
+     FROM megadesk_crm_prospecting_queue q
+     LEFT JOIN megadesk_crm_clients l
+       ON l.client_id = q.client_id AND l.crm_client_id = q.lead_id
+     WHERE ${baseWhereSql} AND (${tabCondition})
+     ORDER BY ${orderBySql}
+     LIMIT ${Number(pageSize)} OFFSET ${Number(offset)}`,
+    baseParams
+  )) as [
+    Array<{
+      id: string;
+      leadId: string;
+      companyName: string;
+      phone: string;
+      messageText: string;
+      status: string;
+      scheduledFor: string;
+      sentAt: string | null;
+      windowStart: string | null;
+      windowEnd: string | null;
+      errorMessage: string | null;
+      repliedAt: string | null;
+      conversationId: string | null;
+      opportunityId: string | null;
+      isQualified: number;
+      isDismissed: number;
+    }>,
+    unknown,
+  ];
+
+  const items: ProspectingQueueItemView[] = (rows || []).map((row) => {
+    let effectiveStatus: ProspectingQueueItemView["effectiveStatus"] = "pending";
+    if (row.status === "pending") {
+      effectiveStatus = "pending";
+    } else if (row.status === "sent") {
+      if (Number(row.isQualified)) effectiveStatus = "qualified";
+      else if (Number(row.isDismissed)) effectiveStatus = "dismissed";
+      else if (row.repliedAt) effectiveStatus = "replied";
+      else effectiveStatus = "sent";
+    } else if (row.status === "failed") {
+      effectiveStatus = "failed";
+    } else if (row.status === "cancelled") {
+      effectiveStatus = "cancelled";
+    } else {
+      effectiveStatus = "skipped";
+    }
+
+    return {
+      id: row.id,
+      leadId: row.leadId,
+      companyName: row.companyName,
+      phone: row.phone,
+      messageText: row.messageText || "",
+      status: row.status,
+      effectiveStatus,
+      scheduledFor: row.scheduledFor,
+      sentAt: row.sentAt ?? null,
+      repliedAt: row.repliedAt ?? null,
+      windowStart: row.windowStart || "08:30",
+      windowEnd: row.windowEnd || "18:30",
+      errorMessage: row.errorMessage ?? null,
+      conversationId: row.conversationId ?? null,
+      opportunityId: row.opportunityId ?? null,
+    };
+  });
+
+  return {
+    items,
+    totalCount,
+    page: safePage,
+    pageSize,
+    totalPages,
+    activeTab,
+    counts,
+  };
+}
+
+export async function cancelProspectingQueueItem(
+  clientId: string,
+  queueId: string
+): Promise<{ cancelled: boolean }> {
+  const pool = getPool();
+  const [result] = (await pool.execute(
+    `UPDATE megadesk_crm_prospecting_queue
+     SET status = 'cancelled'
+     WHERE client_id = ? AND id = ? AND status = 'pending'`,
+    [clientId, queueId]
+  )) as [{ affectedRows?: number }, unknown];
+
+  return { cancelled: Number(result?.affectedRows ?? 0) > 0 };
+}
+
+export async function retryFailedProspectingQueueItem(
+  clientId: string,
+  queueId: string
+): Promise<{ requeued: boolean; scheduledFor: string }> {
+  const pool = getPool();
+  const [rows] = (await pool.execute(
+    `SELECT id, status, window_start AS windowStart, window_end AS windowEnd,
+            allow_saturday_morning AS allowSaturdayMorning, daily_limit AS dailyLimit
+     FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ? AND id = ?
+     LIMIT 1`,
+    [clientId, queueId]
+  )) as [
+    Array<{
+      id: string;
+      status: string;
+      windowStart: string | null;
+      windowEnd: string | null;
+      allowSaturdayMorning: number | null;
+      dailyLimit: number | null;
+    }>,
+    unknown,
+  ];
+
+  const row = rows?.[0];
+  if (!row) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Item da fila não encontrado." });
+  }
+  if (!["failed", "cancelled", "skipped"].includes(row.status)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Apenas itens com falha, cancelados ou pulados podem ser reenviados.",
+    });
+  }
+
+  const [nextDate] = computeStaggeredScheduleDates({
+    count: 1,
+    startAt: new Date(),
+    sentTodayCount: 0,
+    minDelaySeconds: 60,
+    maxDelaySeconds: 150,
+    windowStart: row.windowStart || "08:30",
+    windowEnd: row.windowEnd || "18:30",
+    allowSaturdayMorning: Boolean(row.allowSaturdayMorning),
+    dailyLimit: Number(row.dailyLimit || 40),
+    cadenceMode: "moderate",
+  });
+  const scheduledFor = toMysqlTimestamp(nextDate);
+
+  const [updateRes] = (await pool.execute(
+    `UPDATE megadesk_crm_prospecting_queue
+     SET status = 'pending',
+         scheduled_for = ?,
+         sent_at = NULL,
+         error_message = NULL
+     WHERE client_id = ? AND id = ?`,
+    [scheduledFor, clientId, queueId]
+  )) as [{ affectedRows?: number }, unknown];
+
+  return {
+    requeued: Number(updateRes?.affectedRows ?? 0) > 0,
+    scheduledFor,
+  };
+}
+
+export async function clearFinishedProspectingQueue(
+  clientId: string,
+  scope: "failed_and_cancelled" | "all_finished"
+): Promise<{ deletedCount: number }> {
+  const pool = getPool();
+  const statusFilter =
+    scope === "failed_and_cancelled"
+      ? "status IN ('failed', 'cancelled', 'skipped')"
+      : "status <> 'pending'";
+
+  const [result] = (await pool.execute(
+    `DELETE FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ? AND ${statusFilter}`,
+    [clientId]
+  )) as [{ affectedRows?: number }, unknown];
+
+  return { deletedCount: Number(result?.affectedRows ?? 0) };
+}
+
+export async function removeProspectingQueueItem(
+  clientId: string,
+  queueId: string
+): Promise<{ deleted: boolean }> {
+  const pool = getPool();
+  const [result] = (await pool.execute(
+    `DELETE FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ? AND id = ? AND status <> 'pending'`,
+    [clientId, queueId]
+  )) as [{ affectedRows?: number }, unknown];
+
+  return { deleted: Number(result?.affectedRows ?? 0) > 0 };
 }
 

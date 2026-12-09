@@ -12,7 +12,10 @@ import {
 } from "./prospecting-queue-worker";
 import {
   cancelPendingProspectingQueue,
+  clearFinishedProspectingQueue,
   getProspectingQueueStatus,
+  listProspectingQueue,
+  retryFailedProspectingQueueItem,
 } from "./service";
 
 describe("Phase 2 — Evolution WhatsApp Number Validation", () => {
@@ -305,5 +308,118 @@ describe("Fix origin column — prospeccao_b2b conversation creation & dispatch"
       /UPDATE megadesk_crm_clients/i.test(q.sql)
     );
     expect(leadTagUpdate?.values?.[0]).toContain("etapa:em_qualificacao");
+  });
+
+  it("paginates listProspectingQueue and returns counts by status tab", async () => {
+    const dbMod = await import("../../../db");
+    const queryMock = vi
+      .fn()
+      .mockResolvedValueOnce([
+        [
+          {
+            totalAll: 45,
+            totalScheduled: 20,
+            totalSent: 15,
+            totalCompleted: 6,
+            totalFailed: 4,
+          },
+        ],
+      ])
+      .mockResolvedValueOnce([
+        [
+          {
+            id: "q-sent-1",
+            leadId: "lead-1",
+            companyName: "Transportadora Beta",
+            phone: "5541999992222",
+            messageText: "Olá! Tudo bem?",
+            status: "sent",
+            scheduledFor: "2026-12-08 11:00:00",
+            sentAt: "2026-12-08 11:01:00",
+            windowStart: "08:30",
+            windowEnd: "18:30",
+            errorMessage: null,
+            repliedAt: "2026-12-08 11:15:00",
+            conversationId: "conv-1",
+            opportunityId: null,
+            isQualified: 0,
+            isDismissed: 0,
+          },
+        ],
+      ]);
+
+    vi.spyOn(dbMod, "getPool").mockReturnValue({
+      query: queryMock,
+      execute: vi.fn(),
+    } as any);
+
+    const res = await listProspectingQueue("tenant-queue-1", {
+      tab: "sent",
+      search: "Beta",
+      page: 2,
+      pageSize: 15,
+    });
+
+    expect(res.activeTab).toBe("sent");
+    expect(res.totalCount).toBe(15);
+    expect(res.page).toBe(1);
+    expect(res.totalPages).toBe(1);
+    expect(res.counts).toEqual({
+      scheduled: 20,
+      sent: 15,
+      completed: 6,
+      failed: 4,
+      all: 45,
+    });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].effectiveStatus).toBe("replied");
+    expect(res.items[0].conversationId).toBe("conv-1");
+
+    const listSql = String(queryMock.mock.calls[1][0]);
+    expect(listSql).toContain("LIMIT 15 OFFSET 0");
+    expect(listSql).toContain("q.sent_at DESC");
+  });
+
+  it("requeues failed item in retryFailedProspectingQueueItem and clears finished history safely", async () => {
+    const dbMod = await import("../../../db");
+    const executeMock = vi
+      .fn()
+      .mockResolvedValueOnce([
+        [
+          {
+            id: "q-fail-1",
+            status: "failed",
+            windowStart: "08:30",
+            windowEnd: "18:30",
+            allowSaturdayMorning: 0,
+            dailyLimit: 40,
+          },
+        ],
+      ])
+      .mockResolvedValueOnce([{ affectedRows: 1 }])
+      .mockResolvedValueOnce([{ affectedRows: 3 }])
+      .mockResolvedValueOnce([{ affectedRows: 12 }]);
+
+    vi.spyOn(dbMod, "getPool").mockReturnValue({
+      execute: executeMock,
+      query: vi.fn(),
+    } as any);
+
+    const retried = await retryFailedProspectingQueueItem("tenant-queue-1", "q-fail-1");
+    expect(retried.requeued).toBe(true);
+    expect(retried.scheduledFor).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    const updateSql = String(executeMock.mock.calls[1][0]);
+    expect(updateSql).toContain("SET status = 'pending'");
+    expect(updateSql).toContain("error_message = NULL");
+
+    const clearedFailed = await clearFinishedProspectingQueue("tenant-queue-1", "failed_and_cancelled");
+    expect(clearedFailed.deletedCount).toBe(3);
+    expect(String(executeMock.mock.calls[2][0])).toContain(
+      "status IN ('failed', 'cancelled', 'skipped')"
+    );
+
+    const clearedAll = await clearFinishedProspectingQueue("tenant-queue-1", "all_finished");
+    expect(clearedAll.deletedCount).toBe(12);
+    expect(String(executeMock.mock.calls[3][0])).toContain("status <> 'pending'");
   });
 });

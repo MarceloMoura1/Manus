@@ -1,21 +1,29 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useCrmLiveSync } from "@/hooks/useCrmLiveSync";
 import { toast } from "sonner";
+import type { CrmWhatsAppIntent } from "../../../../shared/crm";
 import {
   AlertTriangle,
+  Ban,
   Bot,
   Building2,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   ExternalLink,
+  Eye,
   Globe,
   History,
   Info,
   Loader2,
   MapPin,
+  MessageSquare,
   PauseCircle,
   Phone,
   Plus,
+  RotateCcw,
   Save,
   Search,
   Send,
@@ -23,6 +31,7 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  Target,
   Trash2,
   UserPlus,
   Users,
@@ -31,17 +40,27 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   ProspectingOutreachModal,
   type OutreachLeadCandidate,
 } from "@/components/crm/ProspectingOutreachModal";
 import type {
   ProspectedPlaceView,
+  ProspectingQueueItemView,
+  ProspectingQueueTab,
   ProspectingSearchMeta,
   WebsiteFilter,
 } from "../../../../server/modules/crm/prospecting/contracts";
 
 interface ProspectingPageProps {
   onNavigate?: (section: any) => void;
+  onClientNavigate?: (intent: CrmWhatsAppIntent) => void;
 }
 
 const BRAZILIAN_STATES = [
@@ -84,9 +103,14 @@ const QUICK_NICHES = [
   "Transportadoras",
 ];
 
-export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
+export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPageProps) {
   const utils = trpc.useUtils();
   const [activeTab, setActiveTab] = useState<"search" | "queue" | "ai_profile">("search");
+  const [queueTab, setQueueTab] = useState<ProspectingQueueTab | undefined>(undefined);
+  const [queueSearch, setQueueSearch] = useState("");
+  const [queuePage, setQueuePage] = useState(1);
+  const [queuePageSize, setQueuePageSize] = useState<15 | 25 | 50>(25);
+  const [previewQueueItem, setPreviewQueueItem] = useState<ProspectingQueueItemView | null>(null);
   const [outreachModalOpen, setOutreachModalOpen] = useState(false);
   const [directOutreachLeads, setDirectOutreachLeads] = useState<OutreachLeadCandidate[] | null>(null);
   const [preparingPlaceId, setPreparingPlaceId] = useState<string | null>(null);
@@ -153,10 +177,32 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     }
   );
 
+  useCrmLiveSync({
+    invalidateOpportunities: true,
+    invalidateLeads: true,
+    invalidateProspectingQueue: true,
+  });
+
   const queueStatusQuery = trpc.crm.prospecting.queueStatus.useQuery(undefined, {
-    refetchInterval: activeTab === "queue" ? 10_000 : 30_000,
+    refetchInterval: activeTab === "queue" ? 8_000 : 30_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
+
+  const queueListQuery = trpc.crm.prospecting.listQueue.useQuery(
+    {
+      tab: queueTab,
+      search: queueSearch || undefined,
+      page: queuePage,
+      pageSize: queuePageSize,
+    },
+    {
+      enabled: activeTab === "queue",
+      refetchInterval: activeTab === "queue" ? 8_000 : false,
+      refetchIntervalInBackground: false,
+      retry: false,
+    }
+  );
 
   const importedLeadsQuery = trpc.crm.leads.list.useQuery(
     { page: 1, pageSize: 50, origin: "prospeccao_google" },
@@ -335,13 +381,59 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
     },
   });
 
+  const invalidateQueueQueries = () => {
+    utils.crm.prospecting.queueStatus.invalidate();
+    utils.crm.prospecting.listQueue.invalidate();
+  };
+
   const cancelQueueMutation = trpc.crm.prospecting.cancelPendingQueue.useMutation({
     onSuccess: (data) => {
-      utils.crm.prospecting.queueStatus.invalidate();
+      invalidateQueueQueries();
       toast.success(`${data.cancelledCount} disparo(s) pendente(s) cancelado(s).`);
     },
     onError: (err) => {
       toast.error(err.message || "Erro ao cancelar fila pendente.");
+    },
+  });
+
+  const cancelQueueItemMutation = trpc.crm.prospecting.cancelQueueItem.useMutation({
+    onSuccess: (data) => {
+      invalidateQueueQueries();
+      if (data.cancelled) toast.success("Disparo cancelado.");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao cancelar disparo.");
+    },
+  });
+
+  const retryFailedItemMutation = trpc.crm.prospecting.retryFailedQueueItem.useMutation({
+    onSuccess: () => {
+      invalidateQueueQueries();
+      toast.success("Disparo reagendado para a próxima janela comercial.");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao reagendar disparo.");
+    },
+  });
+
+  const clearFinishedQueueMutation = trpc.crm.prospecting.clearFinishedQueue.useMutation({
+    onSuccess: (data) => {
+      invalidateQueueQueries();
+      setQueuePage(1);
+      toast.success(`${data.deletedCount} registro(s) removido(s) do histórico da fila.`);
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao limpar histórico da fila.");
+    },
+  });
+
+  const removeQueueItemMutation = trpc.crm.prospecting.removeQueueItem.useMutation({
+    onSuccess: (data) => {
+      invalidateQueueQueries();
+      if (data.deleted) toast.success("Registro removido da fila.");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao remover item da fila.");
     },
   });
 
@@ -818,219 +910,638 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
           </div>
         </form>
       ) : activeTab === "queue" ? (
-        <div className="space-y-5">
-          {/* KPIs da Fila Segura */}
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Envios Hoje
-              </p>
-              <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                {queueStatusQuery.data?.sentToday ?? 0} / {queueStatusQuery.data?.dailyLimit ?? 40}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Limite diário seguro da instância
-              </p>
-            </div>
+        (() => {
+          const queueData = queueListQuery.data;
+          const counts = queueData?.counts ?? {
+            scheduled: queueStatusQuery.data?.pending ?? 0,
+            sent: Math.max(
+              0,
+              (queueStatusQuery.data?.sentTotal ?? 0) -
+                (queueStatusQuery.data?.conversion?.qualified ?? 0) -
+                (queueStatusQuery.data?.conversion?.dismissed ?? 0)
+            ),
+            completed:
+              (queueStatusQuery.data?.conversion?.qualified ?? 0) +
+              (queueStatusQuery.data?.conversion?.dismissed ?? 0),
+            failed:
+              (queueStatusQuery.data?.failed ?? 0) +
+              (queueStatusQuery.data?.cancelled ?? 0) +
+              (queueStatusQuery.data?.skipped ?? 0),
+            all:
+              (queueStatusQuery.data?.pending ?? 0) +
+              (queueStatusQuery.data?.sentTotal ?? 0) +
+              (queueStatusQuery.data?.failed ?? 0) +
+              (queueStatusQuery.data?.cancelled ?? 0) +
+              (queueStatusQuery.data?.skipped ?? 0),
+          };
+          const resolvedTab: ProspectingQueueTab =
+            queueTab ?? queueData?.activeTab ?? (counts.scheduled > 0 ? "scheduled" : "all");
+          const queueItems = queueData?.items ?? [];
+          const totalQueueItems = queueData?.totalCount ?? 0;
+          const totalQueuePages = queueData?.totalPages ?? 1;
+          const fromQueueIdx = totalQueueItems === 0 ? 0 : (queuePage - 1) * queuePageSize + 1;
+          const toQueueIdx = Math.min(queuePage * queuePageSize, totalQueueItems);
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Pendentes na Fila
-              </p>
-              <p className="mt-2 text-2xl font-bold tabular-nums text-blue-600 dark:text-blue-400">
-                {queueStatusQuery.data?.pending ?? 0}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {queueStatusQuery.data?.withinBusinessWindow
-                  ? "Janela comercial ativa (08:30–18:30)"
-                  : "Fora da janela — retoma às 08:35"}
-              </p>
-            </div>
+          const formatBrDateTime = (raw: string | null | undefined) => {
+            if (!raw) return "—";
+            const d = new Date(raw);
+            if (Number.isNaN(d.getTime())) return "—";
+            const dayMonth = d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+            const hhmm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+            return `${dayMonth} às ${hhmm}`;
+          };
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Total Enviados
-              </p>
-              <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                {queueStatusQuery.data?.sentTotal ?? 0}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Registrados na timeline do Atendimento
-              </p>
-            </div>
+          const formatBrPhone = (raw: string) => {
+            const digits = String(raw || "").replace(/\D/g, "");
+            const local = digits.startsWith("55") && digits.length >= 12 ? digits.slice(2) : digits;
+            if (local.length === 11) return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`;
+            if (local.length === 10) return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`;
+            return raw ? `+${digits || raw}` : "—";
+          };
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Falhas / Pulados
-              </p>
-              <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                {(queueStatusQuery.data?.failed ?? 0) + (queueStatusQuery.data?.skipped ?? 0)}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {queueStatusQuery.data?.failed ?? 0} falha(s) • {queueStatusQuery.data?.skipped ?? 0} pulado(s)
-              </p>
-            </div>
-          </div>
+          const queuePageNumbers = (() => {
+            if (totalQueuePages <= 7) {
+              return Array.from({ length: totalQueuePages }, (_, i) => i + 1);
+            }
+            const pages: Array<number | "ellipsis"> = [1];
+            const start = Math.max(2, queuePage - 1);
+            const end = Math.min(totalQueuePages - 1, queuePage + 1);
+            if (start > 2) pages.push("ellipsis");
+            for (let p = start; p <= end; p++) pages.push(p);
+            if (end < totalQueuePages - 1) pages.push("ellipsis");
+            pages.push(totalQueuePages);
+            return pages;
+          })();
 
-          {/* Indicadores de Conversão & Triagem IA (Fase 3) */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Conversão da Prospecção B2B (Triagem IA)
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Respostas qualificadas pela IA entram automaticamente no Funil de Vendas e geram tarefa em Atividades.
-                </p>
-              </div>
-              {onNavigate && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onNavigate("pipeline")}
-                  className="gap-1.5 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-semibold"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-                  Abrir Funil de Vendas
-                </Button>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Disparados
-                </p>
-                <p className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                  {queueStatusQuery.data?.conversion?.dispatched ?? 0}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Respondidos
-                </p>
-                <p className="mt-1 text-xl font-bold tabular-nums text-blue-600 dark:text-blue-400">
-                  {queueStatusQuery.data?.conversion?.replied ?? 0}
-                </p>
-              </div>
-              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                  Qualificados no Funil
-                </p>
-                <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
-                  {queueStatusQuery.data?.conversion?.qualified ?? 0}
-                </p>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Sem Interesse
-                </p>
-                <p className="mt-1 text-xl font-bold tabular-nums text-slate-600 dark:text-slate-400">
-                  {queueStatusQuery.data?.conversion?.dismissed ?? 0}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Barra de ações da Fila */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs">
-            <div className="space-y-0.5">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Monitoramento de Disparos B2B
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Acompanhe os envios agendados com jitter aleatório e pause ou cancele pendentes a qualquer momento.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setOutreachModalOpen(true)}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold gap-1.5"
-              >
-                <Send className="h-3.5 w-3.5" />
-                Nova Campanha de Abordagem
-              </Button>
-              {(queueStatusQuery.data?.pending ?? 0) > 0 && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  disabled={cancelQueueMutation.isPending}
-                  onClick={() => cancelQueueMutation.mutate()}
-                  className="text-xs font-semibold gap-1.5"
-                >
-                  <PauseCircle className="h-3.5 w-3.5" />
-                  Pausar / Cancelar Fila Pendente ({queueStatusQuery.data?.pending})
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {/* Lista de itens da fila */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] shadow-xs overflow-hidden">
-            {queueStatusQuery.isLoading ? (
-              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                Carregando fila de disparo...
-              </div>
-            ) : (queueStatusQuery.data?.recentItems?.length ?? 0) === 0 ? (
-              <div className="p-10 text-center space-y-2">
-                <ShieldCheck className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
-                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  Nenhum disparo na fila ainda
-                </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Importe leads com WhatsApp ativo e clique em &quot;Abordagem Segura WhatsApp&quot; para agendar envios.
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                {queueStatusQuery.data?.recentItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {item.companyName}
-                      </p>
-                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                        +{item.phone} • Agendado: {new Date(item.scheduledFor).toLocaleString("pt-BR")}
-                      </p>
-                      {item.errorMessage && (
-                        <p className="text-[11px] text-rose-600 dark:text-rose-400">
-                          {item.errorMessage}
-                        </p>
-                      )}
-                    </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                        item.status === "sent"
-                          ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
-                          : item.status === "pending"
-                            ? "border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300"
-                            : item.status === "failed"
-                              ? "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300"
-                              : "border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
-                      }`}
-                    >
-                      {item.status === "sent"
-                        ? "Enviado"
-                        : item.status === "pending"
-                          ? "Agendado"
-                          : item.status === "failed"
-                            ? "Falha"
-                            : item.status === "cancelled"
-                              ? "Cancelado"
-                              : "Pulado"}
+          return (
+            <div className="space-y-5">
+              {/* 4 KPI Cards Executivos */}
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Na Fila (Agendados)
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                      <Clock className="h-4 w-4" />
                     </span>
                   </div>
-                ))}
+                  <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                    {counts.scheduled}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Envios hoje: {queueStatusQuery.data?.sentToday ?? 0} / {queueStatusQuery.data?.dailyLimit ?? 40}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Disparados / Respondidos
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
+                      <Send className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                    {counts.sent}
+                  </p>
+                  <p className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400">
+                    {queueStatusQuery.data?.conversion?.replied ?? 0} respondido(s) no WhatsApp
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Qualificados no Funil
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+                      <CheckCircle2 className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                    {queueStatusQuery.data?.conversion?.qualified ?? counts.completed}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    {queueStatusQuery.data?.conversion?.dismissed ?? 0} sem interesse
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Falhas / Cancelados
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400">
+                      <XCircle className="h-4 w-4" />
+                    </span>
+                  </div>
+                  <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                    {counts.failed}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    {queueStatusQuery.data?.failed ?? 0} falha(s) • {queueStatusQuery.data?.cancelled ?? 0} cancelado(s)
+                  </p>
+                </div>
               </div>
-            )}
-          </div>
-        </div>
+
+              {/* Barra de Controle do Motor & Ações Rápidas */}
+              <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                    </span>
+                    Motor ativo
+                  </span>
+                  <span className="text-xs text-slate-600 dark:text-slate-400">
+                    {queueStatusQuery.data?.withinBusinessWindow
+                      ? "Janela comercial ativa — envios cadenciados com jitter automático"
+                      : "Fora da janela comercial — próximos envios retomam automaticamente no próximo horário"}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setOutreachModalOpen(true)}
+                    className="gap-1.5 bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Nova Campanha
+                  </Button>
+
+                  {counts.scheduled > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={cancelQueueMutation.isPending}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Cancelar todos os ${counts.scheduled} disparo(s) pendente(s) na fila?`
+                          )
+                        ) {
+                          cancelQueueMutation.mutate();
+                        }
+                      }}
+                      className="gap-1.5 text-xs font-semibold"
+                    >
+                      <PauseCircle className="h-3.5 w-3.5" />
+                      Cancelar Pendentes ({counts.scheduled})
+                    </Button>
+                  )}
+
+                  {(counts.failed > 0 || counts.completed > 0 || counts.sent > 0) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={clearFinishedQueueMutation.isPending}
+                      onClick={() => {
+                        if (counts.failed > 0) {
+                          if (
+                            window.confirm(
+                              `Limpar ${counts.failed} registro(s) com falha/cancelado do histórico da fila? (Os leads no CRM permanecem preservados)`
+                            )
+                          ) {
+                            clearFinishedQueueMutation.mutate({ scope: "failed_and_cancelled" });
+                          }
+                        } else if (
+                          window.confirm(
+                            "Limpar todos os disparos já finalizados do histórico da fila? (Os leads e conversas no CRM permanecem preservados)"
+                          )
+                        ) {
+                          clearFinishedQueueMutation.mutate({ scope: "all_finished" });
+                        }
+                      }}
+                      className="gap-1.5 border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Limpar Histórico
+                    </Button>
+                  )}
+
+                  {onNavigate && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onNavigate("pipeline")}
+                      className="gap-1.5 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-200"
+                    >
+                      <Target className="h-3.5 w-3.5 text-blue-500" />
+                      Abrir Funil de Vendas
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* Abas por Status + Busca + Itens por página */}
+              <div className="space-y-3 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-sm">
+                <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+                  <div
+                    role="tablist"
+                    aria-label="Filtrar fila por status"
+                    className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/90 p-1 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    {(
+                      [
+                        { id: "scheduled" as const, label: "Aguardando Envio", count: counts.scheduled },
+                        { id: "sent" as const, label: "Enviados & Respondidos", count: counts.sent },
+                        { id: "completed" as const, label: "Triagem Concluída", count: counts.completed },
+                        { id: "failed" as const, label: "Falhas & Cancelados", count: counts.failed },
+                        { id: "all" as const, label: "Todos", count: counts.all },
+                      ] as const
+                    ).map((tabItem) => {
+                      const active = resolvedTab === tabItem.id;
+                      return (
+                        <button
+                          key={tabItem.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => {
+                            setQueueTab(tabItem.id);
+                            setQueuePage(1);
+                          }}
+                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all ${
+                            active
+                              ? "bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100"
+                              : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                          }`}
+                        >
+                          <span>{tabItem.label}</span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                              active
+                                ? "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300"
+                                : "bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                            }`}
+                          >
+                            {tabItem.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 sm:w-72 sm:flex-none">
+                      <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        placeholder="Buscar empresa, telefone ou mensagem..."
+                        value={queueSearch}
+                        onChange={(e) => {
+                          setQueueSearch(e.target.value);
+                          setQueuePage(1);
+                        }}
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:focus:bg-slate-900"
+                      />
+                    </div>
+
+                    <select
+                      aria-label="Itens por página na fila"
+                      value={queuePageSize}
+                      onChange={(e) => {
+                        setQueuePageSize(Number(e.target.value) as 15 | 25 | 50);
+                        setQueuePage(1);
+                      }}
+                      className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200"
+                    >
+                      <option value={15}>15 / pág.</option>
+                      <option value={25}>25 / pág.</option>
+                      <option value={50}>50 / pág.</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Tabela Estruturada e Compacta */}
+                <div className="overflow-hidden rounded-xl border border-slate-200/90 dark:border-slate-800">
+                  {queueListQuery.isLoading ? (
+                    <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                      Carregando fila de disparo...
+                    </div>
+                  ) : queueItems.length === 0 ? (
+                    <div className="p-10 text-center space-y-2">
+                      <ShieldCheck className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
+                      <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                        Nenhum disparo encontrado nesta aba
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {queueSearch
+                          ? "Tente ajustar o termo de busca ou alternar de aba."
+                          : "Importe leads ou selecione empresas na busca para iniciar uma campanha segura."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[860px] border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
+                            <th className="px-4 py-2.5">Empresa &amp; Telefone</th>
+                            <th className="px-3 py-2.5">Prévia da Mensagem</th>
+                            <th className="px-3 py-2.5">Horário / Timeline</th>
+                            <th className="px-3 py-2.5">Status</th>
+                            <th className="px-4 py-2.5 text-right">Ações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                          {queueItems.map((item) => (
+                            <tr
+                              key={item.id}
+                              className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/40"
+                            >
+                              {/* Empresa & Telefone */}
+                              <td className="px-4 py-3 align-middle">
+                                <p className="max-w-[230px] truncate text-sm font-semibold text-slate-900 dark:text-slate-100" title={item.companyName}>
+                                  {item.companyName}
+                                </p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                  <span className="font-mono">{formatBrPhone(item.phone)}</span>
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                    {item.windowStart}–{item.windowEnd}
+                                  </span>
+                                </div>
+                              </td>
+
+                              {/* Prévia da Mensagem */}
+                              <td className="px-3 py-3 align-middle max-w-[300px]">
+                                <p
+                                  className="line-clamp-2 text-xs text-slate-600 dark:text-slate-300"
+                                  title={item.messageText}
+                                >
+                                  {item.messageText || "—"}
+                                </p>
+                                {item.messageText && item.messageText.length > 80 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewQueueItem(item)}
+                                    className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                                  >
+                                    <Eye className="h-3 w-3" />
+                                    Ver completo
+                                  </button>
+                                )}
+                              </td>
+
+                              {/* Horário / Timeline */}
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
+                                {item.effectiveStatus === "pending" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+                                    <Clock className="h-3 w-3" />
+                                    Agendado: {formatBrDateTime(item.scheduledFor)}
+                                  </span>
+                                ) : item.effectiveStatus === "failed" ||
+                                  item.effectiveStatus === "cancelled" ||
+                                  item.effectiveStatus === "skipped" ? (
+                                  <div className="space-y-0.5 max-w-[230px] whitespace-normal">
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      Agendado: {formatBrDateTime(item.scheduledFor)}
+                                    </p>
+                                    {item.errorMessage && (
+                                      <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 line-clamp-2" title={item.errorMessage}>
+                                        {item.errorMessage}
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="flex flex-col gap-1">
+                                    <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                                      Enviado: {formatBrDateTime(item.sentAt || item.scheduledFor)}
+                                    </span>
+                                    {item.repliedAt && (
+                                      <span className="inline-flex w-fit items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                        Respondido
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Status */}
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                                    item.effectiveStatus === "qualified"
+                                      ? "border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300"
+                                      : item.effectiveStatus === "replied"
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                        : item.effectiveStatus === "sent"
+                                          ? "border-emerald-200 bg-emerald-50/70 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                          : item.effectiveStatus === "pending"
+                                            ? "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                            : item.effectiveStatus === "failed"
+                                              ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                                              : "border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                                  }`}
+                                >
+                                  {item.effectiveStatus === "pending"
+                                    ? "Agendado"
+                                    : item.effectiveStatus === "sent"
+                                      ? "Enviado"
+                                      : item.effectiveStatus === "replied"
+                                        ? "Respondido"
+                                        : item.effectiveStatus === "qualified"
+                                          ? "Qualificado"
+                                          : item.effectiveStatus === "dismissed"
+                                            ? "Sem Interesse"
+                                            : item.effectiveStatus === "failed"
+                                              ? "Falha"
+                                              : item.effectiveStatus === "cancelled"
+                                                ? "Cancelado"
+                                                : "Pulado"}
+                                </span>
+                              </td>
+
+                              {/* Ações Rápidas */}
+                              <td className="px-4 py-3 align-middle text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {item.effectiveStatus === "pending" && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={cancelQueueItemMutation.isPending}
+                                      onClick={() => cancelQueueItemMutation.mutate({ queueId: item.id })}
+                                      className="h-7 gap-1 border-amber-200 px-2 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-400 dark:hover:bg-amber-950/50"
+                                    >
+                                      <Ban className="h-3 w-3" />
+                                      Cancelar
+                                    </Button>
+                                  )}
+
+                                  {(item.effectiveStatus === "sent" ||
+                                    item.effectiveStatus === "replied") && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        if (onClientNavigate) {
+                                          onClientNavigate({
+                                            crmClientId: item.leadId,
+                                            phone: item.phone,
+                                            channel: "whatsapp",
+                                          });
+                                        } else {
+                                          onNavigate?.("leads");
+                                        }
+                                      }}
+                                      className="h-7 gap-1 border-emerald-200 px-2 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
+                                    >
+                                      <MessageSquare className="h-3 w-3" />
+                                      Abrir Conversa
+                                    </Button>
+                                  )}
+
+                                  {item.effectiveStatus === "qualified" && onNavigate && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => onNavigate("pipeline")}
+                                      className="h-7 gap-1 border-indigo-200 px-2 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
+                                    >
+                                      <Target className="h-3 w-3" />
+                                      Ver no Funil
+                                    </Button>
+                                  )}
+
+                                  {(item.effectiveStatus === "failed" ||
+                                    item.effectiveStatus === "cancelled" ||
+                                    item.effectiveStatus === "skipped") && (
+                                    <>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={retryFailedItemMutation.isPending}
+                                        onClick={() =>
+                                          retryFailedItemMutation.mutate({ queueId: item.id })
+                                        }
+                                        className="h-7 gap-1 border-blue-200 px-2 text-[11px] font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-950/50"
+                                      >
+                                        <RotateCcw className="h-3 w-3" />
+                                        Reenviar
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={removeQueueItemMutation.isPending}
+                                        onClick={() =>
+                                          removeQueueItemMutation.mutate({ queueId: item.id })
+                                        }
+                                        className="h-7 gap-1 border-rose-200 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                        Remover
+                                      </Button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Barra de Paginação no Rodapé */}
+                <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="text-xs text-slate-600 dark:text-slate-400">
+                    Mostrando{" "}
+                    <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                      {fromQueueIdx}–{toQueueIdx}
+                    </strong>{" "}
+                    de{" "}
+                    <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                      {totalQueueItems}
+                    </strong>{" "}
+                    disparos
+                  </span>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={queuePage <= 1}
+                      onClick={() => setQueuePage((p) => Math.max(1, p - 1))}
+                      className="h-8 gap-1 px-2.5 text-xs dark:border-slate-800"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Anterior
+                    </Button>
+
+                    {queuePageNumbers.map((pItem, idx) =>
+                      pItem === "ellipsis" ? (
+                        <span key={`q-el-${idx}`} className="px-1.5 text-xs text-slate-400">
+                          ...
+                        </span>
+                      ) : (
+                        <button
+                          key={pItem}
+                          type="button"
+                          onClick={() => setQueuePage(pItem)}
+                          className={`h-8 min-w-8 cursor-pointer rounded-lg px-2.5 text-xs font-semibold transition-colors ${
+                            queuePage === pItem
+                              ? "bg-blue-600 text-white shadow-xs"
+                              : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                          }`}
+                        >
+                          {pItem}
+                        </button>
+                      )
+                    )}
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={queuePage >= totalQueuePages}
+                      onClick={() => setQueuePage((p) => Math.min(totalQueuePages, p + 1))}
+                      className="h-8 gap-1 px-2.5 text-xs dark:border-slate-800"
+                    >
+                      Próxima
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Modal discreto para ver mensagem completa */}
+              <Dialog
+                open={Boolean(previewQueueItem)}
+                onOpenChange={(open) => {
+                  if (!open) setPreviewQueueItem(null);
+                }}
+              >
+                <DialogContent className="sm:max-w-lg bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800">
+                  <DialogHeader>
+                    <DialogTitle className="text-slate-900 dark:text-slate-100">
+                      {previewQueueItem?.companyName}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+                      Mensagem da campanha de prospecção B2B
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3.5 text-xs whitespace-pre-wrap text-slate-800 dark:text-slate-200">
+                    {previewQueueItem?.messageText}
+                  </div>
+                </DialogContent>
+              </Dialog>
+            </div>
+          );
+        })()
       ) : (
         <>
 
@@ -1807,6 +2318,9 @@ export function ProspectingPage({ onNavigate }: ProspectingPageProps) {
         onEnqueued={() => {
           setSelectedPlaceIds([]);
           setDirectOutreachLeads(null);
+          setQueueTab("scheduled");
+          setQueuePage(1);
+          invalidateQueueQueries();
           setActiveTab("queue");
         }}
       />

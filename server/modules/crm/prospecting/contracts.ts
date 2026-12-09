@@ -211,3 +211,75 @@ export interface ProspectingSearchResult {
   meta?: ProspectingSearchMeta;
 }
 
+export const queueTabValues = [
+  "scheduled",
+  "sent",
+  "completed",
+  "failed",
+  "all",
+] as const;
+export type ProspectingQueueTab = (typeof queueTabValues)[number];
+
+export const listQueueInputSchema = z
+  .object({
+    tab: z.enum(queueTabValues).optional(),
+    search: z.string().trim().max(120).optional(),
+    page: z.number().int().min(1).default(1),
+    pageSize: z.number().int().min(1).max(100).default(25),
+  })
+  .optional();
+
+export type ListQueueInput = z.infer<typeof listQueueInputSchema>;
+
+export const queueItemIdInputSchema = z.object({
+  queueId: z.string().trim().min(1).max(80),
+});
+
+export const clearFinishedQueueInputSchema = z.object({
+  scope: z.enum(["failed_and_cancelled", "all_finished"]),
+});
+
+export interface ProspectingQueueItemView {
+  id: string;
+  leadId: string;
+  companyName: string;
+  phone: string;
+  messageText: string;
+  status: string;
+  effectiveStatus:
+    | "pending"
+    | "sent"
+    | "replied"
+    | "qualified"
+    | "dismissed"
+    | "failed"
+    | "cancelled"
+    | "skipped";
+  scheduledFor: string;
+  sentAt: string | null;
+  repliedAt: string | null;
+  windowStart: string;
+  windowEnd: string;
+  errorMessage: string | null;
+  conversationId: string | null;
+  opportunityId: string | null;
+}
+
+export interface ProspectingQueueCounts {
+  scheduled: number;
+  sent: number;
+  completed: number;
+  failed: number;
+  all: number;
+}
+
+export interface ProspectingQueueListResult {
+  items: ProspectingQueueItemView[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  activeTab: ProspectingQueueTab;
+  counts: ProspectingQueueCounts;
+}
+

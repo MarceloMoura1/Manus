@@ -6,6 +6,7 @@ export interface UseCrmLiveSyncOptions {
   invalidateOpportunities?: boolean;
   invalidateLeads?: boolean;
   invalidateClients?: boolean;
+  invalidateProspectingQueue?: boolean;
 }
 
 /**
@@ -18,6 +19,7 @@ export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
     invalidateOpportunities = true,
     invalidateLeads = true,
     invalidateClients = false,
+    invalidateProspectingQueue = false,
   } = options;
 
   const utils = trpc.useUtils();
@@ -48,6 +50,10 @@ export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
         }
         if (invalidateClients) {
           void utils.crm.list.invalidate();
+        }
+        if (invalidateProspectingQueue) {
+          void utils.crm.prospecting.listQueue.invalidate();
+          void utils.crm.prospecting.queueStatus.invalidate();
         }
       }, 200);
     };
@@ -97,7 +103,7 @@ export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
       document.removeEventListener("visibilitychange", handleVisibleOrOnline);
       socket.disconnect();
     };
-  }, [utils, invalidateOpportunities, invalidateLeads, invalidateClients]);
+  }, [utils, invalidateOpportunities, invalidateLeads, invalidateClients, invalidateProspectingQueue]);
 
   return { isConnected };
 }
