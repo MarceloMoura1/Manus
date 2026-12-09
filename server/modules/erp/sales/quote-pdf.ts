@@ -60,6 +60,7 @@ export type QuotePdfInput = {
     customerCpfCnpj?: string | null;
     customerCity?: string | null;
     customerState?: string | null;
+    customerCep?: string | null;
     customerAddress?: string | null;
     customerAddressNumber?: string | null;
     commercialStatus: string;
@@ -926,13 +927,30 @@ function rentalEventsQuotePages(input: QuotePdfInput): string[] {
       if (input.quote.customerCpfCnpj?.trim()) {
         clientLines.push({ text: `CPF/CNPJ: ${normalizeText(input.quote.customerCpfCnpj, "", 28)}` });
       }
-      if (cityUf) {
-        clientLines.push({ text: `Cidade/UF: ${normalizeText(cityUf, "", 38)}` });
-      } else if (input.quote.customerAddress?.trim()) {
-        clientLines.push({ text: `Endereço: ${normalizeText(input.quote.customerAddress, "", 42)}` });
+      if (input.quote.customerAddress?.trim()) {
+        const addrFull = input.quote.customerAddress.trim();
+        const addrNum = input.quote.customerAddressNumber?.trim();
+        const formattedAddr =
+          addrNum && !addrFull.includes(addrNum) ? `${addrFull}, ${addrNum}` : addrFull;
+        const wrappedAddr = wrapTextByWidth(
+          `Endereço: ${formattedAddr}`,
+          mmToPt(cardWMm - 9),
+          8.8,
+          false
+        ).slice(0, 2);
+        wrappedAddr.forEach(line => clientLines.push({ text: line }));
+      }
+      const cepClean = input.quote.customerCep?.trim() || "";
+      const locationParts = [
+        cityUf ? `Cidade/UF: ${normalizeText(cityUf, "", 36)}` : "",
+        cepClean ? `CEP: ${normalizeText(cepClean, "", 16)}` : "",
+      ].filter(Boolean);
+      if (locationParts.length > 0) {
+        clientLines.push({ text: locationParts.join(" • ") });
       }
 
-      const cardHMm = Math.max(33, 16.5 + clientLines.length * 5.2 + 3.5);
+      const clientLineStepMm = clientLines.length >= 5 ? 4.7 : 5.2;
+      const cardHMm = Math.max(33, 15.5 + clientLines.length * clientLineStepMm + 3.5);
       const cardH = mmToPt(cardHMm);
 
       // Left Card: DADOS DO CLIENTE
@@ -946,8 +964,8 @@ function rentalEventsQuotePages(input: QuotePdfInput): string[] {
         commands.push(
           text(
             padX + mmToPt(4.5),
-            yAtMm(cursorTopMm + 17.4 + idx * 5.3),
-            line.bold ? 9.8 : 9.0,
+            yAtMm(cursorTopMm + 17.2 + idx * clientLineStepMm),
+            line.bold ? 9.8 : 8.8,
             line.text,
             line.bold ? "0.059 0.090 0.165" : "0.118 0.161 0.231",
             Boolean(line.bold)

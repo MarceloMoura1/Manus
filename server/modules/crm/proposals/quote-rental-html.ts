@@ -17,6 +17,7 @@ export type RentalQuoteHtmlInput = {
     customerCpfCnpj?: string | null;
     customerCity?: string | null;
     customerState?: string | null;
+    customerCep?: string | null;
     customerAddress?: string | null;
     rentalStartDate?: string | null;
     rentalEndDate?: string | null;
@@ -194,12 +195,18 @@ export function renderRentalEventsQuotePages(
           <div style="font-size:13px;font-weight:700;color:#0F172A;margin-bottom:4px;">${escapeHtml(input.quote.customerName)}</div>
           <div style="font-size:12px;color:#1E293B;line-height:1.55;">Telefone: ${escapeHtml(formatPhoneBr(input.quote.customerPhone))}</div>
           ${input.quote.customerCpfCnpj?.trim() ? `<div style="font-size:12px;color:#1E293B;line-height:1.55;">CPF/CNPJ: ${escapeHtml(input.quote.customerCpfCnpj.trim())}</div>` : ""}
+          ${input.quote.customerAddress?.trim() ? `<div style="font-size:12px;color:#1E293B;line-height:1.55;">Endereço: ${escapeHtml(input.quote.customerAddress.trim())}</div>` : ""}
           ${
-            cityUf
-              ? `<div style="font-size:12px;color:#1E293B;line-height:1.55;">Cidade/UF: ${escapeHtml(cityUf)}</div>`
-              : input.quote.customerAddress?.trim()
-                ? `<div style="font-size:12px;color:#1E293B;line-height:1.55;">Endereço: ${escapeHtml(input.quote.customerAddress.trim())}</div>`
-                : ""
+            cityUf || input.quote.customerCep?.trim()
+              ? `<div style="font-size:12px;color:#1E293B;line-height:1.55;">${escapeHtml(
+                  [
+                    cityUf ? `Cidade/UF: ${cityUf}` : "",
+                    input.quote.customerCep?.trim() ? `CEP: ${input.quote.customerCep.trim()}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" • ")
+                )}</div>`
+              : ""
           }
         </div>
         <div style="width:48.5%;background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:14px 16px;box-sizing:border-box;">

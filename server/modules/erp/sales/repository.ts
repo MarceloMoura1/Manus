@@ -711,7 +711,8 @@ export class SaleRepository {
     const [orders] = await connection.execute<OrderRow[]>(
       `SELECT o.*, COALESCE(NULLIF(seller_u.name,''), o.seller_name_snapshot) AS seller_name_snapshot,
               c.phone AS customer_phone, c.whatsapp AS customer_whatsapp,
-              c.cpf_cnpj AS customer_cpf_cnpj, c.city AS customer_city, c.state AS customer_state
+              c.cpf_cnpj AS customer_cpf_cnpj, c.address AS customer_address,
+              c.city AS customer_city, c.state AS customer_state, c.cep AS customer_cep
        FROM erp_sale_orders o
        LEFT JOIN megadesk_domain_client_users seller_u
          ON seller_u.client_id = o.client_id AND seller_u.user_id = o.seller_user_id
@@ -835,13 +836,17 @@ export class SaleRepository {
           variantName: entry.variant_attributes || entry.variant_name || null,
           sku: entry.sku_snapshot,
           technicalSpecs:
-            typeof entry.technical_specs === "string" && entry.technical_specs.trim() !== ""
-              ? entry.technical_specs
-              : (entry.product_technical_specs ?? null),
+            typeof entry.product_technical_specs === "string" && entry.product_technical_specs.trim() !== ""
+              ? entry.product_technical_specs
+              : (typeof entry.technical_specs === "string" && entry.technical_specs.trim() !== ""
+                  ? entry.technical_specs
+                  : null),
           dimensions:
-            typeof entry.dimensions === "string" && entry.dimensions.trim() !== ""
-              ? entry.dimensions
-              : (entry.product_dimensions ?? null),
+            typeof entry.product_dimensions === "string" && entry.product_dimensions.trim() !== ""
+              ? entry.product_dimensions
+              : (typeof entry.dimensions === "string" && entry.dimensions.trim() !== ""
+                  ? entry.dimensions
+                  : null),
           unit: isService ? "serviço" : (entry.unit ?? "unit"),
           quantity: entry.quantity,
           unitPriceCents: Number(entry.unit_price_cents),
@@ -2305,6 +2310,24 @@ export class SaleRepository {
   }
 }
 
+function formatAddressLineFromSnapshot(addr: AddressSnapshot | null): string | null {
+  if (!addr) return null;
+  const street = typeof addr.street === "string" ? addr.street.trim() : "";
+  const num = typeof addr.number === "string" ? addr.number.trim() : "";
+  const comp = typeof addr.complement === "string" ? addr.complement.trim() : "";
+  const district = typeof addr.district === "string" ? addr.district.trim() : "";
+  const streetPart = [street, num].filter(Boolean).join(", ");
+  const withComp = [streetPart, comp].filter(Boolean).join(" - ");
+  const full = [withComp, district].filter(Boolean).join(" - ");
+  return full || null;
+}
+
+function nonEmptyTrimmed(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const t = value.trim();
+  return t ? t : null;
+}
+
 function publicOrder(row: OrderRow) {
   const currentStage = row.current_stage ?? legacySaleStage(row.status);
   const paidCents = Number(row.paid_cents ?? 0);
@@ -2317,6 +2340,28 @@ function publicOrder(row: OrderRow) {
       ? !["converted", "lost", "cancelled"].includes(commercialStatus)
       : ["created", "confirmed", "separation"].includes(currentStage)
   );
+  const shippingAddress = parseJson<AddressSnapshot>(row.shipping_address_snapshot);
+  const billingAddress = parseJson<AddressSnapshot>(row.billing_address_snapshot);
+  const resolvedAddress =
+    formatAddressLineFromSnapshot(shippingAddress) ??
+    nonEmptyTrimmed((row as any).customer_address) ??
+    formatAddressLineFromSnapshot(billingAddress);
+  const resolvedAddressNumber =
+    nonEmptyTrimmed(shippingAddress?.number) ??
+    nonEmptyTrimmed(billingAddress?.number);
+  const resolvedCity =
+    nonEmptyTrimmed(shippingAddress?.city) ??
+    nonEmptyTrimmed((row as any).customer_city) ??
+    nonEmptyTrimmed(billingAddress?.city);
+  const resolvedState =
+    nonEmptyTrimmed(shippingAddress?.state) ??
+    nonEmptyTrimmed((row as any).customer_state) ??
+    nonEmptyTrimmed(billingAddress?.state);
+  const resolvedCep =
+    nonEmptyTrimmed(shippingAddress?.postalCode) ??
+    nonEmptyTrimmed((row as any).customer_cep) ??
+    nonEmptyTrimmed(billingAddress?.postalCode);
+  const expectedDate = row.expected_date ? dateOnly(row.expected_date) : null;
   return {
     id: Number(row.id),
     publicId: row.public_id,
@@ -2332,18 +2377,21 @@ function publicOrder(row: OrderRow) {
     currentStage,
     cancelled: row.status === "cancelled",
     notes: row.notes,
-    expectedDate: row.expected_date ? dateOnly(row.expected_date) : null,
-    rentalStartDate: row.rental_start_date ? String(row.rental_start_date) : null,
-    rentalEndDate: row.rental_end_date ? String(row.rental_end_date) : null,
+    expectedDate,
+    rentalStartDate: nonEmptyTrimmed(row.rental_start_date) ?? expectedDate,
+    rentalEndDate: nonEmptyTrimmed(row.rental_end_date),
     documentCustomName: typeof row.document_custom_name === "string" && row.document_custom_name.trim() !== "" ? row.document_custom_name.trim() : null,
     serviceMetadata: typeof row.service_metadata === "string" ? parseJson(row.service_metadata) : (row.service_metadata && typeof row.service_metadata === "object" ? row.service_metadata : null),
     customerPhone: (row as any).customer_whatsapp || (row as any).customer_phone || null,
     crmClientPhone: (row as any).customer_whatsapp || (row as any).customer_phone || null,
     customerCpfCnpj: (row as any).customer_cpf_cnpj ?? null,
-    customerCity: (row as any).customer_city ?? null,
-    customerState: (row as any).customer_state ?? null,
-    shippingAddress: parseJson<AddressSnapshot>(row.shipping_address_snapshot),
-    billingAddress: parseJson<AddressSnapshot>(row.billing_address_snapshot),
+    customerAddress: resolvedAddress,
+    customerAddressNumber: resolvedAddressNumber,
+    customerCity: resolvedCity,
+    customerState: resolvedState,
+    customerCep: resolvedCep,
+    shippingAddress,
+    billingAddress,
     subtotalCents: Number(row.subtotal_cents),
     discountCents: Number(row.discount_cents),
     freightCents: Number(row.freight_cents),

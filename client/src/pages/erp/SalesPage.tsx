@@ -2653,21 +2653,15 @@ function SaleFormDialog({
                                   ? `${item.variantName || "Mão de Obra"} · sem baixa de estoque`
                                   : `${item.variantName || item.sku} · disponível ${item.availableQuantity ? formatQuantity(item.availableQuantity) : "—"}`}
                               </span>
-                              {rentalEventsEnabled && form.documentType === "quote" && (
-                                <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                                  <Input
-                                    className="h-8 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                                    placeholder="Informação técnica..."
-                                    value={item.technicalSpecs ?? ""}
-                                    onChange={e => patchItem(index, { technicalSpecs: e.target.value })}
-                                  />
-                                  <Input
-                                    className="h-8 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                                    placeholder="Medidas (ex: 5m x 5m)"
-                                    value={item.dimensions ?? ""}
-                                    onChange={e => patchItem(index, { dimensions: e.target.value })}
-                                  />
-                                </div>
+                              {rentalEventsEnabled && form.documentType === "quote" && (item.technicalSpecs || item.dimensions) && (
+                                <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                  {[
+                                    item.technicalSpecs?.trim() || null,
+                                    item.dimensions?.trim() ? `Medidas: ${item.dimensions.trim()}` : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
                               )}
                             </div>
                           </div>
@@ -2697,7 +2691,44 @@ function SaleFormDialog({
                   <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Data comercial<Input className="mt-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" type="date" value={form.commercialDate} onChange={event => setForm(current => current ? { ...current, commercialDate: event.target.value } : current)} /></label>
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Vendedor(a)<select className="mt-1 h-10 w-full rounded-md border border-input bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" value={form.sellerUserId} onChange={event => setForm(current => current ? { ...current, sellerUserId: event.target.value } : current)}><option value="">{form.publicId ? "Preservar vendedor atual" : "Responsável atual"}</option>{dedupedSellers.map(seller => <option key={seller.publicId} value={seller.publicId}>{seller.name}</option>)}</select></label>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Previsão de entrega<Input className="mt-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" type="date" value={form.expectedDate} onChange={event => setForm(current => current ? { ...current, expectedDate: event.target.value } : current)} /></label>
+                    {rentalEventsEnabled && form.documentType === "quote" ? (
+                      <>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Data prevista para locação
+                          <Input
+                            className="mt-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            type="date"
+                            data-testid="quote-rental-start-date"
+                            value={form.rentalStartDate || form.expectedDate || ""}
+                            onChange={event => {
+                              const nextDate = event.target.value;
+                              setForm(current =>
+                                current
+                                  ? { ...current, rentalStartDate: nextDate, expectedDate: nextDate }
+                                  : current
+                              );
+                            }}
+                          />
+                        </label>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Data de retirada dos equipamentos
+                          <Input
+                            className="mt-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                            type="date"
+                            data-testid="quote-rental-end-date"
+                            value={form.rentalEndDate ?? ""}
+                            onChange={event => {
+                              const nextDate = event.target.value;
+                              setForm(current =>
+                                current ? { ...current, rentalEndDate: nextDate } : current
+                              );
+                            }}
+                          />
+                        </label>
+                      </>
+                    ) : (
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Previsão de entrega<Input className="mt-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" type="date" value={form.expectedDate} onChange={event => setForm(current => current ? { ...current, expectedDate: event.target.value } : current)} /></label>
+                    )}
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Forma de pagamento<select className="mt-1 h-10 w-full rounded-md border border-input bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" value={form.paymentMethod} onChange={event => setForm(current => current ? { ...current, paymentMethod: event.target.value } : current)}><option value="">Definir na confirmação</option>{paymentMethods.map(method => <option key={method} value={method}>{method}</option>)}</select></label>
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Condições de pagamento<Input className="mt-1 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100" maxLength={255} placeholder="Ex.: 30/60 dias" value={form.paymentTerms ?? ""} onChange={event => setForm(current => current ? { ...current, paymentTerms: event.target.value } : current)} /></label>
                     <MoneyOrQuantity money label="Desconto do documento" value={form.orderDiscountCents ?? 0} onChange={value => setForm(current => current ? { ...current, orderDiscountCents: value } : current)} />
@@ -2706,37 +2737,6 @@ function SaleFormDialog({
                   </div>
                   {form.documentType === "quote" && (
                     <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-800/40">
-                      {rentalEventsEnabled && (
-                        <div className="mb-4 rounded-xl border border-slate-300/90 bg-white p-3.5 dark:border-slate-700 dark:bg-slate-900/70">
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                            Dados da Locação (JC Eventos)
-                          </p>
-                          <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
-                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                              Data prevista para locação
-                              <Input
-                                className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                                type="date"
-                                value={form.rentalStartDate ?? ""}
-                                onChange={e =>
-                                  setForm(c => (c ? { ...c, rentalStartDate: e.target.value } : c))
-                                }
-                              />
-                            </label>
-                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                              Data de retirada dos equipamentos
-                              <Input
-                                className="mt-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                                type="date"
-                                value={form.rentalEndDate ?? ""}
-                                onChange={e =>
-                                  setForm(c => (c ? { ...c, rentalEndDate: e.target.value } : c))
-                                }
-                              />
-                            </label>
-                          </div>
-                        </div>
-                      )}
                       {ENABLE_VEHICLE_QUOTE_FIELDS && (
                         <>
                           <p className="text-xs font-semibold text-blue-700 dark:text-blue-400">Nicho Automotivo & Serviços</p>

@@ -941,8 +941,8 @@ function Products() {
       sale: (product.salePriceCents / 100).toFixed(2).replace(".", ","),
       minimumStock: product.minimumStock,
       description: product.description ?? "",
-      technicalSpecs: (product as any).technicalSpecs ?? "",
-      dimensions: (product as any).dimensions ?? "",
+      technicalSpecs: product.technicalSpecs ?? "",
+      dimensions: product.dimensions ?? "",
     });
   };
 
@@ -1075,8 +1075,8 @@ function Products() {
               sale: (prod.salePriceCents / 100).toFixed(2).replace(".", ","),
               minimumStock: prod.minimumStock,
               description: prod.description ?? "",
-              technicalSpecs: (prod as any).technicalSpecs ?? "",
-              dimensions: (prod as any).dimensions ?? "",
+              technicalSpecs: prod.technicalSpecs ?? "",
+              dimensions: prod.dimensions ?? "",
             });
           }}
           onProductMediaChanged={(pubId) => {
