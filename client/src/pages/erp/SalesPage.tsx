@@ -70,6 +70,7 @@ import { MoneyInput } from "@/components/erp/MoneyInput";
 import { useDebounce } from "@/hooks/useDebounce";
 import { ENABLE_VEHICLE_QUOTE_FIELDS } from "@shared/tenant-modules";
 import { isRentalEventsQuoteEnabled } from "@shared/rental-events";
+import { getActiveTenantClientId } from "@/lib/tenant-session";
 import {
   Dialog,
   DialogContent,
@@ -2349,7 +2350,7 @@ function SaleFormDialog({
     return Array.from(new Map(sellers.map(s => [s.publicId || s.name, s])).values());
   }, [sellers]);
   const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000 });
-  const rentalEventsEnabled = isRentalEventsQuoteEnabled((meQuery.data as any)?.clientId);
+  const rentalEventsEnabled = isRentalEventsQuoteEnabled(getActiveTenantClientId(meQuery.data));
   const resolveServiceMutation = trpc.erp.services.resolveForSale.useMutation();
   const [resolvingServiceId, setResolvingServiceId] = React.useState<number | null>(null);
   const totals = calculateSalesFormTotals(form);
@@ -2652,6 +2653,22 @@ function SaleFormDialog({
                                   ? `${item.variantName || "Mão de Obra"} · sem baixa de estoque`
                                   : `${item.variantName || item.sku} · disponível ${item.availableQuantity ? formatQuantity(item.availableQuantity) : "—"}`}
                               </span>
+                              {rentalEventsEnabled && form.documentType === "quote" && (
+                                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                                  <Input
+                                    className="h-8 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                                    placeholder="Informação técnica..."
+                                    value={item.technicalSpecs ?? ""}
+                                    onChange={e => patchItem(index, { technicalSpecs: e.target.value })}
+                                  />
+                                  <Input
+                                    className="h-8 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                                    placeholder="Medidas (ex: 5m x 5m)"
+                                    value={item.dimensions ?? ""}
+                                    onChange={e => patchItem(index, { dimensions: e.target.value })}
+                                  />
+                                </div>
+                              )}
                             </div>
                           </div>
                           <MoneyOrQuantity label="Quantidade" value={item.quantity} onChange={value => patchItem(index, { quantity: value })} />

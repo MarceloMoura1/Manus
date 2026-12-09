@@ -647,7 +647,11 @@ export const appRouter = router({
       if (ctx.operationalSessionRejected && ctx.res && ctx.req) {
         try { clearOperationalSessionCookie(ctx.res, ctx.req); } catch {}
       }
-      return { user: ctx.user, sessionRejected: Boolean(ctx.operationalSessionRejected) };
+      return {
+        user: ctx.user,
+        clientId: ctx.tenantId ?? null,
+        sessionRejected: Boolean(ctx.operationalSessionRejected),
+      };
     }),
     logout: publicProcedure.mutation(({ ctx }) => {
       // Limpar o cookie de sessão para encerrar a sessão administrativa

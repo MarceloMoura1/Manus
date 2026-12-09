@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { sanitizeErrorMessage as baseSanitizeErrorMessage } from "./ProductDetailPanel";
 import { isRentalEventsQuoteEnabled } from "@shared/rental-events";
+import { getActiveTenantClientId } from "@/lib/tenant-session";
 
 export function sanitizeErrorMessage(message?: string | null): string {
   if (!message) return "Ocorreu um erro ao processar a requisição.";
@@ -1026,7 +1027,7 @@ export function ProductFormDialog({
   const [brandModalOpen, setBrandModalOpen] = React.useState(false);
 
   const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000, enabled: open });
-  const showRentalFields = isRentalEventsQuoteEnabled((meQuery.data as any)?.clientId);
+  const showRentalFields = isRentalEventsQuoteEnabled(getActiveTenantClientId(meQuery.data));
 
   const categoriesQuery = trpc.erp.categories.list.useQuery(
     { pageSize: 100 },

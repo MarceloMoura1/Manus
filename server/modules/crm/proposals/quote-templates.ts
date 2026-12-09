@@ -100,9 +100,50 @@ export class QuoteTemplatesService {
   ) {}
 
   /**
+   * Garante de forma idempotente o modelo oficial "JC Eventos" (`locacao_eventos`)
+   * exclusivamente para a FaYerS Company LTDA (`cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3`).
+   */
+  async ensureDefaultRentalEventsTemplate(clientId: string): Promise<void> {
+    if (!isRentalEventsQuoteEnabled(clientId)) return;
+    const pool = getPool();
+    const [existing] = await pool.execute<RowDataPacket[]>(
+      `SELECT public_id, is_default
+       FROM megadesk_crm_quote_templates
+       WHERE client_id = ? AND (niche = 'locacao_eventos' OR LOWER(name) = 'jc eventos')
+       LIMIT 1`,
+      [clientId]
+    );
+    if (existing && existing[0]) {
+      return;
+    }
+
+    await pool.execute(
+      `UPDATE megadesk_crm_quote_templates
+       SET is_default = 0
+       WHERE client_id = ?`,
+      [clientId]
+    );
+
+    await pool.execute(
+      `INSERT INTO megadesk_crm_quote_templates
+       (client_id, public_id, name, niche, layout_config, is_default)
+       VALUES (?, ?, 'JC Eventos', 'locacao_eventos', ?, 1)`,
+      [
+        clientId,
+        randomUUID(),
+        JSON.stringify({
+          layout: "locacao_eventos",
+          ...RENTAL_EVENTS_DEFAULT_FISCAL,
+        }),
+      ]
+    );
+  }
+
+  /**
    * List templates filtered strictly by tenant client_id.
    */
   async listTemplates(identity: Identity): Promise<QuoteTemplateItem[]> {
+    await this.ensureDefaultRentalEventsTemplate(identity.clientId);
     const pool = getPool();
     const [rows] = await pool.execute<RowDataPacket[]>(
       `SELECT public_id, name, niche, background_image_url, layout_config, is_default, created_at, updated_at
@@ -115,7 +156,7 @@ export class QuoteTemplatesService {
     return rows.map(r => ({
       publicId: String(r.public_id),
       name: String(r.name),
-      niche: (r.niche || "automotive") as "automotive" | "services" | "general",
+      niche: (r.niche || "automotive") as QuoteTemplateItem["niche"],
       backgroundImageUrl: r.background_image_url ? String(r.background_image_url) : null,
       layoutConfig: typeof r.layout_config === "string" ? JSON.parse(r.layout_config) : (r.layout_config ?? null),
       isDefault: Boolean(r.is_default),

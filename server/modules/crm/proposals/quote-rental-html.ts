@@ -125,9 +125,9 @@ export function renderRentalEventsQuotePages(
 
   const logoBlock = input.company.logoUrl
     ? `<img src="${escapeHtml(input.company.logoUrl)}" alt="JC Eventos" style="width:52px;height:52px;object-fit:contain;border-radius:10px;border:1.5px solid #CBD5E1;background:#0F1114;padding:3px;" />`
-    : `<div style="width:52px;height:52px;border-radius:10px;border:1.5px solid #CBD5E1;background:#0D0F12;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#FFFFFF;font-weight:800;letter-spacing:0.06em;box-shadow:inset 0 0 0 1px rgba(148,163,184,0.25);">
-         <span style="font-size:15px;line-height:1;">JC</span>
-         <span style="font-size:6.5px;color:#CBD5E1;letter-spacing:0.14em;margin-top:2px;">EVENTOS</span>
+    : `<div style="width:54px;height:54px;border-radius:10px;border:1.5px solid #CBD5E1;background:#0D0F12;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;box-shadow:inset 0 0 0 1px rgba(148,163,184,0.25);flex-shrink:0;">
+         <div style="flex:1;display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-weight:900;font-size:17px;letter-spacing:0.06em;">JC</div>
+         <div style="border-top:1px solid #94A3B8;background:#FFFFFF;color:#0D0F12;text-align:center;font-weight:800;font-size:7px;letter-spacing:0.14em;padding:2px 0;">EVENTOS</div>
        </div>`;
 
   return groups.map((pageItems, idx) => {

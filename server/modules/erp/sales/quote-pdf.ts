@@ -547,11 +547,13 @@ function rentalEventsQuotePages(input: QuotePdfInput): string[] {
       // Silver top & bottom hairline
       commands.push(strokeRect(padX, yFromTopMm(10, 38), contentWidth, mmToPt(38), "0.58 0.64 0.72"));
 
-      // JC Eventos Emblem Badge (black/white square with silver border)
+      // JC Eventos Emblem Badge (matte black square with silver border & white bottom EVENTOS strip)
       commands.push(fillRect(padX + mmToPt(4), yFromTopMm(15, 16), mmToPt(16), mmToPt(16), "0.05 0.06 0.07"));
+      commands.push(fillRect(padX + mmToPt(4), yFromTopMm(26.5, 4.5), mmToPt(16), mmToPt(4.5), "1 1 1"));
+      commands.push(strokeLine(padX + mmToPt(4), yFromTopMm(26.5, 0), padX + mmToPt(20), yFromTopMm(26.5, 0), "0.58 0.64 0.72"));
       commands.push(strokeRect(padX + mmToPt(4), yFromTopMm(15, 16), mmToPt(16), mmToPt(16), "0.80 0.84 0.88"));
-      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(23, 12), 12, "JC", "1 1 1"));
-      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(28, 5.5), 5.5, "EVENTOS", "0.80 0.84 0.88"));
+      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(22.5, 12), 12, "JC", "1 1 1"));
+      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(29.8, 5.2), 5.2, "EVENTOS", "0.05 0.06 0.07"));
 
       // Company Fiscal Info (Left)
       commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(17.5, 11), 11, brandTitle, "1 1 1"));

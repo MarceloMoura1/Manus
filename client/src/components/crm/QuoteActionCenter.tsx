@@ -487,11 +487,13 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
               </label>
               {selectedTemplate && (
                 <span className="inline-flex items-center rounded-md bg-violet-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-700 ring-1 ring-inset ring-violet-700/10 dark:bg-violet-950/60 dark:text-violet-300">
-                  {selectedTemplate.niche === "automotive"
-                    ? "AUTOMOTIVO"
-                    : selectedTemplate.niche === "services"
-                      ? "SERVIÇOS"
-                      : "GERAL"}
+                  {selectedTemplate.niche === "locacao_eventos"
+                    ? "LOCAÇÃO / EVENTOS"
+                    : selectedTemplate.niche === "automotive"
+                      ? "AUTOMOTIVO"
+                      : selectedTemplate.niche === "services"
+                        ? "SERVIÇOS"
+                        : "GERAL"}
                 </span>
               )}
             </div>
