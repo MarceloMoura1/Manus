@@ -611,7 +611,7 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
                   variant="ghost"
                   className="h-7 w-7 p-0"
                   disabled={previewPageIndex === 0}
-                  onClick={() => setPreviewPageIndex(0)}
+                  onClick={() => setPreviewPageIndex((p) => Math.max(0, p - 1))}
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </Button>
@@ -624,7 +624,11 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
                   variant="ghost"
                   className="h-7 w-7 p-0"
                   disabled={previewPageIndex === previewQuery.data.totalPages - 1}
-                  onClick={() => setPreviewPageIndex(1)}
+                  onClick={() =>
+                    setPreviewPageIndex((p) =>
+                      Math.min((previewQuery.data?.totalPages ?? 1) - 1, p + 1)
+                    )
+                  }
                 >
                   <ChevronRight className="h-4 w-4" />
                 </Button>
@@ -669,7 +673,9 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
                 size="sm"
                 className="text-xs border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                 onClick={() => {
-                  window.open(`/api/erp/sales/${order.publicId}/pdf`, "_blank");
+                  const params = new URLSearchParams({ fresh: "1" });
+                  if (selectedTemplateId) params.set("templatePublicId", selectedTemplateId);
+                  window.open(`/api/erp/sales/${order.publicId}/pdf?${params.toString()}`, "_blank");
                 }}
               >
                 <FileDown className="mr-1.5 h-3.5 w-3.5" />

@@ -94,24 +94,56 @@ function normalizeText(value: unknown, fallback = "—", limit = 160): string {
   return normalized.normalize("NFC").slice(0, limit);
 }
 
+const WIN_ANSI_EXTENDED: Record<string, string> = {
+  "\u20AC": "\x80", // €
+  "\u201A": "\x82", // ‚
+  "\u0192": "\x83", // ƒ
+  "\u201E": "\x84", // „
+  "\u2026": "\x85", // …
+  "\u2020": "\x86", // †
+  "\u2021": "\x87", // ‡
+  "\u02C6": "\x88", // ˆ
+  "\u2030": "\x89", // ‰
+  "\u0160": "\x8A", // Š
+  "\u2039": "\x8B", // ‹
+  "\u0152": "\x8C", // Œ
+  "\u017D": "\x8E", // Ž
+  "\u2018": "\x91", // ‘
+  "\u2019": "\x92", // ’
+  "\u201C": "\x93", // “
+  "\u201D": "\x94", // ”
+  "\u2022": "\x95", // •
+  "\u2013": "\x96", // –
+  "\u2014": "\x97", // —
+  "\u02DC": "\x98", // ˜
+  "\u2122": "\x99", // ™
+  "\u0161": "\x9A", // š
+  "\u203A": "\x9B", // ›
+  "\u0153": "\x9C", // œ
+  "\u017E": "\x9E", // ž
+  "\u0178": "\x9F", // Ÿ
+  "\u00A0": " ",    // NBSP
+};
+
 function pdfText(value: string): string {
-  // Convert common Portuguese accented characters to ISO-8859-1 (WinAnsi) code points
-  const winAnsi = value
-    .replace(/á/g, "\xE1").replace(/Á/g, "\xC1")
-    .replace(/é/g, "\xE9").replace(/É/g, "\xC9")
-    .replace(/í/g, "\xED").replace(/Í/g, "\xCD")
-    .replace(/ó/g, "\xF3").replace(/Ó/g, "\xD3")
-    .replace(/ú/g, "\xFA").replace(/Ú/g, "\xDA")
-    .replace(/ã/g, "\xE3").replace(/Ã/g, "\xC3")
-    .replace(/õ/g, "\xF5").replace(/Õ/g, "\xD5")
-    .replace(/â/g, "\xE2").replace(/Â/g, "\xC2")
-    .replace(/ê/g, "\xEA").replace(/Ê/g, "\xCA")
-    .replace(/ô/g, "\xF4").replace(/Ô/g, "\xD4")
-    .replace(/ç/g, "\xE7").replace(/Ç/g, "\xC7")
-    .replace(/[\u0000-\u001F\u007F]/g, " ")
-    .replace(/[^\u0020-\u00FF]/g, "?")
-    .replace(/([\\()])/g, "\\$1");
-  return winAnsi;
+  // Normalize to NFC and encode all Portuguese accents + WinAnsi symbols (•, —, –)
+  // without ever emitting stray '?' placeholders.
+  const nfc = value.normalize("NFC");
+  let winAnsi = "";
+  for (const ch of nfc) {
+    const mapped = WIN_ANSI_EXTENDED[ch];
+    if (mapped !== undefined) {
+      winAnsi += mapped;
+      continue;
+    }
+    const code = ch.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) {
+      winAnsi += " ";
+    } else if (code <= 0xff) {
+      winAnsi += ch;
+    }
+  }
+  return winAnsi.replace(/([\\()])/g, "\\$1");
 }
 
 function money(cents: number): string {
@@ -146,16 +178,35 @@ function splitText(value: string, max = 58): string[] {
   return lines;
 }
 
-function text(x: number, y: number, size: number, value: string, color = "0.10 0.15 0.23"): string {
-  return `BT /F1 ${size} Tf ${color} rg 1 0 0 1 ${x} ${y} Tm (${pdfText(value)}) Tj ET`;
+function text(
+  x: number,
+  y: number,
+  size: number,
+  value: string,
+  color = "0.10 0.15 0.23",
+  bold = false
+): string {
+  const font = bold ? "/F2" : "/F1";
+  return `BT ${font} ${size} Tf ${color} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm (${pdfText(value)}) Tj ET`;
 }
 
 function fillRect(x: number, y: number, width: number, height: number, color: string): string {
-  return `${color} rg ${x} ${y} ${width} ${height} re f`;
+  return `${color} rg ${x.toFixed(2)} ${y.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)} re f`;
 }
 
-function strokeLine(x1: number, y1: number, x2: number, y2: number, color = "0.86 0.89 0.93"): string {
-  return `${color} RG 0.6 w ${x1} ${y1} m ${x2} ${y2} l S`;
+function strokeLine(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color = "0.86 0.89 0.93",
+  lineWidth = 0.6,
+  dashed = false
+): string {
+  if (dashed) {
+    return `q ${color} RG ${lineWidth} w [3.5 2] 0 d ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S Q`;
+  }
+  return `${color} RG ${lineWidth} w ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`;
 }
 
 function mmToPt(mm: number): number {
@@ -177,22 +228,201 @@ function fillPolygon(points: Array<[number, number]>, color: string): string {
   return `${color} rg ${path}`;
 }
 
+function roundedRectPath(x: number, y: number, w: number, h: number, r: number): string {
+  const rad = Math.min(r, w / 2, h / 2);
+  const k = rad * 0.55228475;
+  const x0 = x;
+  const y0 = y;
+  const x1 = x + w;
+  const y1 = y + h;
+  return [
+    `${(x0 + rad).toFixed(2)} ${y0.toFixed(2)} m`,
+    `${(x1 - rad).toFixed(2)} ${y0.toFixed(2)} l`,
+    `${(x1 - rad + k).toFixed(2)} ${y0.toFixed(2)} ${x1.toFixed(2)} ${(y0 + rad - k).toFixed(2)} ${x1.toFixed(2)} ${(y0 + rad).toFixed(2)} c`,
+    `${x1.toFixed(2)} ${(y1 - rad).toFixed(2)} l`,
+    `${x1.toFixed(2)} ${(y1 - rad + k).toFixed(2)} ${(x1 - rad + k).toFixed(2)} ${y1.toFixed(2)} ${(x1 - rad).toFixed(2)} ${y1.toFixed(2)} c`,
+    `${(x0 + rad).toFixed(2)} ${y1.toFixed(2)} l`,
+    `${(x0 + rad - k).toFixed(2)} ${y1.toFixed(2)} ${x0.toFixed(2)} ${(y1 - rad + k).toFixed(2)} ${x0.toFixed(2)} ${(y1 - rad).toFixed(2)} c`,
+    `${x0.toFixed(2)} ${(y0 + rad).toFixed(2)} l`,
+    `${x0.toFixed(2)} ${(y0 + rad - k).toFixed(2)} ${(x0 + rad - k).toFixed(2)} ${y0.toFixed(2)} ${(x0 + rad).toFixed(2)} ${y0.toFixed(2)} c`,
+    "h",
+  ].join(" ");
+}
+
+function bottomRoundedRectPath(x: number, y: number, w: number, h: number, r: number): string {
+  const rad = Math.min(r, w / 2, h / 2);
+  const k = rad * 0.55228475;
+  const x0 = x;
+  const y0 = y;
+  const x1 = x + w;
+  const y1 = y + h;
+  return [
+    `${x0.toFixed(2)} ${y1.toFixed(2)} m`,
+    `${x1.toFixed(2)} ${y1.toFixed(2)} l`,
+    `${x1.toFixed(2)} ${(y0 + rad).toFixed(2)} l`,
+    `${x1.toFixed(2)} ${(y0 + rad - k).toFixed(2)} ${(x1 - rad + k).toFixed(2)} ${y0.toFixed(2)} ${(x1 - rad).toFixed(2)} ${y0.toFixed(2)} c`,
+    `${(x0 + rad).toFixed(2)} ${y0.toFixed(2)} l`,
+    `${(x0 + rad - k).toFixed(2)} ${y0.toFixed(2)} ${x0.toFixed(2)} ${(y0 + rad - k).toFixed(2)} ${x0.toFixed(2)} ${(y0 + rad).toFixed(2)} c`,
+    "h",
+  ].join(" ");
+}
+
+function fillRoundedRect(x: number, y: number, w: number, h: number, r: number, color: string): string {
+  return `${color} rg ${roundedRectPath(x, y, w, h, r)} f`;
+}
+
+function strokeRoundedRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  color = "0.80 0.84 0.88",
+  lineWidth = 0.75
+): string {
+  return `${color} RG ${lineWidth} w ${roundedRectPath(x, y, w, h, r)} S`;
+}
+
+function fillHorizontalGradientRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fromRgb: [number, number, number],
+  toRgb: [number, number, number],
+  steps = 24
+): string[] {
+  const out: string[] = [];
+  const stepW = w / steps;
+  for (let i = 0; i < steps; i++) {
+    const t = steps === 1 ? 0 : i / (steps - 1);
+    const r = (fromRgb[0] + (toRgb[0] - fromRgb[0]) * t).toFixed(3);
+    const g = (fromRgb[1] + (toRgb[1] - fromRgb[1]) * t).toFixed(3);
+    const b = (fromRgb[2] + (toRgb[2] - fromRgb[2]) * t).toFixed(3);
+    const stripX = x + i * stepW;
+    const stripW = i === steps - 1 ? w - i * stepW : stepW + 0.6;
+    out.push(fillRect(stripX, y, stripW, h, `${r} ${g} ${b}`));
+  }
+  return out;
+}
+
+function fillBottomRoundedGradientRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fromRgb: [number, number, number],
+  toRgb: [number, number, number],
+  steps = 18
+): string {
+  const strips = fillHorizontalGradientRect(x, y, w, h, fromRgb, toRgb, steps).join("\n");
+  return `q ${bottomRoundedRectPath(x, y, w, h, r)} W n\n${strips}\nQ`;
+}
+
+function drawTagIcon(leftX: number, bottomY: number, size: number, color = "0.18 0.22 0.28"): string[] {
+  // Classic angled price-tag/label icon matching reference design
+  const s = size;
+  const poly = fillPolygon(
+    [
+      [leftX, bottomY + s * 0.95],
+      [leftX + s * 0.48, bottomY + s * 0.95],
+      [leftX + s * 0.98, bottomY + s * 0.45],
+      [leftX + s * 0.50, bottomY],
+      [leftX, bottomY + s * 0.50],
+    ],
+    color
+  );
+  // White pin hole inside upper-left corner of tag
+  const holeR = s * 0.11;
+  const cx = leftX + s * 0.28;
+  const cy = bottomY + s * 0.68;
+  const hole = fillRoundedRect(cx - holeR, cy - holeR, holeR * 2, holeR * 2, holeR, "1 1 1");
+  return [poly, hole];
+}
+
 function strokeRect(x: number, y: number, width: number, height: number, color = "0.89 0.89 0.91", lineWidth = 0.6): string {
-  return `${color} RG ${lineWidth} w ${x} ${y} ${width} ${height} re S`;
+  return `${color} RG ${lineWidth} w ${x.toFixed(2)} ${y.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)} re S`;
 }
 
-function textWidth(value: string, size: number): number {
-  return value.length * size * 0.52;
+function helveticaCharAdvance(ch: string): number {
+  if (ch === " ") return 0.278;
+  if ("ilI.,:;!'|".includes(ch)) return 0.278;
+  if ("jtfr()[]/-•".includes(ch)) return 0.333;
+  if (ch === "—") return 1.0;
+  if (ch === "–") return 0.556;
+  if ("mM".includes(ch)) return 0.833;
+  if (ch === "w") return 0.722;
+  if (ch === "W") return 0.944;
+  if ("CDHNRUGOQCÇÃÕÁÂÀÉÊÍÓÔÚ".includes(ch)) return 0.722;
+  if ("ABEFJKLPTVXYZ".includes(ch)) return 0.667;
+  if (ch >= "A" && ch <= "Z") return 0.68;
+  return 0.556;
 }
 
-function rightText(rightX: number, y: number, size: number, value: string, color = "0.10 0.15 0.23"): string {
-  const x = rightX - textWidth(value, size);
-  return text(Math.round(x), y, size, value, color);
+function textWidth(value: string, size: number, bold = false): number {
+  const nfc = value.normalize("NFC");
+  let sum = 0;
+  for (const ch of nfc) {
+    sum += helveticaCharAdvance(ch);
+  }
+  return sum * size * (bold ? 1.015 : 1.0);
 }
 
-function centerText(centerX: number, y: number, size: number, value: string, color = "0.10 0.15 0.23"): string {
-  const x = centerX - (textWidth(value, size) / 2);
-  return text(Math.round(x), y, size, value, color);
+function wrapTextByWidth(value: string, maxWidthPt: number, size: number, bold = false): string[] {
+  const normalized = normalizeText(value, "", 400);
+  if (!normalized) return ["—"];
+  const words = normalized.split(" ").filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (textWidth(candidate, size, bold) <= maxWidthPt) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      if (textWidth(word, size, bold) > maxWidthPt) {
+        let slice = "";
+        for (const ch of word) {
+          if (textWidth(slice + ch, size, bold) > maxWidthPt && slice) {
+            lines.push(slice);
+            slice = ch;
+          } else {
+            slice += ch;
+          }
+        }
+        current = slice;
+      } else {
+        current = word;
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : ["—"];
+}
+
+function rightText(
+  rightX: number,
+  y: number,
+  size: number,
+  value: string,
+  color = "0.10 0.15 0.23",
+  bold = false
+): string {
+  const x = rightX - textWidth(value, size, bold);
+  return text(x, y, size, value, color, bold);
+}
+
+function centerText(
+  centerX: number,
+  y: number,
+  size: number,
+  value: string,
+  color = "0.10 0.15 0.23",
+  bold = false
+): string {
+  const x = centerX - textWidth(value, size, bold) / 2;
+  return text(x, y, size, value, color, bold);
 }
 
 function quoteStatusLabel(value: string): string {
@@ -393,16 +623,17 @@ function letterheadOverlayPage(input: QuotePdfInput, items: QuotePdfItem[], page
 
 function buildPdf(pages: string[], backgroundImage?: Buffer | null): Buffer {
   const hasBg = Boolean(backgroundImage && backgroundImage.length > 0);
-  const baseObj = hasBg ? 5 : 4;
+  const baseObj = hasBg ? 6 : 5;
   const pageReferences = pages.map((_, index) => ({ page: baseObj + index * 2, contents: baseObj + 1 + index * 2 }));
   const objects = new Map<number, Buffer>();
   objects.set(1, Buffer.from("<< /Type /Catalog /Pages 2 0 R >>", "latin1"));
   objects.set(2, Buffer.from(`<< /Type /Pages /Kids [${pageReferences.map(ref => `${ref.page} 0 R`).join(" ")}] /Count ${pageReferences.length} >>`, "latin1"));
   objects.set(3, Buffer.from("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>", "latin1"));
+  objects.set(4, Buffer.from("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>", "latin1"));
 
   if (hasBg && backgroundImage) {
     const { width, height } = getJpegDimensions(backgroundImage);
-    objects.set(4, Buffer.concat([
+    objects.set(5, Buffer.concat([
       Buffer.from(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${backgroundImage.length} >>\nstream\n`, "latin1"),
       backgroundImage,
       Buffer.from("\nendstream", "latin1"),
@@ -410,8 +641,8 @@ function buildPdf(pages: string[], backgroundImage?: Buffer | null): Buffer {
   }
 
   const resourcesStr = hasBg
-    ? "<< /Font << /F1 3 0 R >> /XObject << /BgImg 4 0 R >> >>"
-    : "<< /Font << /F1 3 0 R >> >>";
+    ? "<< /Font << /F1 3 0 R /F2 4 0 R >> /XObject << /BgImg 5 0 R >> >>"
+    : "<< /Font << /F1 3 0 R /F2 4 0 R >> >>";
 
   pageReferences.forEach((reference, index) => {
     objects.set(reference.page, Buffer.from(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources ${resourcesStr} /Contents ${reference.contents} 0 R >>`, "latin1"));
@@ -482,9 +713,34 @@ export function isRentalEventsQuote(input: QuotePdfInput): boolean {
   return false;
 }
 
+function yAtMm(mmFromTop: number): number {
+  return PAGE_HEIGHT - mmToPt(mmFromTop);
+}
+
+function formatRentalQty(raw: string | number): string {
+  const n = Number(String(raw ?? "").replace(",", "."));
+  if (!Number.isFinite(n)) return normalizeText(String(raw ?? ""), "01", 10);
+  if (Number.isInteger(n) && n >= 0 && n < 10) {
+    return String(n).padStart(2, "0");
+  }
+  return n.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+}
+
+function formatRentalPhone(raw: string | null | undefined): string {
+  const cleaned = normalizeText(raw, "", 32);
+  if (!cleaned) return "—";
+  const digits = cleaned.replace(/\D/g, "");
+  const local = digits.startsWith("55") && digits.length >= 12 ? digits.slice(2) : digits;
+  if (local.length === 11) return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`;
+  if (local.length === 10) return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`;
+  return cleaned;
+}
+
 function rentalEventsQuotePages(input: QuotePdfInput): string[] {
-  const padX = mmToPt(10);
-  const contentWidth = mmToPt(190);
+  const padXMm = 12;
+  const contentWidthMm = 186;
+  const padX = mmToPt(padXMm);
+  const contentWidth = mmToPt(contentWidthMm);
   const items = input.quote.items;
 
   const groups: QuotePdfItem[][] = [];
@@ -499,15 +755,34 @@ function rentalEventsQuotePages(input: QuotePdfInput): string[] {
   }
 
   const totalPages = groups.length;
-  const brandTitle = RENTAL_EVENTS_DEFAULT_FISCAL.brandTitle;
-  const legalName = RENTAL_EVENTS_DEFAULT_FISCAL.legalName;
-  const cnpj = RENTAL_EVENTS_DEFAULT_FISCAL.cnpj;
-  const address = RENTAL_EVENTS_DEFAULT_FISCAL.address;
-  const city = RENTAL_EVENTS_DEFAULT_FISCAL.city;
+  const layoutCfg = (input.template?.layoutConfig || {}) as Record<string, unknown>;
+  const brandTitle =
+    typeof layoutCfg.brandTitle === "string" && layoutCfg.brandTitle.trim()
+      ? layoutCfg.brandTitle.trim()
+      : RENTAL_EVENTS_DEFAULT_FISCAL.brandTitle;
+  const legalName =
+    typeof layoutCfg.legalName === "string" && layoutCfg.legalName.trim()
+      ? layoutCfg.legalName.trim()
+      : RENTAL_EVENTS_DEFAULT_FISCAL.legalName;
+  const cnpj =
+    typeof layoutCfg.cnpj === "string" && layoutCfg.cnpj.trim()
+      ? layoutCfg.cnpj.trim()
+      : RENTAL_EVENTS_DEFAULT_FISCAL.cnpj;
+  const address =
+    typeof layoutCfg.address === "string" && layoutCfg.address.trim()
+      ? layoutCfg.address.trim()
+      : RENTAL_EVENTS_DEFAULT_FISCAL.address;
+  const city =
+    typeof layoutCfg.city === "string" && layoutCfg.city.trim()
+      ? layoutCfg.city.trim()
+      : RENTAL_EVENTS_DEFAULT_FISCAL.city;
 
   const cityUf = [input.quote.customerCity?.trim(), input.quote.customerState?.trim()]
     .filter(Boolean)
     .join("/");
+
+  const headerDarkLeft: [number, number, number] = [0.086, 0.094, 0.114];  // #16181D
+  const headerDarkRight: [number, number, number] = [0.169, 0.180, 0.208]; // #2B2E35
 
   return groups.map((pageItems, pageIndex) => {
     const pageNumber = pageIndex + 1;
@@ -515,191 +790,399 @@ function rentalEventsQuotePages(input: QuotePdfInput): string[] {
     const isLastPage = pageNumber === totalPages;
     const commands: string[] = [];
 
-    // 1. Monochromatic Executive Header (#141619 -> #23272E with silver hairlines)
+    // 1. Full-Bleed Monochromatic Executive Header (#181A1F -> #2B2E35)
     if (isFirstPage) {
-      commands.push(fillRect(padX, yFromTopMm(10, 38), contentWidth, mmToPt(38), "0.08 0.09 0.10"));
-      commands.push(fillRect(padX + mmToPt(122), yFromTopMm(10, 38), mmToPt(68), mmToPt(38), "0.14 0.15 0.18"));
-      // Subtle diagonal silver accents
-      const yBottom = PAGE_HEIGHT - mmToPt(48);
-      const yTop = PAGE_HEIGHT - mmToPt(10);
+      const bannerH = 55;
+      commands.push(
+        ...fillHorizontalGradientRect(0, yFromTopMm(0, bannerH), PAGE_WIDTH, mmToPt(bannerH), headerDarkLeft, headerDarkRight, 28)
+      );
+
+      // Subtle geometric dark diagonal facets matching reference design
       commands.push(
         fillPolygon(
           [
-            [padX + mmToPt(118), yBottom],
-            [padX + mmToPt(120), yBottom],
-            [padX + mmToPt(128), yTop],
-            [padX + mmToPt(126), yTop],
+            [mmToPt(94), yAtMm(0)],
+            [mmToPt(144), yAtMm(0)],
+            [mmToPt(118), yAtMm(26)],
           ],
-          "0.58 0.64 0.72"
+          "0.145 0.157 0.184"
         )
       );
       commands.push(
         fillPolygon(
           [
-            [padX + mmToPt(122), yBottom],
-            [padX + mmToPt(123), yBottom],
-            [padX + mmToPt(131), yTop],
-            [padX + mmToPt(130), yTop],
+            [mmToPt(118), yAtMm(26)],
+            [mmToPt(144), yAtMm(0)],
+            [mmToPt(210), yAtMm(0)],
+            [mmToPt(210), yAtMm(55)],
+            [mmToPt(112), yAtMm(55)],
           ],
-          "0.35 0.39 0.45"
+          "0.157 0.169 0.196"
         )
       );
-      // Silver top & bottom hairline
-      commands.push(strokeRect(padX, yFromTopMm(10, 38), contentWidth, mmToPt(38), "0.58 0.64 0.72"));
+      commands.push(
+        fillPolygon(
+          [
+            [mmToPt(136), yAtMm(55)],
+            [mmToPt(210), yAtMm(55)],
+            [mmToPt(210), yAtMm(18)],
+          ],
+          "0.180 0.192 0.220"
+        )
+      );
 
-      // JC Eventos Emblem Badge (matte black square with silver border & white bottom EVENTOS strip)
-      commands.push(fillRect(padX + mmToPt(4), yFromTopMm(15, 16), mmToPt(16), mmToPt(16), "0.05 0.06 0.07"));
-      commands.push(fillRect(padX + mmToPt(4), yFromTopMm(26.5, 4.5), mmToPt(16), mmToPt(4.5), "1 1 1"));
-      commands.push(strokeLine(padX + mmToPt(4), yFromTopMm(26.5, 0), padX + mmToPt(20), yFromTopMm(26.5, 0), "0.58 0.64 0.72"));
-      commands.push(strokeRect(padX + mmToPt(4), yFromTopMm(15, 16), mmToPt(16), mmToPt(16), "0.80 0.84 0.88"));
-      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(22.5, 12), 12, "JC", "1 1 1"));
-      commands.push(centerText(padX + mmToPt(12), yBaselineFromTopMm(29.8, 5.2), 5.2, "EVENTOS", "0.05 0.06 0.07"));
+      // 2 crisp diagonal silver hairlines
+      commands.push(
+        strokeLine(mmToPt(143), yAtMm(0), mmToPt(115), yAtMm(28), "0.73 0.76 0.81", 1.15)
+      );
+      commands.push(
+        strokeLine(mmToPt(124), yAtMm(40), mmToPt(109), yAtMm(55), "0.73 0.76 0.81", 1.15)
+      );
 
-      // Company Fiscal Info (Left)
-      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(17.5, 11), 11, brandTitle, "1 1 1"));
-      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(24, 7.5), 7.5, `Razao social: ${legalName}`, "0.89 0.91 0.94"));
-      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(29.5, 7.5), 7.5, `CNPJ: ${cnpj}`, "0.80 0.84 0.88"));
-      commands.push(text(padX + mmToPt(23), yBaselineFromTopMm(35, 7.2), 7.2, address, "0.65 0.70 0.77"));
+      // Thin inset silver rectangular frame (#9CA3AF, 1px, ~10px / 3.5mm margin)
+      commands.push(
+        strokeRect(mmToPt(3.8), yFromTopMm(3.5, 48), mmToPt(202.4), mmToPt(48), "0.612 0.639 0.686", 0.85)
+      );
 
-      // Title, #O - {number} & Emission Date (Right, no seller or payment in header)
-      commands.push(rightText(padX + contentWidth - mmToPt(5), yBaselineFromTopMm(18, 7.5), 7.5, "ORCAMENTO DE LOCACAO", "0.80 0.84 0.88"));
-      commands.push(rightText(padX + contentWidth - mmToPt(5), yBaselineFromTopMm(28, 15), 15, formatRentalOrderCode(input.quote.number), "1 1 1"));
-      commands.push(rightText(padX + contentWidth - mmToPt(5), yBaselineFromTopMm(36, 7.5), 7.5, `Emissao: ${formatBrDateSafe(input.quote.issuedOn, "—")}`, "0.80 0.84 0.88"));
+      // Subtle metallic base shadow strip under dark banner
+      commands.push(fillRect(0, yFromTopMm(55, 0.7), PAGE_WIDTH, mmToPt(0.7), "0.58 0.61 0.66"));
+      commands.push(fillRect(0, yFromTopMm(55.7, 0.7), PAGE_WIDTH, mmToPt(0.7), "0.78 0.81 0.85"));
+      commands.push(fillRect(0, yFromTopMm(56.4, 0.7), PAGE_WIDTH, mmToPt(0.7), "0.91 0.93 0.95"));
+
+      // Left Block: Stacked JC Eventos Emblem + Company Fiscal Info below
+      const badgeX = mmToPt(12);
+      const badgeTop = 7.2;
+      const badgeSizeMm = 21.5;
+      const badgeSize = mmToPt(badgeSizeMm);
+      commands.push(
+        fillRoundedRect(badgeX, yFromTopMm(badgeTop, badgeSizeMm), badgeSize, badgeSize, mmToPt(2.0), "0.067 0.075 0.086")
+      );
+      // White EVENTOS pill inside bottom of emblem (no overflow)
+      const pillInset = mmToPt(1.2);
+      const pillTop = badgeTop + 15.0;
+      const pillHMm = 5.2;
+      commands.push(
+        fillRoundedRect(badgeX + pillInset, yFromTopMm(pillTop, pillHMm), badgeSize - pillInset * 2, mmToPt(pillHMm), mmToPt(0.7), "1 1 1")
+      );
+      commands.push(
+        strokeLine(badgeX + pillInset, yAtMm(pillTop - 0.35), badgeX + badgeSize - pillInset, yAtMm(pillTop - 0.35), "0.61 0.64 0.69", 0.55)
+      );
+      commands.push(
+        strokeRoundedRect(badgeX, yFromTopMm(badgeTop, badgeSizeMm), badgeSize, badgeSize, mmToPt(2.0), "0.820 0.835 0.859", 1.1)
+      );
+      commands.push(
+        centerText(badgeX + badgeSize / 2, yAtMm(badgeTop + 10.9), 28, "JC", "1 1 1", true)
+      );
+      commands.push(
+        centerText(badgeX + badgeSize / 2, yAtMm(pillTop + 3.55), 7.3, "EVENTOS", "0.067 0.075 0.086", true)
+      );
+
+      // Company fiscal lines cleanly stacked BELOW logo (3.5mm breathing space)
+      commands.push(text(padX, yAtMm(34.2), 10.2, brandTitle, "1 1 1", true));
+      commands.push(text(padX, yAtMm(38.8), 8.4, `Razão social: ${legalName}`, "0.898 0.906 0.922", false));
+      commands.push(text(padX, yAtMm(42.8), 8.4, `CNPJ: ${cnpj}`, "0.898 0.906 0.922", false));
+      commands.push(text(padX, yAtMm(46.8), 8.4, address, "0.898 0.906 0.922", false));
+
+      // Right Block: ORÇAMENTO DE LOCAÇÃO, #O - {numero}, Emissão (NO seller / NO payment terms)
+      const rightEdge = padX + contentWidth;
+      commands.push(rightText(rightEdge, yAtMm(20.0), 11.8, "ORÇAMENTO DE LOCAÇÃO", "0.722 0.753 0.800", true));
+      commands.push(rightText(rightEdge, yAtMm(31.2), 23.5, formatRentalOrderCode(input.quote.number), "1 1 1", true));
+      commands.push(rightText(rightEdge, yAtMm(38.4), 9.4, `Emissão: ${formatBrDateSafe(input.quote.issuedOn, "—")}`, "0.898 0.906 0.922", false));
     } else {
-      commands.push(fillRect(padX, yFromTopMm(10, 16), contentWidth, mmToPt(16), "0.09 0.10 0.12"));
-      commands.push(strokeRect(padX, yFromTopMm(10, 16), contentWidth, mmToPt(16), "0.58 0.64 0.72"));
-      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(19.5, 9), 9, brandTitle, "1 1 1"));
-      commands.push(rightText(padX + contentWidth - mmToPt(4), yBaselineFromTopMm(19.5, 8.5), 8.5, `ORCAMENTO DE LOCACAO ${formatRentalOrderCode(input.quote.number)}`, "0.80 0.84 0.88"));
+      const compactH = 20;
+      commands.push(
+        ...fillHorizontalGradientRect(0, yFromTopMm(0, compactH), PAGE_WIDTH, mmToPt(compactH), headerDarkLeft, headerDarkRight, 24)
+      );
+      commands.push(
+        strokeRect(mmToPt(3.8), yFromTopMm(2.6, compactH - 5.2), mmToPt(202.4), mmToPt(compactH - 5.2), "0.612 0.639 0.686", 0.75)
+      );
+      commands.push(fillRect(0, yFromTopMm(compactH, 0.7), PAGE_WIDTH, mmToPt(0.7), "0.62 0.65 0.70"));
+      commands.push(fillRect(0, yFromTopMm(compactH + 0.7, 0.7), PAGE_WIDTH, mmToPt(0.7), "0.85 0.87 0.90"));
+      commands.push(text(padX, yAtMm(11.6), 9.8, brandTitle, "1 1 1", true));
+      commands.push(
+        rightText(
+          padX + contentWidth,
+          yAtMm(11.6),
+          9.0,
+          `ORÇAMENTO DE LOCAÇÃO ${formatRentalOrderCode(input.quote.number)}`,
+          "0.80 0.84 0.88",
+          true
+        )
+      );
     }
 
-    // 2. Parallel Info Cards (First Page Only)
-    let cursorTopMm = isFirstPage ? 52 : 30;
+    // 2. Two Parallel Info Cards (DADOS DO CLIENTE & DADOS DA LOCAÇÃO)
+    let cursorTopMm = isFirstPage ? 63.5 : 27.5;
     if (isFirstPage) {
-      const cardW = mmToPt(93);
-      const cardH = mmToPt(32);
-      const rightCardX = padX + mmToPt(97);
+      const cardWMm = 90;
+      const cardW = mmToPt(cardWMm);
+      const rightCardX = padX + mmToPt(96);
+      const cardRadius = mmToPt(2.8);
 
-      // Left: DADOS DO CLIENTE
-      commands.push(fillRect(padX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.97 0.98 0.99"));
-      commands.push(strokeRect(padX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.80 0.84 0.88"));
-      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 6, 7.5), 7.5, "DADOS DO CLIENTE", "0.20 0.25 0.33"));
-      commands.push(strokeLine(padX + mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), padX + cardW - mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), "0.86 0.89 0.93"));
-      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 14, 9), 9, normalizeText(input.quote.customerName, "Cliente", 42), "0.06 0.09 0.16"));
-      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 20, 7.5), 7.5, `Telefone: ${normalizeText(input.quote.customerPhone, "—", 24)}`, "0.28 0.33 0.41"));
-      const docCity = [
-        input.quote.customerCpfCnpj ? `CPF/CNPJ: ${normalizeText(input.quote.customerCpfCnpj, "", 20)}` : "",
-        cityUf ? `Cidade/UF: ${normalizeText(cityUf, "", 24)}` : "",
-      ]
-        .filter(Boolean)
-        .join("  •  ");
-      if (docCity) {
-        commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 26, 7.2), 7.2, docCity, "0.28 0.33 0.41"));
+      const clientLines: Array<{ text: string; bold?: boolean }> = [
+        { text: normalizeText(input.quote.customerName, "Cliente", 48), bold: true },
+        { text: `Telefone: ${formatRentalPhone(input.quote.customerPhone)}` },
+      ];
+      if (input.quote.customerCpfCnpj?.trim()) {
+        clientLines.push({ text: `CPF/CNPJ: ${normalizeText(input.quote.customerCpfCnpj, "", 28)}` });
+      }
+      if (cityUf) {
+        clientLines.push({ text: `Cidade/UF: ${normalizeText(cityUf, "", 38)}` });
+      } else if (input.quote.customerAddress?.trim()) {
+        clientLines.push({ text: `Endereço: ${normalizeText(input.quote.customerAddress, "", 42)}` });
       }
 
-      // Right: DADOS DA LOCAÇÃO
-      commands.push(fillRect(rightCardX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.97 0.98 0.99"));
-      commands.push(strokeRect(rightCardX, yFromTopMm(cursorTopMm, cardH / 2.83465), cardW, cardH, "0.80 0.84 0.88"));
-      commands.push(text(rightCardX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 6, 7.5), 7.5, "DADOS DA LOCACAO", "0.20 0.25 0.33"));
-      commands.push(strokeLine(rightCardX + mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), rightCardX + cardW - mmToPt(4), yFromTopMm(cursorTopMm + 8, 0), "0.86 0.89 0.93"));
-      commands.push(text(rightCardX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 15, 7.5), 7.5, `Data Prevista para Locacao: ${formatBrDateSafe(input.quote.rentalStartDate)}`, "0.12 0.16 0.23"));
-      commands.push(text(rightCardX + mmToPt(4), yBaselineFromTopMm(cursorTopMm + 23, 7.5), 7.5, `Data de Retirada: ${formatBrDateSafe(input.quote.rentalEndDate)}`, "0.12 0.16 0.23"));
+      const cardHMm = Math.max(33, 16.5 + clientLines.length * 5.2 + 3.5);
+      const cardH = mmToPt(cardHMm);
 
-      cursorTopMm += 36;
+      // Left Card: DADOS DO CLIENTE
+      commands.push(fillRoundedRect(padX, yFromTopMm(cursorTopMm, cardHMm), cardW, cardH, cardRadius, "0.973 0.980 0.988"));
+      commands.push(strokeRoundedRect(padX, yFromTopMm(cursorTopMm, cardHMm), cardW, cardH, cardRadius, "0.796 0.835 0.882", 0.8));
+      commands.push(...drawTagIcon(padX + mmToPt(4.5), yAtMm(cursorTopMm + 8.6), mmToPt(4.2), "0.18 0.22 0.28"));
+      commands.push(text(padX + mmToPt(10.5), yAtMm(cursorTopMm + 7.9), 10.6, "DADOS DO CLIENTE", "0.118 0.161 0.231", true));
+      commands.push(strokeLine(padX + mmToPt(4.5), yAtMm(cursorTopMm + 11.2), padX + cardW - mmToPt(4.5), yAtMm(cursorTopMm + 11.2), "0.886 0.910 0.941", 0.7));
+
+      clientLines.forEach((line, idx) => {
+        commands.push(
+          text(
+            padX + mmToPt(4.5),
+            yAtMm(cursorTopMm + 17.4 + idx * 5.3),
+            line.bold ? 9.8 : 9.0,
+            line.text,
+            line.bold ? "0.059 0.090 0.165" : "0.118 0.161 0.231",
+            Boolean(line.bold)
+          )
+        );
+      });
+
+      // Right Card: DADOS DA LOCAÇÃO
+      commands.push(fillRoundedRect(rightCardX, yFromTopMm(cursorTopMm, cardHMm), cardW, cardH, cardRadius, "0.973 0.980 0.988"));
+      commands.push(strokeRoundedRect(rightCardX, yFromTopMm(cursorTopMm, cardHMm), cardW, cardH, cardRadius, "0.796 0.835 0.882", 0.8));
+      commands.push(...drawTagIcon(rightCardX + mmToPt(4.5), yAtMm(cursorTopMm + 8.6), mmToPt(4.2), "0.18 0.22 0.28"));
+      commands.push(text(rightCardX + mmToPt(10.5), yAtMm(cursorTopMm + 7.9), 10.6, "DADOS DA LOCAÇÃO", "0.118 0.161 0.231", true));
+      commands.push(strokeLine(rightCardX + mmToPt(4.5), yAtMm(cursorTopMm + 11.2), rightCardX + cardW - mmToPt(4.5), yAtMm(cursorTopMm + 11.2), "0.886 0.910 0.941", 0.7));
+      commands.push(
+        text(
+          rightCardX + mmToPt(4.5),
+          yAtMm(cursorTopMm + 17.8),
+          9.1,
+          `Data Prevista para Locação: ${formatBrDateSafe(input.quote.rentalStartDate)}`,
+          "0.118 0.161 0.231",
+          false
+        )
+      );
+      commands.push(
+        text(
+          rightCardX + mmToPt(4.5),
+          yAtMm(cursorTopMm + 23.6),
+          9.1,
+          `Data de Retirada: ${formatBrDateSafe(input.quote.rentalEndDate)}`,
+          "0.118 0.161 0.231",
+          false
+        )
+      );
+
+      cursorTopMm += cardHMm + 9.5;
     }
 
-    // 3. DETALHAMENTO DOS EQUIPAMENTOS Table (#1E2229 header)
-    commands.push(fillRect(padX, yFromTopMm(cursorTopMm, 7), contentWidth, mmToPt(7), "0.12 0.13 0.16"));
-    commands.push(text(padX + mmToPt(3), yBaselineFromTopMm(cursorTopMm + 4.8, 7.5), 7.5, "DETALHAMENTO DOS EQUIPAMENTOS", "1 1 1"));
-    cursorTopMm += 7;
+    // 3. Title OUTSIDE & ABOVE the table + Equipment Table
+    commands.push(text(padX, yAtMm(cursorTopMm + 1.0), 11.2, "DETALHAMENTO DOS EQUIPAMENTOS", "0.118 0.161 0.231", true));
+    commands.push(strokeLine(padX, yAtMm(cursorTopMm + 3.6), padX + contentWidth, yAtMm(cursorTopMm + 3.6), "0.796 0.835 0.882", 0.75));
+    cursorTopMm += 7.2;
 
-    commands.push(fillRect(padX, yFromTopMm(cursorTopMm, 7.5), contentWidth, mmToPt(7.5), "0.15 0.17 0.21"));
-    const colQtd = padX;
-    const colEquip = padX + mmToPt(16);
-    const colTech = padX + mmToPt(70);
-    const colMeas = padX + mmToPt(132);
-    const colVal = padX + mmToPt(162);
+    const tableStartMm = cursorTopMm;
+    const headerHMm = 9.0;
 
-    commands.push(centerText(colQtd + mmToPt(8), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "QTD", "0.95 0.96 0.98"));
-    commands.push(text(colEquip + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "EQUIPAMENTO", "0.95 0.96 0.98"));
-    commands.push(text(colTech + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "INFORMACAO TECNICA", "0.95 0.96 0.98"));
-    commands.push(centerText(colMeas + mmToPt(15), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "MEDIDAS", "0.95 0.96 0.98"));
-    commands.push(rightText(padX + contentWidth - mmToPt(3), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, "VALOR", "0.95 0.96 0.98"));
-    cursorTopMm += 7.5;
+    // Column proportions: 8% | 20% | 38% | 18% | 16% = 100% of 186mm
+    const wQtd = contentWidthMm * 0.08;   // 14.88mm
+    const wEquip = contentWidthMm * 0.20; // 37.20mm
+    const wTech = contentWidthMm * 0.38;  // 70.68mm
+    const wMeas = contentWidthMm * 0.18;  // 33.48mm
+    const wVal = contentWidthMm * 0.16;   // 29.76mm
+
+    const x0 = padX;
+    const x1 = x0 + mmToPt(wQtd);
+    const x2 = x1 + mmToPt(wEquip);
+    const x3 = x2 + mmToPt(wTech);
+    const x4 = x3 + mmToPt(wMeas);
+    const x5 = x0 + contentWidth;
+
+    // Dark solid header row (#1C1F24)
+    commands.push(fillRect(x0, yFromTopMm(cursorTopMm, headerHMm), contentWidth, mmToPt(headerHMm), "0.110 0.122 0.141"));
+    const headerBottomY = yAtMm(cursorTopMm + headerHMm);
+    const headerTopY = yAtMm(cursorTopMm);
+    for (const vx of [x1, x2, x3, x4]) {
+      commands.push(strokeLine(vx, headerTopY, vx, headerBottomY, "0.392 0.455 0.545", 0.6));
+    }
+
+    const hdrBaselineY = yAtMm(cursorTopMm + headerHMm / 2 + 1.15);
+    commands.push(centerText((x0 + x1) / 2, hdrBaselineY, 8.6, "QTD", "1 1 1", true));
+    commands.push(text(x1 + mmToPt(2.8), hdrBaselineY, 8.6, "EQUIPAMENTO", "1 1 1", true));
+    commands.push(text(x2 + mmToPt(2.8), hdrBaselineY, 8.6, "INFORMAÇÃO TÉCNICA", "1 1 1", true));
+    commands.push(centerText((x3 + x4) / 2, hdrBaselineY, 8.6, "MEDIDAS", "1 1 1", true));
+    commands.push(rightText(x5 - mmToPt(2.8), hdrBaselineY, 8.6, "VALOR", "1 1 1", true));
+    cursorTopMm += headerHMm;
+
+    const denseRows = pageItems.length >= 7;
+    const maxLinesPerCell = denseRows ? 2 : 3;
+    const lineStepMm = denseRows ? 3.2 : 4.4;
+    const minRowHMm = denseRows ? 7.4 : 11.5;
+    const cellFontSize = denseRows ? 8.1 : 9.0;
+    const techFontSize = denseRows ? 7.9 : 8.8;
 
     pageItems.forEach((item, idx) => {
-      const equipLines = wrapDescription(item.description, 28).slice(0, 2);
-      const techLines = wrapDescription(item.technicalSpecs || "—", 32).slice(0, 2);
-      const lineCount = Math.max(1, equipLines.length, techLines.length);
-      const rowH = 7.5 + (lineCount - 1) * 4;
+      const equipLines = wrapTextByWidth(item.description, mmToPt(wEquip - 5.6), cellFontSize, false).slice(0, maxLinesPerCell);
+      const techText = normalizeText(item.technicalSpecs, "—", 240);
+      const techLines = wrapTextByWidth(techText, mmToPt(wTech - 5.6), techFontSize, false).slice(0, maxLinesPerCell);
+      const measText = normalizeText(item.dimensions, "—", 48);
+      const measLines = wrapTextByWidth(measText, mmToPt(wMeas - 4.4), techFontSize, false).slice(0, 2);
 
-      if (idx % 2 === 1) {
-        commands.push(fillRect(padX, yFromTopMm(cursorTopMm, rowH), contentWidth, mmToPt(rowH), "0.97 0.98 0.99"));
+      const lineCount = Math.max(1, equipLines.length, techLines.length, measLines.length);
+      const rowHMm = Math.max(minRowHMm, lineCount * lineStepMm + (denseRows ? 2.4 : 5.4));
+
+      const rowBg = idx % 2 === 1 ? "0.957 0.965 0.976" : "1 1 1"; // #F4F6F9 / #FFFFFF
+      commands.push(fillRect(x0, yFromTopMm(cursorTopMm, rowHMm), contentWidth, mmToPt(rowHMm), rowBg));
+
+      const rowTopY = yAtMm(cursorTopMm);
+      const rowBotY = yAtMm(cursorTopMm + rowHMm);
+      for (const vx of [x1, x2, x3, x4]) {
+        commands.push(strokeLine(vx, rowTopY, vx, rowBotY, "0.796 0.835 0.882", 0.6));
       }
-      commands.push(strokeLine(padX, yFromTopMm(cursorTopMm + rowH, 0), padX + contentWidth, yFromTopMm(cursorTopMm + rowH, 0), "0.89 0.91 0.94"));
+      commands.push(strokeLine(x0, rowBotY, x5, rowBotY, "0.796 0.835 0.882", 0.6));
 
-      commands.push(centerText(colQtd + mmToPt(8), yBaselineFromTopMm(cursorTopMm + 5, 7.5), 7.5, formatQuantity(item.quantity), "0.06 0.09 0.16"));
+      const rowMidMm = cursorTopMm + rowHMm / 2;
+      const singleLineBaselineY = yAtMm(rowMidMm + (denseRows ? 0.95 : 1.15));
+
+      // QTD (2-digit formatted)
+      commands.push(centerText((x0 + x1) / 2, singleLineBaselineY, cellFontSize, formatRentalQty(item.quantity), "0.118 0.161 0.231", false));
+
+      // EQUIPAMENTO (vertically centered block)
+      const equipBlockH = (equipLines.length - 1) * lineStepMm;
       equipLines.forEach((ln, lIdx) => {
-        commands.push(text(colEquip + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5 + lIdx * 4, 7.3), 7.3, ln, "0.06 0.09 0.16"));
+        const baselineMm = rowMidMm - equipBlockH / 2 + lIdx * lineStepMm + (denseRows ? 0.95 : 1.15);
+        commands.push(text(x1 + mmToPt(2.8), yAtMm(baselineMm), cellFontSize, ln, "0.059 0.090 0.165", false));
       });
-      techLines.forEach((ln, lIdx) => {
-        commands.push(text(colTech + mmToPt(2), yBaselineFromTopMm(cursorTopMm + 5 + lIdx * 4, 7), 7, ln, "0.25 0.30 0.38"));
-      });
-      commands.push(centerText(colMeas + mmToPt(15), yBaselineFromTopMm(cursorTopMm + 5, 7), 7, normalizeText(item.dimensions, "—", 18), "0.25 0.30 0.38"));
-      commands.push(rightText(padX + contentWidth - mmToPt(3), yBaselineFromTopMm(cursorTopMm + 5, 7.5), 7.5, money(item.lineTotalCents), "0.06 0.09 0.16"));
 
-      cursorTopMm += rowH;
+      // INFORMAÇÃO TÉCNICA (vertically centered block)
+      const techBlockH = (techLines.length - 1) * lineStepMm;
+      techLines.forEach((ln, lIdx) => {
+        const baselineMm = rowMidMm - techBlockH / 2 + lIdx * lineStepMm + (denseRows ? 0.95 : 1.15);
+        commands.push(text(x2 + mmToPt(2.8), yAtMm(baselineMm), techFontSize, ln, "0.118 0.161 0.231", false));
+      });
+
+      // MEDIDAS (vertically centered)
+      const measBlockH = (measLines.length - 1) * lineStepMm;
+      measLines.forEach((ln, lIdx) => {
+        const baselineMm = rowMidMm - measBlockH / 2 + lIdx * lineStepMm + (denseRows ? 0.95 : 1.15);
+        commands.push(centerText((x3 + x4) / 2, yAtMm(baselineMm), techFontSize, ln, "0.118 0.161 0.231", false));
+      });
+
+      // VALOR (right-aligned)
+      commands.push(rightText(x5 - mmToPt(2.8), singleLineBaselineY, cellFontSize, money(item.lineTotalCents), "0.059 0.090 0.165", false));
+
+      cursorTopMm += rowHMm;
     });
 
-    // 4. Structured Footer (Last Page Only)
+    // Crisp outer table border (#CBD5E1)
+    commands.push(
+      strokeRect(x0, yFromTopMm(tableStartMm, cursorTopMm - tableStartMm), contentWidth, mmToPt(cursorTopMm - tableStartMm), "0.796 0.835 0.882", 0.75)
+    );
+
+    // 4. Two-Column Footer (Last Page Only — Signature OUTSIDE Conditions Box)
     if (isLastPage) {
-      const footTop = Math.max(cursorTopMm + 6, 215);
-      const leftW = mmToPt(108);
-      const rightX = padX + mmToPt(112);
-      const rightW = mmToPt(78);
+      const colWMm = 90;
+      const colW = mmToPt(colWMm);
+      const rightColX = padX + mmToPt(96);
+      const cardRadius = mmToPt(2.8);
 
-      // Left: CONDIÇÕES COMERCIAIS + Signature
-      commands.push(fillRect(padX, yFromTopMm(footTop, 56), leftW, mmToPt(56), "0.97 0.98 0.99"));
-      commands.push(strokeRect(padX, yFromTopMm(footTop, 56), leftW, mmToPt(56), "0.80 0.84 0.88"));
-      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(footTop + 6, 7.5), 7.5, "CONDICOES COMERCIAIS", "0.20 0.25 0.33"));
-      commands.push(strokeLine(padX + mmToPt(4), yFromTopMm(footTop + 8, 0), padX + leftW - mmToPt(4), yFromTopMm(footTop + 8, 0), "0.86 0.89 0.93"));
+      const hasDiscount = input.quote.discountCents > 0;
+      const finRowHMm = 11.2;
+      const totalBarHMm = 13.0;
+      const rightCardHMm = finRowHMm * (hasDiscount ? 3 : 2) + totalBarHMm;
 
-      let condY = footTop + 13;
-      if (input.quote.paymentMethod) {
-        commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(condY, 7.2), 7.2, `Forma de Pagamento: ${normalizeText(input.quote.paymentMethod, "", 42)}`, "0.15 0.20 0.28"));
-        condY += 5.5;
+      // Build commercial conditions lines
+      const condLines: string[] = [];
+      if (input.quote.paymentMethod?.trim()) {
+        condLines.push(...wrapTextByWidth(`Forma de Pagamento: ${input.quote.paymentMethod.trim()}`, mmToPt(colWMm - 9), 8.9, false).slice(0, 2));
       }
-      commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(condY, 7.2), 7.2, `Condicoes: ${normalizeText(input.quote.paymentTerms, "A combinar", 46)}`, "0.15 0.20 0.28"));
-      if (input.quote.notes) {
-        commands.push(text(padX + mmToPt(4), yBaselineFromTopMm(condY + 5.5, 6.8), 6.8, `Obs: ${normalizeText(input.quote.notes, "", 54)}`, "0.35 0.40 0.48"));
+      const termsVal = normalizeText(input.quote.paymentTerms, condLines.length ? "" : "A combinar", 160);
+      if (termsVal) {
+        condLines.push(...wrapTextByWidth(`Condições: ${termsVal}`, mmToPt(colWMm - 9), 8.9, false).slice(0, 2));
       }
-
-      commands.push(strokeLine(padX + mmToPt(5), yFromTopMm(footTop + 46, 0), padX + mmToPt(65), yFromTopMm(footTop + 46, 0), "0.25 0.30 0.38"));
-      commands.push(centerText(padX + mmToPt(35), yBaselineFromTopMm(footTop + 50, 6.8), 6.8, "Assinatura do Cliente", "0.25 0.30 0.38"));
-      commands.push(strokeLine(padX + mmToPt(72), yFromTopMm(footTop + 46, 0), padX + mmToPt(102), yFromTopMm(footTop + 46, 0), "0.25 0.30 0.38"));
-      commands.push(centerText(padX + mmToPt(87), yBaselineFromTopMm(footTop + 50, 6.8), 6.8, "Data: ___/___/_____", "0.25 0.30 0.38"));
-
-      // Right: Financial Summary + #181B20 TOTAL GERAL
-      commands.push(fillRect(rightX, yFromTopMm(footTop, 56), rightW, mmToPt(56), "0.97 0.98 0.99"));
-      commands.push(strokeRect(rightX, yFromTopMm(footTop, 56), rightW, mmToPt(56), "0.80 0.84 0.88"));
-      commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(footTop + 10, 7.5), 7.5, "Subtotal", "0.28 0.33 0.41"));
-      commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(footTop + 10, 7.5), 7.5, money(input.quote.subtotalCents), "0.06 0.09 0.16"));
-      commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(footTop + 18, 7.5), 7.5, "Frete", "0.28 0.33 0.41"));
-      commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(footTop + 18, 7.5), 7.5, money(input.quote.freightCents), "0.06 0.09 0.16"));
-      if (input.quote.discountCents > 0) {
-        commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(footTop + 26, 7.5), 7.5, "Desconto", "0.10 0.45 0.40"));
-        commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(footTop + 26, 7.5), 7.5, `-${money(input.quote.discountCents)}`, "0.10 0.45 0.40"));
+      if (input.quote.notes?.trim()) {
+        condLines.push(...wrapTextByWidth(`Observações: ${input.quote.notes.trim()}`, mmToPt(colWMm - 9), 8.5, false).slice(0, 3));
       }
 
-      const totalBarTop = footTop + 43;
-      commands.push(fillRect(rightX, yFromTopMm(totalBarTop, 13), rightW, mmToPt(13), "0.09 0.11 0.13"));
-      commands.push(text(rightX + mmToPt(4), yBaselineFromTopMm(totalBarTop + 8.5, 8.5), 8.5, "TOTAL GERAL:", "0.80 0.84 0.88"));
-      commands.push(rightText(rightX + rightW - mmToPt(4), yBaselineFromTopMm(totalBarTop + 8.5, 11.5), 11.5, money(input.quote.totalCents), "1 1 1"));
+      const leftCardHMm = Math.max(rightCardHMm, 16.5 + condLines.length * 5.0 + 4.5);
+      const maxFootTop = 281 - leftCardHMm - 26;
+      const footTop = Math.min(cursorTopMm + 9.0, maxFootTop);
+
+      // Left Column: Compact CONDIÇÕES COMERCIAIS Card
+      commands.push(fillRoundedRect(padX, yFromTopMm(footTop, leftCardHMm), colW, mmToPt(leftCardHMm), cardRadius, "0.973 0.980 0.988"));
+      commands.push(strokeRoundedRect(padX, yFromTopMm(footTop, leftCardHMm), colW, mmToPt(leftCardHMm), cardRadius, "0.796 0.835 0.882", 0.8));
+      commands.push(text(padX + mmToPt(4.5), yAtMm(footTop + 7.9), 10.6, "CONDIÇÕES COMERCIAIS", "0.118 0.161 0.231", true));
+      commands.push(strokeLine(padX + mmToPt(4.5), yAtMm(footTop + 11.2), padX + colW - mmToPt(4.5), yAtMm(footTop + 11.2), "0.886 0.910 0.941", 0.7));
+
+      condLines.forEach((line, idx) => {
+        commands.push(
+          text(padX + mmToPt(4.5), yAtMm(footTop + 17.5 + idx * 5.2), 8.9, line, "0.118 0.161 0.231", false)
+        );
+      });
+
+      // Signature Block BELOW & OUTSIDE the Conditions Card
+      const sigTopMm = footTop + leftCardHMm + 10.5;
+      commands.push(strokeLine(padX, yAtMm(sigTopMm), padX + mmToPt(66), yAtMm(sigTopMm), "0.20 0.25 0.33", 0.85, true));
+      commands.push(text(padX, yAtMm(sigTopMm + 4.8), 9.0, "Assinatura do Cliente", "0.118 0.161 0.231", false));
+      commands.push(text(padX, yAtMm(sigTopMm + 12.6), 9.0, "Data: ____/____/______", "0.118 0.161 0.231", false));
+
+      // Right Column: Financial Summary Card with integrated dark TOTAL GERAL bar
+      commands.push(fillRoundedRect(rightColX, yFromTopMm(footTop, rightCardHMm), colW, mmToPt(rightCardHMm), cardRadius, "0.973 0.980 0.988"));
+
+      // Subtotal Row
+      commands.push(text(rightColX + mmToPt(4.8), yAtMm(footTop + 6.9), 9.5, "Subtotal:", "0.059 0.090 0.165", true));
+      commands.push(rightText(rightColX + colW - mmToPt(4.8), yAtMm(footTop + 6.9), 9.5, money(input.quote.subtotalCents), "0.059 0.090 0.165", true));
+      commands.push(strokeLine(rightColX + mmToPt(3.5), yAtMm(footTop + finRowHMm), rightColX + colW - mmToPt(3.5), yAtMm(footTop + finRowHMm), "0.886 0.910 0.941", 0.7));
+
+      // Frete Row
+      commands.push(text(rightColX + mmToPt(4.8), yAtMm(footTop + finRowHMm + 6.9), 9.5, "Frete:", "0.059 0.090 0.165", true));
+      commands.push(rightText(rightColX + colW - mmToPt(4.8), yAtMm(footTop + finRowHMm + 6.9), 9.5, money(input.quote.freightCents), "0.059 0.090 0.165", true));
+
+      // Optional Desconto Row
+      if (hasDiscount) {
+        commands.push(strokeLine(rightColX + mmToPt(3.5), yAtMm(footTop + finRowHMm * 2), rightColX + colW - mmToPt(3.5), yAtMm(footTop + finRowHMm * 2), "0.886 0.910 0.941", 0.7));
+        commands.push(text(rightColX + mmToPt(4.8), yAtMm(footTop + finRowHMm * 2 + 6.9), 9.3, "Desconto:", "0.059 0.463 0.431", true));
+        commands.push(rightText(rightColX + colW - mmToPt(4.8), yAtMm(footTop + finRowHMm * 2 + 6.9), 9.3, `- ${money(input.quote.discountCents)}`, "0.059 0.463 0.431", true));
+      }
+
+      // Integrated Dark TOTAL GERAL Strip (flush inside rounded bottom corners)
+      const totalBarTop = footTop + rightCardHMm - totalBarHMm;
+      commands.push(
+        fillBottomRoundedGradientRect(
+          rightColX,
+          yFromTopMm(totalBarTop, totalBarHMm),
+          colW,
+          mmToPt(totalBarHMm),
+          cardRadius,
+          headerDarkLeft,
+          headerDarkRight,
+          18
+        )
+      );
+      const totalBaselineY = yAtMm(totalBarTop + totalBarHMm / 2 + 1.55);
+      commands.push(text(rightColX + mmToPt(4.8), totalBaselineY, 11.0, "TOTAL GERAL:", "1 1 1", true));
+      commands.push(rightText(rightColX + colW - mmToPt(4.8), totalBaselineY, 13.0, money(input.quote.totalCents), "1 1 1", true));
+
+      // Crisp outer border over entire financial card
+      commands.push(strokeRoundedRect(rightColX, yFromTopMm(footTop, rightCardHMm), colW, mmToPt(rightCardHMm), cardRadius, "0.796 0.835 0.882", 0.8));
     }
 
-    // 5. Bottom Footer (Every Page)
-    commands.push(strokeLine(padX, yFromTopMm(286, 0), padX + contentWidth, yFromTopMm(286, 0), "0.80 0.84 0.88"));
-    commands.push(text(padX, yBaselineFromTopMm(291, 7), 7, `${city}, ${formatLongBrDate(input.quote.issuedOn)} • Documento emitido via MegaDesk`, "0.40 0.45 0.53"));
-    commands.push(rightText(padX + contentWidth, yBaselineFromTopMm(291, 7), 7, `Pagina ${pageNumber} de ${totalPages}`, "0.40 0.45 0.53"));
+    // 5. Bottom Page Footer (Every Page)
+    commands.push(strokeLine(padX, yAtMm(281.5), padX + contentWidth, yAtMm(281.5), "0.886 0.910 0.941", 0.7));
+    const footerLine = `${city}, ${formatLongBrDate(input.quote.issuedOn)} • Documento emitido via MegaDesk`;
+    commands.push(centerText(PAGE_WIDTH / 2, yAtMm(288.5), 8.4, footerLine, "0.278 0.333 0.412", false));
+    if (totalPages > 1) {
+      commands.push(rightText(padX + contentWidth, yAtMm(288.5), 8.0, `Página ${pageNumber} de ${totalPages}`, "0.392 0.455 0.545", false));
+    }
 
     return commands.join("\n");
   });

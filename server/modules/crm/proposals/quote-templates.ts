@@ -458,6 +458,7 @@ export class QuoteTemplatesService {
           customerCpfCnpj: (quote as any).customerCpfCnpj || null,
           customerCity: (quote as any).customerCity || null,
           customerState: (quote as any).customerState || null,
+          customerAddress: (quote as any).customerAddress || null,
           rentalStartDate: (quote as any).rentalStartDate || null,
           rentalEndDate: (quote as any).rentalEndDate || null,
           paymentMethod: quote.paymentMethod || null,

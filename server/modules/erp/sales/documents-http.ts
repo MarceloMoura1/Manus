@@ -204,7 +204,8 @@ export function createSaleDocumentDownloadHandler(
 export async function getSalePdfFile(
   identity: { clientId: string; userId: string; role: any; userName?: string | null },
   rawIdentifier: string,
-  documentService: SaleDocumentService = service
+  documentService: SaleDocumentService = service,
+  options?: { fresh?: boolean; templatePublicId?: string }
 ): Promise<{ bytes: Buffer; mimeType: string; fileName: string } | null> {
   const resolved = await resolveSaleOrder(identity.clientId, rawIdentifier);
   const salePublicId = resolved?.publicId || (UUID_REGEX.test(rawIdentifier.trim()) ? rawIdentifier.trim() : null);
@@ -216,21 +217,23 @@ export async function getSalePdfFile(
     userName: identity.userName ?? null,
     role: identity.role,
   };
-  try {
-    const docs = await documentService.list(fullIdentity, salePublicId);
-    const activeQuotePdf = docs.find(d => d.documentType === "quote_pdf" && d.state === "active");
-    if (activeQuotePdf) {
-      const downloaded = await documentService.getForDownload(
-        fullIdentity,
-        salePublicId,
-        activeQuotePdf.publicId
-      );
-      if (downloaded?.bytes && downloaded.bytes.length > 0) {
-        return downloaded;
+  if (!options?.fresh) {
+    try {
+      const docs = await documentService.list(fullIdentity, salePublicId);
+      const activeQuotePdf = docs.find(d => d.documentType === "quote_pdf" && d.state === "active");
+      if (activeQuotePdf) {
+        const downloaded = await documentService.getForDownload(
+          fullIdentity,
+          salePublicId,
+          activeQuotePdf.publicId
+        );
+        if (downloaded?.bytes && downloaded.bytes.length > 0) {
+          return downloaded;
+        }
       }
+    } catch (err) {
+      console.warn("[getSalePdfFile] Arquivo físico ausente no storage, regerando PDF JIT:", err);
     }
-  } catch (err) {
-    console.warn("[getSalePdfFile] Arquivo físico ausente no storage, regerando PDF JIT:", err);
   }
 
   try {
@@ -241,6 +244,7 @@ export async function getSalePdfFile(
       {
         salePublicId,
         idempotencyKey: randomUUID(),
+        templatePublicId: options?.templatePublicId,
       }
     );
     if (generated?.bytes && generated.bytes.length > 0) {
@@ -260,10 +264,11 @@ export async function getSalePdfFile(
     import("./quote-pdf"),
   ]);
   const repo = new SaleRepository();
-  const quote = await repo.detail(identity.clientId, salePublicId);
+  const quote = await repo.detail(effectiveClientId, salePublicId);
   if (!quote) return null;
-  const company = await getCompanySettings(identity.clientId).catch(() => null);
+  const company = await getCompanySettings(effectiveClientId).catch(() => null);
   const bytes = renderQuotePdf({
+    clientId: effectiveClientId,
     company: {
       name: company?.companyName ?? null,
       email: company?.primaryEmail ?? null,
@@ -277,16 +282,24 @@ export async function getSalePdfFile(
       issuedOn: quote.commercialDate,
       customerName: quote.customerName,
       customerPhone: (quote as any).customerPhone ?? null,
+      customerCpfCnpj: (quote as any).customerCpfCnpj ?? null,
+      customerCity: (quote as any).customerCity ?? null,
+      customerState: (quote as any).customerState ?? null,
       customerAddress: (quote as any).customerAddress ?? null,
       customerAddressNumber: (quote as any).customerAddressNumber ?? null,
       commercialStatus: quote.commercialStatus,
+      paymentMethod: quote.paymentMethod ?? null,
       paymentTerms: quote.paymentTerms,
       notes: quote.notes,
+      rentalStartDate: (quote as any).rentalStartDate ?? null,
+      rentalEndDate: (quote as any).rentalEndDate ?? null,
       documentCustomName: (quote as any).documentCustomName ?? null,
       serviceMetadata: (quote as any).serviceMetadata ?? null,
       items: quote.items.map(item => ({
         description: item.productName,
         sku: item.sku,
+        technicalSpecs: (item as any).technicalSpecs ?? null,
+        dimensions: (item as any).dimensions ?? null,
         quantity: item.quantity,
         unit: item.unit,
         unitPriceCents: item.unitPriceCents,
@@ -344,7 +357,15 @@ export function createDirectSalePdfDownloadHandler(
         userName: null,
         role: session.role,
       };
-      const file = await getSalePdfFile(identity, rawIdentifier, documentService);
+      const fresh = req.query?.fresh === "1" || req.query?.fresh === "true";
+      const templatePublicId =
+        typeof req.query?.templatePublicId === "string" && req.query.templatePublicId.trim()
+          ? req.query.templatePublicId.trim()
+          : undefined;
+      const file = await getSalePdfFile(identity, rawIdentifier, documentService, {
+        fresh,
+        templatePublicId,
+      });
       if (!file) {
         res.status(404).end();
         return;

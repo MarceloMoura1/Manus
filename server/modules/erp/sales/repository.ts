@@ -136,6 +136,8 @@ type ItemRow = RowDataPacket & {
   sku_snapshot: string;
   technical_specs?: string | null;
   dimensions?: string | null;
+  product_technical_specs?: string | null;
+  product_dimensions?: string | null;
   quantity: string;
   unit_price_cents: number;
   discount_cents: number;
@@ -729,6 +731,7 @@ export class SaleRepository {
     );
     const [items] = await connection.execute<ItemRow[]>(
       `SELECT i.*,p.public_id product_public_id,p.unit,p.barcode,
+              p.technical_specs product_technical_specs,p.dimensions product_dimensions,
               ii.public_id inventory_item_public_id,
               CASE WHEN ii.id IS NULL THEN NULL ELSE COALESCE(ib.quantity,'0.000') END current_available,
               EXISTS(
@@ -831,8 +834,14 @@ export class SaleRepository {
           productName: entry.product_name_snapshot,
           variantName: entry.variant_attributes || entry.variant_name || null,
           sku: entry.sku_snapshot,
-          technicalSpecs: entry.technical_specs ?? null,
-          dimensions: entry.dimensions ?? null,
+          technicalSpecs:
+            typeof entry.technical_specs === "string" && entry.technical_specs.trim() !== ""
+              ? entry.technical_specs
+              : (entry.product_technical_specs ?? null),
+          dimensions:
+            typeof entry.dimensions === "string" && entry.dimensions.trim() !== ""
+              ? entry.dimensions
+              : (entry.product_dimensions ?? null),
           unit: isService ? "serviço" : (entry.unit ?? "unit"),
           quantity: entry.quantity,
           unitPriceCents: Number(entry.unit_price_cents),
@@ -973,8 +982,14 @@ export class SaleRepository {
         name: variantLabel ? `${rows[0].name} · ${variantLabel}` : String(rows[0].name),
         sku: variant[0]?.sku ? String(variant[0].sku) : String(rows[0].sku),
         ...requested,
-        technicalSpecs: requested.technicalSpecs ?? (rows[0].technical_specs ? String(rows[0].technical_specs) : null),
-        dimensions: requested.dimensions ?? (rows[0].dimensions ? String(rows[0].dimensions) : null),
+        technicalSpecs:
+          typeof requested.technicalSpecs === "string" && requested.technicalSpecs.trim() !== ""
+            ? requested.technicalSpecs.trim()
+            : (rows[0].technical_specs ? String(rows[0].technical_specs) : null),
+        dimensions:
+          typeof requested.dimensions === "string" && requested.dimensions.trim() !== ""
+            ? requested.dimensions.trim()
+            : (rows[0].dimensions ? String(rows[0].dimensions) : null),
         lineTotalCents:
           lineTotalCents(requested.quantity, requested.unitPriceCents) - requested.discountCents,
         inventoryItemId: inventoryItem.id,
@@ -1346,8 +1361,8 @@ export class SaleRepository {
           input.paymentTerms,
           input.paymentMethod,
           input.expectedDate,
-          input.rentalStartDate ?? current?.rentalStartDate ?? null,
-          input.rentalEndDate ?? current?.rentalEndDate ?? null,
+          input.rentalStartDate !== undefined ? (input.rentalStartDate || null) : (current?.rentalStartDate ?? null),
+          input.rentalEndDate !== undefined ? (input.rentalEndDate || null) : (current?.rentalEndDate ?? null),
           input.documentCustomName ?? null,
           input.serviceMetadata ? json(input.serviceMetadata) : null,
           json(shippingAddress),
