@@ -1,5 +1,5 @@
 import React from "react";
-import { conversationMediaUrl } from "@/lib/trpc-url";
+import { conversationMediaUrl, resolveApiUrl } from "@/lib/trpc-url";
 import {
   ConversationMediaResource,
   createBrowserConversationMediaDeps,
@@ -16,6 +16,7 @@ type Props = {
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SESSION_TOKEN_REGEX = /^[A-Za-z0-9_-]{43}$/;
 
 export function extractQuotePdfCode(message: any, explicitCaption?: string): string | null {
   if (!message || typeof message !== "object") return null;
@@ -31,6 +32,8 @@ export function extractQuotePdfCode(message: any, explicitCaption?: string): str
     message.mediaReference?.mediaUrl,
     message.mediaReference?.media_url,
     message.mediaReference?.mediaData,
+    message.documentUrl,
+    message.mediaReference?.documentUrl,
   ].filter((v): v is string => typeof v === "string" && v.trim().length > 0);
 
   const fileName = String(
@@ -62,7 +65,7 @@ export function extractQuotePdfCode(message: any, explicitCaption?: string): str
     return null;
   }
 
-  // 1. De orderNumber explícito (ex: "O-22")
+  // 1. De orderNumber explícito (ex: "O-27")
   const orderNumber = message.orderNumber || message.mediaReference?.orderNumber;
   if (typeof orderNumber === "string" && orderNumber.trim().length > 0) {
     return orderNumber.trim();
@@ -76,7 +79,7 @@ export function extractQuotePdfCode(message: any, explicitCaption?: string): str
     }
   }
 
-  // 3. Do fileName (ex: orcamento-O-22.pdf -> O-22 ou Orcamento - FaYers Company - O-22.pdf -> O-22)
+  // 3. Do fileName (ex: orcamento-O-27.pdf -> O-27)
   const fileMatch = /or[çc]amento-([A-Za-z0-9_-]+)\.pdf/i.exec(fileName);
   if (fileMatch?.[1]) {
     return fileMatch[1];
@@ -86,7 +89,7 @@ export function extractQuotePdfCode(message: any, explicitCaption?: string): str
     return embeddedOFile[1].toUpperCase();
   }
 
-  // 4. Do texto da mensagem via regex (ex: "orçamento comercial O-22" ou "proposta comercial *O-22*")
+  // 4. Do texto da mensagem via regex
   const textMatch =
     /or[çc]amento\s+comercial\s+\*?([A-Za-z0-9_-]+)\*?/i.exec(messageText) ||
     /proposta\s+comercial\s+\*?([A-Za-z0-9_-]+)\*?/i.exec(messageText) ||
@@ -97,7 +100,7 @@ export function extractQuotePdfCode(message: any, explicitCaption?: string): str
 
   // 5. Fallback para /api/erp/sales/<id>/pdf ou publicId
   for (const rawUrl of candidateUrls) {
-    const salesUrlMatch = /\/api\/erp\/sales\/([^/?#]+)\/pdf/i.exec(rawUrl);
+    const salesUrlMatch = /\/api\/erp\/sales\/([^/?#]+)\/(?:pdf|documents)/i.exec(rawUrl);
     if (salesUrlMatch?.[1]) {
       return decodeURIComponent(salesUrlMatch[1]);
     }
@@ -107,6 +110,91 @@ export function extractQuotePdfCode(message: any, explicitCaption?: string): str
   }
 
   return null;
+}
+
+export function buildDocumentCandidateUrls(params: {
+  conversationId?: string | null;
+  message: any;
+  caption?: string;
+  effectiveUrl?: string | null;
+  hostname?: string;
+}): string[] {
+  const { conversationId, message, caption, effectiveUrl, hostname } = params;
+  const host =
+    hostname ??
+    (typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost");
+
+  const urls: string[] = [];
+  const pushResolved = (raw: string | null | undefined) => {
+    if (!raw || typeof raw !== "string" || !raw.trim()) return;
+    const resolved = resolveApiUrl(raw, host);
+    if (resolved && !urls.includes(resolved)) {
+      urls.push(resolved);
+    }
+  };
+
+  const publicIdRaw = message?.publicId || message?.mediaReference?.publicId;
+  const salePublicId =
+    typeof publicIdRaw === "string" && UUID_REGEX.test(publicIdRaw.trim())
+      ? publicIdRaw.trim()
+      : null;
+
+  const docIdRaw = message?.documentPublicId || message?.mediaReference?.documentPublicId;
+  const documentPublicId =
+    typeof docIdRaw === "string" && UUID_REGEX.test(docIdRaw.trim())
+      ? docIdRaw.trim()
+      : null;
+
+  const docUrlRaw = message?.documentUrl || message?.mediaReference?.documentUrl;
+
+  // 1. Snapshot imutável específico do documento (se salvo na mensagem)
+  if (salePublicId && documentPublicId) {
+    pushResolved(
+      `/api/erp/sales/${encodeURIComponent(salePublicId)}/documents/${encodeURIComponent(documentPublicId)}?preview=1`
+    );
+  } else if (typeof docUrlRaw === "string" && docUrlRaw.trim()) {
+    const sep = docUrlRaw.includes("?") ? "&" : "?";
+    pushResolved(`${docUrlRaw.trim()}${sep}preview=1`);
+  }
+
+  // 2. Endpoint por UUID imutável da venda/orçamento (sobrevive à conversão O-27 -> V-14)
+  if (salePublicId) {
+    pushResolved(`/api/erp/sales/${encodeURIComponent(salePublicId)}/pdf`);
+  }
+
+  // 3. Bridge autenticado de mídia da conversa (resolve storage privado, quote_document e fallback Evolution)
+  const messageId = String(message?.id || message?.mediaReference?.messageId || "").trim();
+  if (conversationId && messageId) {
+    const bridgeUrl = `${conversationMediaUrl(conversationId, messageId, host)}?inline=1`;
+    if (!urls.includes(bridgeUrl)) {
+      urls.push(bridgeUrl);
+    }
+  }
+
+  // 4. URL explícita persistida na mensagem (resolvida contra a origem real da API)
+  const explicitUrls = [
+    message?.mediaUrl,
+    message?.media_url,
+    message?.url,
+    message?.mediaReference?.url,
+    message?.mediaReference?.mediaUrl,
+    message?.mediaReference?.media_url,
+    effectiveUrl,
+  ];
+  for (const candidate of explicitUrls) {
+    if (typeof candidate === "string" && candidate.trim() && !candidate.startsWith("data:")) {
+      pushResolved(candidate);
+    }
+  }
+
+  // 5. Fallback por código de orçamento (ex: O-27 -> busca também em erp_sale_documents)
+  const quoteCode = extractQuotePdfCode(message, caption);
+  if (quoteCode) {
+    pushResolved(`/api/crm/quotes/${encodeURIComponent(quoteCode)}/pdf`);
+    pushResolved(`/api/erp/sales/${encodeURIComponent(quoteCode)}/pdf`);
+  }
+
+  return urls;
 }
 
 export function ConversationMedia({ conversationId, message, caption, fallback }: Props) {
@@ -119,6 +207,7 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
       message?.content,
       message?.caption,
       message?.quotePdfUrl,
+      message?.documentUrl,
       message?.mediaUrl,
       message?.media_url,
       message?.url,
@@ -131,11 +220,13 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
   );
 
   const resolvedQuoteUrl = React.useMemo(
-    () => (quoteCode ? `/api/crm/quotes/${encodeURIComponent(quoteCode)}/pdf` : null),
+    () => (quoteCode ? resolveApiUrl(`/api/crm/quotes/${encodeURIComponent(quoteCode)}/pdf`) : null),
     [quoteCode]
   );
 
   const explicitDirectUrl =
+    (typeof message.documentUrl === "string" && message.documentUrl) ||
+    (typeof message.mediaReference?.documentUrl === "string" && message.mediaReference.documentUrl) ||
     (typeof message.mediaUrl === "string" && message.mediaUrl) ||
     (typeof message.media_url === "string" && message.media_url) ||
     (typeof message.url === "string" && message.url) ||
@@ -146,7 +237,9 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
     (typeof message.mediaReference?.mediaData === "string" && message.mediaReference.mediaData) ||
     null;
 
-  const directUrl = explicitDirectUrl || resolvedQuoteUrl || null;
+  const directUrl = explicitDirectUrl
+    ? resolveApiUrl(explicitDirectUrl)
+    : resolvedQuoteUrl || null;
 
   const [url, setUrl] = React.useState<string | null>(directUrl);
   const [previewOpen, setPreviewOpen] = React.useState(false);
@@ -193,26 +286,41 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
   }
   if (message.type === "audio") return <audio controls preload="metadata" src={effectiveUrl} className="max-w-full" />;
   if (message.type === "video") return <video controls preload="metadata" src={effectiveUrl} className="max-h-80 rounded-xl" />;
+
+  const triggerDownloadFallback = (blobUrl: string, downloadName: string) => {
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = downloadName;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   const openDocument = async (event: React.MouseEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
     if (isOpeningDocument) return;
 
-    const directCandidate = resolvedQuoteUrl || effectiveUrl;
+    const downloadName = String(message?.fileName || message?.mediaReference?.fileName || "documento.pdf");
+    const directCandidate = effectiveUrl || resolvedQuoteUrl;
     if (!directCandidate && !conversationId) return;
 
     if (directCandidate?.startsWith("data:")) {
-      // Browsers block top-level navigation to data: URLs; convert to a blob URL first.
       const popup = window.open("", "_blank");
       void fetch(directCandidate)
         .then(response => response.blob())
         .then(blob => {
           const blobUrl = URL.createObjectURL(blob);
-          if (popup) popup.location.href = blobUrl;
-          else window.location.assign(blobUrl);
-          window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+          if (popup && !popup.closed) popup.location.replace(blobUrl);
+          else triggerDownloadFallback(blobUrl, downloadName);
+          window.setTimeout(() => URL.revokeObjectURL(blobUrl), 120_000);
         })
-        .catch(() => popup?.close());
+        .catch(() => {
+          popup?.close();
+          toast.error("Não foi possível abrir o documento.");
+        });
       return;
     }
 
@@ -221,52 +329,45 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
 
     if (directCandidate?.startsWith("blob:")) {
       if (pdfTab && !pdfTab.closed) {
-        pdfTab.location.href = directCandidate;
+        pdfTab.location.replace(directCandidate);
       } else {
-        window.location.assign(directCandidate);
+        triggerDownloadFallback(directCandidate, downloadName);
       }
       return;
     }
 
+    if (pdfTab && !pdfTab.closed) {
+      try {
+        pdfTab.document.title = `Carregando ${downloadName}...`;
+        pdfTab.document.body.innerHTML =
+          '<div style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#0f172a;color:#e2e8f0;font-size:14px;">Carregando documento...</div>';
+      } catch {
+        // Ignora se o navegador restringir acesso ao document da nova aba
+      }
+    }
+
     setIsOpeningDocument(true);
     try {
+      // Envia apenas cabeçalhos permitidos pela política de CORS (sem x-user-email)
+      // A autenticação operacional ocorre via cookie httpOnly com credentials: "include".
       const headers: Record<string, string> = {};
-      let sessionToken = localStorage.getItem("megadesk-session-token");
+      let validSessionToken: string | null = null;
       try {
-        const storedSession = localStorage.getItem("megadesk_session_v1");
-        if (storedSession) {
-          const parsed = JSON.parse(storedSession);
-          if (parsed?.token && !sessionToken) {
-            sessionToken = String(parsed.token);
-          }
-          if (parsed?.clientId) headers["x-tenant-id"] = String(parsed.clientId);
-          if (parsed?.userRole) headers["x-user-role"] = String(parsed.userRole);
-          if (parsed?.userEmail) headers["x-user-email"] = String(parsed.userEmail);
+        const storedToken = localStorage.getItem("megadesk-session-token")?.trim();
+        if (storedToken && SESSION_TOKEN_REGEX.test(storedToken)) {
+          validSessionToken = storedToken;
+          headers["Authorization"] = `Bearer ${storedToken}`;
         }
       } catch {
-        // Ignora parse se inválido
-      }
-      if (sessionToken) {
-        headers["Authorization"] = `Bearer ${sessionToken}`;
+        // Ignora indisponibilidade de storage
       }
 
-      const messageId = String(message?.id || message?.mediaReference?.messageId || "").trim();
-
-      // Monta lista ordenada de URLs para tentar
-      const candidateUrls: string[] = [];
-      if (resolvedQuoteUrl) candidateUrls.push(resolvedQuoteUrl);
-      if (quoteCode && !candidateUrls.includes(`/api/erp/sales/${encodeURIComponent(quoteCode)}/pdf`)) {
-        candidateUrls.push(`/api/erp/sales/${encodeURIComponent(quoteCode)}/pdf`);
-      }
-      if (effectiveUrl && !candidateUrls.includes(effectiveUrl)) {
-        candidateUrls.push(effectiveUrl);
-      }
-      if (conversationId && messageId) {
-        const mediaEndpoint = `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/media`;
-        if (!candidateUrls.includes(mediaEndpoint)) {
-          candidateUrls.push(mediaEndpoint);
-        }
-      }
+      const candidateUrls = buildDocumentCandidateUrls({
+        conversationId,
+        message,
+        caption,
+        effectiveUrl,
+      });
 
       let successfulBlobUrl: string | null = null;
       let lastErrorMessage = "";
@@ -274,10 +375,9 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
       for (const rawUrl of candidateUrls) {
         try {
           let fetchUrl = rawUrl;
-          const effectiveToken = sessionToken || (headers["Authorization"] ? headers["Authorization"].replace(/^Bearer\s+/i, "") : null);
-          if (effectiveToken && !fetchUrl.includes("token=")) {
+          if (validSessionToken && !fetchUrl.includes("token=")) {
             const separator = fetchUrl.includes("?") ? "&" : "?";
-            fetchUrl = `${fetchUrl}${separator}token=${encodeURIComponent(effectiveToken)}`;
+            fetchUrl = `${fetchUrl}${separator}token=${encodeURIComponent(validSessionToken)}`;
           }
 
           const res = await fetch(fetchUrl, {
@@ -304,26 +404,32 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
             continue;
           }
 
-          const isPdfSignature = bytes.length >= 4 &&
+          const isPdfSignature =
+            bytes.length >= 4 &&
             bytes[0] === 0x25 && // %
             bytes[1] === 0x50 && // P
             bytes[2] === 0x44 && // D
             bytes[3] === 0x46;   // F
 
-          const isPdfExpected = Boolean(resolvedQuoteUrl) ||
+          const isPdfExpected =
+            Boolean(resolvedQuoteUrl) ||
             Boolean(quoteCode) ||
             contentType.toLowerCase().includes("pdf") ||
-            /\.pdf$/i.test(String(message?.fileName || ""));
+            /\.pdf$/i.test(downloadName);
 
           if (isPdfExpected && !isPdfSignature) {
-            const isBinaryImage = (bytes[0] === 0x89 && bytes[1] === 0x50) || (bytes[0] === 0xFF && bytes[1] === 0xD8);
+            const isBinaryImage =
+              (bytes[0] === 0x89 && bytes[1] === 0x50) ||
+              (bytes[0] === 0xff && bytes[1] === 0xd8);
             if (!isBinaryImage) {
-              lastErrorMessage = "Assinatura %PDF não encontrada no arquivo";
+              lastErrorMessage = "Arquivo recebido não é um PDF válido";
               continue;
             }
           }
 
-          const finalMime = isPdfSignature ? "application/pdf" : (contentType || "application/octet-stream");
+          const finalMime = isPdfSignature
+            ? "application/pdf"
+            : (contentType || "application/octet-stream");
           const blob = new Blob([arrayBuf], { type: finalMime });
           successfulBlobUrl = URL.createObjectURL(blob);
           break;
@@ -334,27 +440,33 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
 
       if (successfulBlobUrl) {
         if (pdfTab && !pdfTab.closed) {
-          pdfTab.location.href = successfulBlobUrl;
+          pdfTab.location.replace(successfulBlobUrl);
         } else {
-          window.location.assign(successfulBlobUrl);
+          triggerDownloadFallback(successfulBlobUrl, downloadName);
         }
         window.setTimeout(() => URL.revokeObjectURL(successfulBlobUrl!), 120_000);
       } else {
         pdfTab?.close();
-        toast.error(`Não foi possível carregar o documento (${lastErrorMessage || "arquivo não encontrado"}).`);
+        toast.error(
+          `Não foi possível abrir o documento (${lastErrorMessage || "arquivo não encontrado"}).`
+        );
       }
     } catch (err: any) {
       pdfTab?.close();
       console.error("[ConversationMedia] Erro ao abrir documento autenticado:", err);
-      toast.error(`Não foi possível carregar o documento (${err?.message || "falha de rede"}).`);
+      toast.error(
+        `Não foi possível abrir o documento (${err?.message || "falha de rede"}).`
+      );
     } finally {
       setIsOpeningDocument(false);
     }
   };
 
   return (
-    <button
-      type="button"
+    <a
+      href={effectiveUrl}
+      target="_blank"
+      rel="noopener noreferrer"
       data-href={effectiveUrl}
       data-target="_blank"
       onClick={openDocument}
@@ -371,6 +483,6 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
       <span className="truncate max-w-[220px]">
         {isOpeningDocument ? "Abrindo documento…" : (message.fileName || "Baixar documento")}
       </span>
-    </button>
+    </a>
   );
 }

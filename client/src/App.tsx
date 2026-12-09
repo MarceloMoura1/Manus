@@ -12,6 +12,7 @@ import { PublicDeliveryTrackingPage } from "./pages/PublicDeliveryTrackingPage";
 import { trpc } from "./lib/trpc";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { Toaster } from "sonner";
 import { browserBrandForHostname } from "./lib/browser-branding";
 import { trpcBaseUrl } from "./lib/trpc-url";
 
@@ -114,6 +115,7 @@ export default function App() {
     <ThemeProvider>
       <trpc.Provider client={trpcClient} queryClient={queryClient}>
         <QueryClientProvider client={queryClient}>
+          {!isAdminRoute() && <Toaster richColors position="top-right" />}
           <ErrorBoundary>
             {publicRoute ? (
               <PublicDeliveryTrackingPage token={publicToken} />

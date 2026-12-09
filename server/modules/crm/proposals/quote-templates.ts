@@ -968,6 +968,7 @@ export class QuoteTemplatesService {
       publicId: string;
       phone?: string;
       customMessage?: string;
+      templatePublicId?: string;
       idempotencyKey?: string;
     }
   ): Promise<{
@@ -1011,6 +1012,7 @@ export class QuoteTemplatesService {
     // Verify if PDF physically exists in storage for this quote
     let pdfBytes: Buffer | null = null;
     let fileName = "";
+    let storedDocumentPublicId: string | null = null;
 
     try {
       const existingDocs = await this.documentService.list(identity, input.publicId);
@@ -1027,6 +1029,7 @@ export class QuoteTemplatesService {
         if (downloaded.bytes && downloaded.bytes.length > 0) {
           pdfBytes = downloaded.bytes;
           fileName = downloaded.fileName;
+          storedDocumentPublicId = activeQuotePdf.publicId;
         }
       }
     } catch (docErr) {
@@ -1040,18 +1043,22 @@ export class QuoteTemplatesService {
         const generated = await (this.quotePdfService as any).generateWithBuffer(identity, {
           salePublicId: input.publicId,
           idempotencyKey,
+          templatePublicId: input.templatePublicId,
         });
         if (generated?.bytes) {
           pdfBytes = generated.bytes;
           fileName = generated.document?.fileName || "";
+          storedDocumentPublicId = generated.document?.publicId || null;
         }
       }
       if (!pdfBytes) {
         const generated = await this.quotePdfService.generate(identity, {
           salePublicId: input.publicId,
           idempotencyKey,
+          templatePublicId: input.templatePublicId,
         });
         fileName = generated.fileName;
+        storedDocumentPublicId = generated.publicId || null;
         try {
           const downloaded = await this.documentService.getForDownload(
             identity,
@@ -1209,6 +1216,9 @@ export class QuoteTemplatesService {
       const now = new Date();
       const timeLabel = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
       const pdfUrl = `/api/erp/sales/${quote.publicId}/pdf`;
+      const documentUrl = storedDocumentPublicId
+        ? `/api/erp/sales/${quote.publicId}/documents/${storedDocumentPublicId}`
+        : null;
       const quotePdfUrl = `/api/crm/quotes/${encodeURIComponent(quote.orderNumber || quote.publicId)}/pdf`;
       const mediaReference = {
         messageId: messageRecordId,
@@ -1216,6 +1226,9 @@ export class QuoteTemplatesService {
         mediaUrl: pdfUrl,
         media_url: pdfUrl,
         mediaData: pdfUrl,
+        documentUrl,
+        documentPublicId: storedDocumentPublicId,
+        templatePublicId: input.templatePublicId || null,
         quotePdfUrl,
         fileName,
         mimeType: "application/pdf",
@@ -1308,6 +1321,9 @@ export class QuoteTemplatesService {
         mediaUrl: pdfUrl,
         media_url: pdfUrl,
         mediaData: pdfUrl,
+        documentUrl,
+        documentPublicId: storedDocumentPublicId,
+        templatePublicId: input.templatePublicId || null,
         quotePdfUrl,
         publicId: quote.publicId,
         orderNumber: quote.orderNumber,

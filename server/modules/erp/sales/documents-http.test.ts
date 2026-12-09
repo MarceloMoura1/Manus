@@ -96,6 +96,45 @@ describe("sale document authenticated download", () => {
     expect(response.status).toHaveBeenCalledWith(200);
     expect(response.headers["Content-Type"]).toBe("application/pdf");
     expect(response.headers["Content-Disposition"]).toContain("orcamento-O-21.pdf");
+    expect(response.headers["Content-Security-Policy"]).toBeUndefined();
     expect(response.body).toEqual(Buffer.from("PDF-BYTES"));
+  });
+
+  it("resolves converted quote code (e.g. O-27 -> V-14) via active erp_sale_documents filename fallback", async () => {
+    const dbMod = await import("../../../db");
+    const executeMock = vi.fn(async (sql: string) => {
+      if (/FROM erp_sale_documents d/i.test(sql)) {
+        return [
+          [
+            {
+              public_id: salePublicId,
+              client_id: "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3",
+              order_number: "V-14",
+            },
+          ],
+          [],
+        ] as any;
+      }
+      return [[], []] as any;
+    });
+    const spy = vi.spyOn(dbMod, "getPool").mockReturnValue({ execute: executeMock } as any);
+    try {
+      const { resolveSaleOrder } = await import("./documents-http");
+      const resolved = await resolveSaleOrder(
+        "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3",
+        "O-27"
+      );
+      expect(resolved).toEqual({
+        publicId: salePublicId,
+        clientId: "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3",
+        orderNumber: "V-14",
+      });
+      expect(executeMock).toHaveBeenCalledWith(
+        expect.stringMatching(/FROM erp_sale_documents d/i),
+        expect.arrayContaining(["cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3", "%O-27%"])
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

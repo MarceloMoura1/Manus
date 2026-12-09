@@ -173,6 +173,10 @@ export function createConversationMediaHandler(
         ].join(" ");
         const quoteIdentifier =
           (typeof reference.publicId === "string" && reference.publicId) ||
+          (typeof reference.url === "string" &&
+            /\/api\/erp\/sales\/([^/?#]+)\/(?:pdf|documents)/i.exec(reference.url)?.[1]) ||
+          (typeof reference.documentUrl === "string" &&
+            /\/api\/erp\/sales\/([^/?#]+)\/documents/i.exec(reference.documentUrl)?.[1]) ||
           (typeof reference.orderNumber === "string" && reference.orderNumber) ||
           (typeof reference.url === "string" &&
             /\/api\/(?:crm\/quotes|erp\/sales)\/([^/?#]+)\/pdf/i.exec(reference.url)?.[1]) ||
@@ -194,7 +198,14 @@ export function createConversationMediaHandler(
                 role: identity.role,
                 userName: null,
               },
-              quoteIdentifier
+              quoteIdentifier,
+              undefined,
+              {
+                templatePublicId:
+                  typeof reference.templatePublicId === "string" && reference.templatePublicId
+                    ? reference.templatePublicId
+                    : undefined,
+              }
             ) : null;
             if (quoteFile) {
               content = {
@@ -239,21 +250,51 @@ export function createConversationMediaHandler(
         res.status(404).end(); return;
       }
       const legacy = findLegacyConversationMedia(legacyRows[0]?.messagesJson, messageId);
-      const content = dataUrl(legacy?.mediaData);
       if (!legacy) {
         reportDiagnostic(logger, "LEGACY_MEDIA_NOT_FOUND", correlationId);
         res.status(404).end(); return;
       }
-      if (!content) {
-        reportDiagnostic(logger, "INVALID_MEDIA_REFERENCE", correlationId);
-        res.status(404).end(); return;
+      const inlineContent = dataUrl(legacy?.mediaData);
+      if (inlineContent) {
+        bytes = inlineContent.bytes;
+        mimeType = inlineContent.mime;
+        fileName = legacy.fileName;
+        messageType = legacy.messageType;
+      } else {
+        const legacyQuoteId =
+          (typeof legacy.mediaData === "string" &&
+            /\/api\/(?:erp\/sales|crm\/quotes)\/([^/?#]+)\/pdf/i.exec(legacy.mediaData)?.[1]) ||
+          (typeof legacy.fileName === "string" &&
+            /or[çc]amento-([A-Za-z0-9_-]+)\.pdf/i.exec(legacy.fileName)?.[1]) ||
+          (typeof legacy.fileName === "string" &&
+            /\b(O-\d+)\b/i.exec(legacy.fileName)?.[1]) ||
+          null;
+        const quoteFile = legacyQuoteId
+          ? await getSalePdfFile(
+              {
+                clientId: identity.tenantId,
+                userId: identity.userId,
+                role: identity.role,
+                userName: null,
+              },
+              legacyQuoteId
+            ).catch(() => null)
+          : null;
+        if (!quoteFile) {
+          reportDiagnostic(logger, "INVALID_MEDIA_REFERENCE", correlationId);
+          res.status(404).end(); return;
+        }
+        bytes = quoteFile.bytes;
+        mimeType = quoteFile.mimeType;
+        fileName = quoteFile.fileName;
+        messageType = legacy.messageType || "document";
       }
-      bytes = content.bytes;
-      mimeType = content.mime;
-      fileName = legacy.fileName;
-      messageType = legacy.messageType;
     }
-    const attachment = messageType === "document" || !/^(image|audio|video)\//.test(mimeType);
+    const inlineRequested = req.query?.inline === "1" || req.query?.inline === "true";
+    const attachment =
+      inlineRequested && mimeType === "application/pdf"
+        ? false
+        : (messageType === "document" || !/^(image|audio|video)\//.test(mimeType));
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Type", mimeType);
     res.setHeader("Content-Disposition", `${attachment ? "attachment" : "inline"}; filename=\"${safeName(fileName)}\"`);

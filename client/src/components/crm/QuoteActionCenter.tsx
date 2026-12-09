@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { resolveApiUrl } from "@/lib/trpc-url";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -675,7 +676,11 @@ export function QuoteActionCenter({ order, canWrite, onRefresh }: QuoteActionCen
                 onClick={() => {
                   const params = new URLSearchParams({ fresh: "1" });
                   if (selectedTemplateId) params.set("templatePublicId", selectedTemplateId);
-                  window.open(`/api/erp/sales/${order.publicId}/pdf?${params.toString()}`, "_blank");
+                  window.open(
+                    resolveApiUrl(`/api/erp/sales/${order.publicId}/pdf?${params.toString()}`),
+                    "_blank",
+                    "noopener,noreferrer"
+                  );
                 }}
               >
                 <FileDown className="mr-1.5 h-3.5 w-3.5" />

@@ -614,6 +614,7 @@ describe("QuoteTemplatesService", () => {
       });
 
       mockQuotePdfService.generate.mockResolvedValueOnce({
+        publicId: "3400cc4c-7c8b-462a-95e8-9d0390077bbb",
         filePublicId: "doc-media-check",
         fileName: "Orcamento_Carlos.pdf",
       });
@@ -638,6 +639,7 @@ describe("QuoteTemplatesService", () => {
       await service.sendQuoteWhatsApp(identity, {
         publicId: "sale-media-check",
         phone: "11999991111",
+        templatePublicId: "tpl-jc-1",
       });
 
       const insertCall = execCalls.find((c) =>
@@ -647,6 +649,11 @@ describe("QuoteTemplatesService", () => {
       const mediaRefObj = JSON.parse(insertCall.params[6]);
       expect(mediaRefObj.url).toBe("/api/erp/sales/sale-media-check/pdf");
       expect(mediaRefObj.mediaUrl).toBe("/api/erp/sales/sale-media-check/pdf");
+      expect(mediaRefObj.documentPublicId).toBe("3400cc4c-7c8b-462a-95e8-9d0390077bbb");
+      expect(mediaRefObj.documentUrl).toBe(
+        "/api/erp/sales/sale-media-check/documents/3400cc4c-7c8b-462a-95e8-9d0390077bbb"
+      );
+      expect(mediaRefObj.templatePublicId).toBe("tpl-jc-1");
       expect(mediaRefObj.mimeType).toBe("application/pdf");
 
       const updateCall = execCalls.find((c) =>
@@ -655,6 +662,8 @@ describe("QuoteTemplatesService", () => {
       expect(updateCall).toBeDefined();
       const messagesJson = JSON.parse(updateCall.params[0]);
       expect(messagesJson[0].url).toBe("/api/erp/sales/sale-media-check/pdf");
+      expect(messagesJson[0].documentPublicId).toBe("3400cc4c-7c8b-462a-95e8-9d0390077bbb");
+      expect(messagesJson[0].templatePublicId).toBe("tpl-jc-1");
       expect(messagesJson[0].from).toBe("agent");
       expect(messagesJson[0].sender).toBe("operator");
       expect(messagesJson[0].direction).toBe("outbound");

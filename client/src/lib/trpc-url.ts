@@ -4,18 +4,44 @@ export function isUserPersonalizationBackgroundPath(value: string | null | undef
   return Boolean(value && (value === USER_PERSONALIZATION_BACKGROUND_PATH || value.startsWith(`${USER_PERSONALIZATION_BACKGROUND_PATH}?`)));
 }
 
-export function trpcBaseUrl(hostname = window.location.hostname): string {
+export function trpcBaseUrl(
+  hostname = typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost",
+): string {
   return hostname.endsWith("megadesk.online")
     ? "https://api.megadesk.online/api/trpc"
     : "/api/trpc";
 }
 
-export function trpcProcedureUrl(procedure: string, hostname = window.location.hostname): string {
+export function apiOrigin(
+  hostname = typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost",
+): string {
+  return trpcBaseUrl(hostname).replace(/\/api\/trpc$/, "");
+}
+
+export function resolveApiUrl(
+  pathOrUrl: string,
+  hostname = typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost",
+): string {
+  const trimmed = pathOrUrl.trim();
+  if (!trimmed) return trimmed;
+  if (/^(https?:|blob:|data:)/i.test(trimmed)) return trimmed;
+  const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return `${apiOrigin(hostname)}${normalized}`;
+}
+
+export function trpcProcedureUrl(
+  procedure: string,
+  hostname = typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost",
+): string {
   return `${trpcBaseUrl(hostname)}/${procedure}`;
 }
 
-export function conversationMediaUrl(conversationId: string, messageId: string, hostname = window.location.hostname): string {
-  return `${trpcBaseUrl(hostname).replace(/\/api\/trpc$/, "")}/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/media`;
+export function conversationMediaUrl(
+  conversationId: string,
+  messageId: string,
+  hostname = typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost",
+): string {
+  return `${apiOrigin(hostname)}/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/media`;
 }
 
 export function userPersonalizationBackgroundUrl(hostname = window.location.hostname): string {

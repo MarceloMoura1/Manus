@@ -81,7 +81,37 @@ export async function resolveSaleOrder(
     }
   }
 
-  // 2. Fallback sem restrição de tenant (ex: admin ou cross-tenant)
+  // 2. Fallback por arquivo de documento gerado (ex: orçamento O-27 convertido em venda V-14)
+  if (clientId) {
+    for (const cand of candidates) {
+      const likePattern = `%${cand}%`;
+      try {
+        const [docRows] = await pool.execute<any[]>(
+          `SELECT o.public_id, o.client_id, o.order_number
+           FROM erp_sale_documents d
+           INNER JOIN megadesk_crm_client_files f
+             ON f.client_id = d.client_id AND f.id = d.client_file_id
+           INNER JOIN erp_sale_orders o
+             ON o.client_id = d.client_id AND o.id = d.sale_order_id
+           WHERE d.client_id = ? AND d.state = 'active' AND f.state = 'active'
+             AND (f.file_name = ? OR f.file_name LIKE ?)
+           ORDER BY d.id DESC LIMIT 1`,
+          [clientId, cand, likePattern]
+        );
+        if (docRows && docRows[0]?.public_id) {
+          return {
+            publicId: String(docRows[0].public_id),
+            clientId: String(docRows[0].client_id),
+            orderNumber: String(docRows[0].order_number),
+          };
+        }
+      } catch (err) {
+        console.warn("[resolveSaleOrder] Erro ao consultar erp_sale_documents por file_name:", err);
+      }
+    }
+  }
+
+  // 3. Fallback sem restrição de tenant (ex: admin ou cross-tenant)
   for (const cand of candidates) {
     try {
       const [fallbackRows] = await pool.execute<any[]>(
@@ -267,6 +297,31 @@ export async function getSalePdfFile(
   const quote = await repo.detail(effectiveClientId, salePublicId);
   if (!quote) return null;
   const company = await getCompanySettings(effectiveClientId).catch(() => null);
+  let fallbackTemplate: {
+    name?: string | null;
+    niche?: string | null;
+    layoutConfig?: Record<string, unknown> | null;
+  } | null = null;
+  try {
+    const pool = getPool();
+    const [tplRows] = await pool.execute<any[]>(
+      `SELECT name, niche, layout_config FROM megadesk_crm_quote_templates
+       WHERE client_id = ? ${options?.templatePublicId ? "AND public_id = ?" : "ORDER BY is_default DESC, created_at DESC"} LIMIT 1`,
+      options?.templatePublicId ? [effectiveClientId, options.templatePublicId] : [effectiveClientId]
+    );
+    if (tplRows && tplRows[0]) {
+      fallbackTemplate = {
+        name: tplRows[0].name ? String(tplRows[0].name) : null,
+        niche: tplRows[0].niche ? String(tplRows[0].niche) : null,
+        layoutConfig:
+          typeof tplRows[0].layout_config === "string"
+            ? JSON.parse(tplRows[0].layout_config)
+            : (tplRows[0].layout_config ?? null),
+      };
+    }
+  } catch {
+    // Fallback cleanly without template metadata
+  }
   const bytes = renderQuotePdf({
     clientId: effectiveClientId,
     company: {
@@ -276,7 +331,7 @@ export async function getSalePdfFile(
       whatsapp: company?.primaryWhatsapp ?? null,
       address: company?.address ?? null,
     },
-    template: null,
+    template: fallbackTemplate,
     quote: {
       number: quote.orderNumber,
       issuedOn: quote.commercialDate,
@@ -373,7 +428,6 @@ export function createDirectSalePdfDownloadHandler(
       }
       res.setHeader("Cache-Control", "private, no-store");
       res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Content-Security-Policy", "sandbox");
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader(
         "Content-Disposition",
