@@ -154,7 +154,7 @@ const EMPTY_FORM: CrmClientFormData = {
   city: "",
   state: "",
   cep: "",
-  status: "lead",
+  status: "ativo",
   origin: "outro",
   internalResponsible: "",
   tags: "",
@@ -1543,11 +1543,14 @@ export function ClientesPage({
     errorMessages: string[];
   } | null>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
+  const utils = trpc.useUtils();
   const importCsvMutation = trpc.crm.importCsv.useMutation({
     onSuccess(result) {
       setCsvResult(result);
       setCsvImporting(false);
-      refetch();
+      void utils.crm.list.invalidate();
+      void utils.crm.lifecycleCounts.invalidate();
+      void refetch();
       toast.success(`Importação concluída: ${result.imported} clientes importados${result.errors > 0 ? `, ${result.errors} erros` : "."}`);
     },
     onError(err) {
@@ -1639,6 +1642,8 @@ export function ClientesPage({
   );
 
   const { data, isLoading, isError, error, refetch } = trpc.crm.list.useQuery({ search: search.trim() || undefined, lifecycle: lifecycleFilter }, { refetchOnWindowFocus: false });
+  const countsQuery = trpc.crm.lifecycleCounts.useQuery(undefined, { refetchOnWindowFocus: false });
+  const lifecycleCounts = countsQuery.data;
 
   const clients: CrmClient[] = (data?.clients ?? []) as unknown as CrmClient[];
 
@@ -1706,12 +1711,12 @@ export function ClientesPage({
           <div className="flex flex-wrap gap-1" aria-label="Filtrar clientes por estado">
             {(
               [
-                ["active", "Ativos"],
-                ["inactive", "Inativos"],
-                ["archived", "Arquivados"],
-                ["all", "Todos"],
+                ["active", "Ativos", lifecycleCounts?.active],
+                ["inactive", "Inativos", lifecycleCounts?.inactive],
+                ["archived", "Arquivados", lifecycleCounts?.archived],
+                ["all", "Todos", lifecycleCounts?.all],
               ] as const
-            ).map(([value, label]) => (
+            ).map(([value, label, count]) => (
               <button
                 key={value}
                 type="button"
@@ -1720,9 +1725,21 @@ export function ClientesPage({
                   setLifecycleFilter(value);
                   setSelectedClientId(null);
                 }}
-                className={cn("min-h-7 rounded-lg px-2.5 text-xs font-semibold transition-colors", lifecycleFilter === value ? "bg-blue-600 text-white shadow-xs" : "bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700")}
+                className={cn("inline-flex min-h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors", lifecycleFilter === value ? "bg-blue-600 text-white shadow-xs" : "bg-slate-100 text-slate-600 hover:bg-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700")}
               >
-                {label}
+                <span>{label}</span>
+                {typeof count === "number" && (
+                  <span
+                    className={cn(
+                      "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
+                      lifecycleFilter === value
+                        ? "bg-white/20 text-white"
+                        : "bg-slate-200/80 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                    )}
+                  >
+                    {count}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -1797,10 +1814,24 @@ export function ClientesPage({
             canStartConversation={canStartConversation}
             canPermanentlyDelete={canPermanentlyDelete}
             onLifecycleChanged={async () => {
+              await Promise.all([
+                utils.crm.list.invalidate(),
+                utils.crm.lifecycleCounts.invalidate(),
+                utils.crm.leads.list.invalidate(),
+                utils.crm.leads.summary.invalidate(),
+                utils.crm.reports.invalidate(),
+              ]);
               await refetch();
             }}
             onDeleted={async () => {
               setSelectedClientId(null);
+              await Promise.all([
+                utils.crm.list.invalidate(),
+                utils.crm.lifecycleCounts.invalidate(),
+                utils.crm.leads.list.invalidate(),
+                utils.crm.leads.summary.invalidate(),
+                utils.crm.reports.invalidate(),
+              ]);
               await refetch();
             }}
           />
@@ -1822,7 +1853,21 @@ export function ClientesPage({
             setShowModal(false);
             setEditClient(null);
           }}
-          onSaved={async () => {
+          onSaved={async (savedCrmClientId) => {
+            if (!editClient) {
+              setSearch("");
+              setLifecycleFilter("active");
+            }
+            if (savedCrmClientId) {
+              setSelectedClientId(savedCrmClientId);
+            }
+            await Promise.all([
+              utils.crm.list.invalidate(),
+              utils.crm.lifecycleCounts.invalidate(),
+              utils.crm.leads.list.invalidate(),
+              utils.crm.leads.summary.invalidate(),
+              utils.crm.reports.invalidate(),
+            ]);
             await refetch();
           }}
           onViewExisting={client => {

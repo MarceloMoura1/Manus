@@ -195,14 +195,43 @@ export async function listCrmClients(clientId: string, search?: string, lifecycl
           )
         )
       )
-      .orderBy(desc(megadeskCrmClients.updatedAt));
+      .orderBy(desc(megadeskCrmClients.updatedAt), desc(megadeskCrmClients.createdAt));
     return rows;
   }
   return db
     .select()
     .from(megadeskCrmClients)
     .where(and(eq(megadeskCrmClients.clientId, clientId), lifecycleClause))
-    .orderBy(desc(megadeskCrmClients.updatedAt));
+    .orderBy(desc(megadeskCrmClients.updatedAt), desc(megadeskCrmClients.createdAt));
+}
+
+export async function getCrmClientLifecycleCounts(clientId: string): Promise<{
+  active: number;
+  inactive: number;
+  archived: number;
+  all: number;
+}> {
+  const pool = getPool();
+  const [rows] = (await pool.execute(
+    `SELECT
+       COALESCE(SUM(CASE WHEN lifecycle_state = 'active' THEN 1 ELSE 0 END), 0) AS activeCount,
+       COALESCE(SUM(CASE WHEN lifecycle_state = 'inactive' THEN 1 ELSE 0 END), 0) AS inactiveCount,
+       COALESCE(SUM(CASE WHEN lifecycle_state = 'archived' THEN 1 ELSE 0 END), 0) AS archivedCount
+     FROM megadesk_crm_clients
+     WHERE client_id = ?`,
+    [clientId]
+  )) as [Array<{ activeCount: number; inactiveCount: number; archivedCount: number }>, unknown];
+
+  const r = rows?.[0];
+  const active = Number(r?.activeCount ?? 0);
+  const inactive = Number(r?.inactiveCount ?? 0);
+  const archived = Number(r?.archivedCount ?? 0);
+  return {
+    active,
+    inactive,
+    archived,
+    all: active + inactive,
+  };
 }
 
 /**
@@ -242,19 +271,36 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
   const normalizedDoc = rawDoc && rawDoc.length > 0 ? rawDoc : null;
 
   // 1. Checagem de duplicidade / deduplicação estrita na entidade canônica megadesk_crm_clients
-  const duplicate = await findDuplicateCrmClient(clientId, {
-    cpfCnpj: normalizedDoc ?? undefined,
-    phone: normalizedPhone ?? undefined,
-    whatsapp: normalizedWhatsapp || undefined,
-    email: normalizedEmail ?? undefined,
-    contacts: input.contacts,
-  });
+  const duplicate = await findDuplicateCrmClient(
+    clientId,
+    {
+      cpfCnpj: normalizedDoc ?? undefined,
+      phone: normalizedPhone ?? undefined,
+      whatsapp: normalizedWhatsapp || undefined,
+      email: normalizedEmail ?? undefined,
+      contacts: input.contacts,
+    },
+    undefined,
+    { includeArchived: true }
+  );
 
   if (duplicate) {
-    // REAPROVEITAR o registro existente e complementar campos faltantes
+    // Se o registro correspondente estava arquivado (ex: excluído antes em Leads),
+    // restaurar automaticamente para 'active' para que o cliente recém-cadastrado não suma da listagem.
     const updateData: Partial<typeof megadeskCrmClients.$inferInsert> = {
       updatedAt: new Date().toISOString() as any,
     };
+    if (duplicate.lifecycleState === "archived") {
+      updateData.lifecycleState = "active";
+      updateData.archivedAt = null as any;
+      updateData.preArchiveState = null as any;
+      updateData.lifecycleChangedAt = new Date() as any;
+      updateData.companyName = input.companyName;
+      if (input.customerType) updateData.customerType = input.customerType;
+      updateData.status = input.status ?? "ativo";
+    } else if (input.status === "ativo" && duplicate.status === "lead") {
+      updateData.status = "ativo";
+    }
     if (!duplicate.phone && normalizedPhone) updateData.phone = normalizedPhone;
     if ((!duplicate.whatsapp || duplicate.whatsapp === "") && normalizedWhatsapp) updateData.whatsapp = normalizedWhatsapp;
     if (!duplicate.cpfCnpj && normalizedDoc) updateData.cpfCnpj = normalizedDoc;
@@ -275,7 +321,10 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
           )
         );
     }
-    return { crmClientId: duplicate.crmClientId, deduplicated: true };
+    return {
+      crmClientId: duplicate.crmClientId,
+      deduplicated: duplicate.lifecycleState !== "archived",
+    };
   }
 
   const crmClientId = `crm-${randomUUID()}`;
@@ -294,6 +343,7 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
     state: input.state ?? "",
     cep: input.cep ?? "",
     status: input.status ?? "lead",
+    lifecycleState: "active",
     origin: input.origin ?? "outro",
     internalResponsible: input.internalResponsible ?? "",
     tags: input.tags ?? "",
@@ -357,7 +407,8 @@ export async function findDuplicateCrmClient(
     email?: string;
     contacts?: Array<{ phone?: string; whatsapp?: string; email?: string }>;
   },
-  excludeCrmClientId?: string
+  excludeCrmClientId?: string,
+  options?: { includeArchived?: boolean }
 ): Promise<{
   crmClientId: string;
   companyName: string;
@@ -365,6 +416,8 @@ export async function findDuplicateCrmClient(
   phone: string | null;
   whatsapp: string | null;
   email: string | null;
+  status?: string;
+  lifecycleState?: string;
   matchedField?: "cpfCnpj" | "phone" | "whatsapp" | "email";
 } | null> {
   const clauses: string[] = [];
@@ -444,13 +497,15 @@ export async function findDuplicateCrmClient(
     values.push(excludeCrmClientId);
   }
 
+  const includeArchived = options?.includeArchived ?? false;
   const pool = getPool();
   const [rows] = await pool.query(
     `SELECT crm_client_id AS crmClientId, company_name AS companyName,
-            cpf_cnpj AS cpfCnpj, phone, whatsapp, email
+            cpf_cnpj AS cpfCnpj, phone, whatsapp, email,
+            status, lifecycle_state AS lifecycleState
      FROM megadesk_crm_clients
-     WHERE client_id = ? AND (${clauses.join(" OR ")})${excludeCrmClientId ? " AND crm_client_id <> ?" : ""}
-     ORDER BY updated_at DESC, created_at DESC LIMIT 1`,
+     WHERE client_id = ?${includeArchived ? "" : " AND lifecycle_state <> 'archived'"} AND (${clauses.join(" OR ")})${excludeCrmClientId ? " AND crm_client_id <> ?" : ""}
+     ORDER BY CASE WHEN lifecycle_state = 'active' THEN 0 WHEN lifecycle_state = 'inactive' THEN 1 ELSE 2 END, updated_at DESC, created_at DESC LIMIT 1`,
     values,
   ) as any[];
 
@@ -473,6 +528,8 @@ export async function findDuplicateCrmClient(
     phone: match.phone ?? null,
     whatsapp: match.whatsapp ?? null,
     email: match.email ?? null,
+    status: match.status ?? "lead",
+    lifecycleState: match.lifecycleState ?? "active",
     matchedField,
   };
 }

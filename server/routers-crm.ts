@@ -7,6 +7,7 @@ import { router, megadeskProcedure } from "./_core/trpc";
 import { TRPCError } from "@trpc/server";
 import {
   listCrmClients,
+  getCrmClientLifecycleCounts,
   getCrmClientById,
   createCrmClient,
   updateCrmClient,
@@ -82,7 +83,10 @@ const crmClientInputSchema = z.object({
   city: z.string().max(120).optional().default(""),
   state: z.string().max(2).optional().default(""),
   cep: z.string().max(10).optional().default(""),
-  status: z.enum(["lead", "ativo", "inativo", "cancelado", "inadimplente"]).optional().default("lead"),
+  status: z.preprocess(
+    (v) => (v === "cliente" ? "ativo" : v),
+    z.enum(["lead", "ativo", "inativo", "cancelado", "inadimplente"]).optional().default("lead")
+  ),
   origin: z.enum(["whatsapp", "instagram", "facebook", "site", "indicacao", "outro"]).optional().default("outro"),
   internalResponsible: z.string().optional().default(""),
   tags: z.string().optional().default(""),
@@ -174,6 +178,11 @@ export const crmRouter = router({
       const clients = await listCrmClients(tenantId, input.search, input.lifecycle);
       return { clients: clients.map((client) => publicCrmClient(client as unknown as Record<string, unknown>)) };
     }),
+
+  lifecycleCounts: megadeskProcedure.query(async ({ ctx }) => {
+    const tenantId = requireCrmCustomerCommercialAccess(ctx);
+    return getCrmClientLifecycleCounts(tenantId);
+  }),
 
   exportCsv: megadeskProcedure
     .input(z.void())
