@@ -946,4 +946,74 @@ describe("Evolution B2B prospecting conversation unification", () => {
       })
     );
   });
+
+  it("cria nova conversa receptiva (origin = 'inbound') e aciona bot padrão para novo contato da JC BoxTruss", async () => {
+    webhookMocks.enqueueDebouncedBotMessage.mockReset();
+    webhookMocks.enqueueDebouncedBotMessage.mockResolvedValue(undefined);
+
+    const inboundCandidates = evolutionPhoneCandidates({
+      remoteJid: "5541998887766@s.whatsapp.net",
+    });
+
+    const connection = {
+      beginTransaction: vi.fn().mockResolvedValue(undefined),
+      commit: vi.fn().mockResolvedValue(undefined),
+      rollback: vi.fn().mockResolvedValue(undefined),
+      release: vi.fn(),
+      execute: vi.fn()
+        // 1. GET_LOCK
+        .mockResolvedValueOnce([[{ acquired: 1 }]])
+        // 2. Dedup external_message_id
+        .mockResolvedValueOnce([[]])
+        // 3. Upsert contact
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        // 4. SELECT contact_id
+        .mockResolvedValueOnce([[{ contact_id: "contact-jc-inbound-1" }]])
+        // 5. SELECT conversa ativa -> nenhuma conversa aberta anterior
+        .mockResolvedValueOnce([[]])
+        // 6. INSERT nova conversa
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        // 7. INSERT canonical message
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        // 8. SELECT messages_json FOR UPDATE
+        .mockResolvedValueOnce([[{ messages_json: "[]" }]])
+        // 9..N UPDATE conversation, INSERT event, RELEASE_LOCK
+        .mockResolvedValue([{ affectedRows: 1 }]),
+    };
+    webhookMocks.getConnection.mockResolvedValue(connection);
+
+    await expect(
+      saveIncomingMessage(
+        "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        "megadesk-cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        "evt-jc-inbound-1",
+        inboundCandidates,
+        "Novo Cliente",
+        "Olá, gostaria de um orçamento de BoxTruss",
+        new Date("2026-12-10T01:12:00.000Z"),
+        { type: "text" }
+      )
+    ).resolves.toBe("persisted");
+
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const newConvInsert = connection.execute.mock.calls.find((call) =>
+      String(call[0]).includes("INSERT INTO megadesk_domain_conversations\n")
+    );
+    expect(newConvInsert).toBeDefined();
+    expect(String(newConvInsert?.[0])).toContain("'inbound'");
+    expect(String(newConvInsert?.[0])).toContain("'bot'");
+    expect(newConvInsert?.[1][1]).toBe("cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0");
+
+    expect(webhookMocks.enqueueDebouncedBotMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        phone: "5541998887766",
+        text: "Olá, gostaria de um orçamento de BoxTruss",
+      })
+    );
+    const botCall = webhookMocks.enqueueDebouncedBotMessage.mock.calls[0]?.[0];
+    expect(botCall?.isB2bProspecting).toBeUndefined();
+  });
 });
