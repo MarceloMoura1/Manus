@@ -450,3 +450,41 @@ describe("Conversations authorization, filters and lifecycle", () => {
     expect(mocks.execute).not.toHaveBeenCalled();
   });
 });
+
+
+describe("B2B qualified unassigned conversations visibility", () => {
+  it("includes unassigned open B2B qualified conversations in both 'all' and 'waiting' views", async () => {
+    mocks.execute.mockReset();
+    mocks.execute.mockResolvedValue([
+      [
+        {
+          id: "conv-b2b-qualified-1",
+          publicCode: "CV-261210010600-8BJ6",
+          status: "open",
+          assignedUserId: null,
+          origin: "prospeccao_b2b",
+        },
+      ],
+    ]);
+
+    const allRows = await conversationsRouter.createCaller(context()).list({
+      viewMode: "all",
+      status: "active",
+      search: "",
+      limit: 30,
+      offset: 0,
+    });
+    expect(allRows).toHaveLength(1);
+    expect(mocks.execute.mock.calls[0][0]).toContain("(c.status = 'open' AND c.assigned_user_id IS NULL)");
+
+    const waitingRows = await conversationsRouter.createCaller(context()).list({
+      viewMode: "waiting",
+      status: "active",
+      search: "",
+      limit: 30,
+      offset: 0,
+    });
+    expect(waitingRows).toHaveLength(1);
+    expect(mocks.execute.mock.calls[1][0]).toContain("(c.status = 'open' AND c.assigned_user_id IS NULL)");
+  });
+});

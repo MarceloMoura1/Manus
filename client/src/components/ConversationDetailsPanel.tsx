@@ -64,8 +64,8 @@ function ReadonlyQuote({ replyTo }: { replyTo: ConversationReplyPreview }) {
   </div>;
 }
 
-export function ConversationDetailsPanel({ conversation, open, canManageClients, onClose, onContactUpdated, onCrmLinked, onNavigate, onToast }:
-  { conversation: Conversation; open: boolean; canManageClients: boolean; onClose: () => void; onContactUpdated: (contact: { displayName: string; companyText: string | null }) => void; onCrmLinked: (crm: { crmClientId: string | null; companyName?: string | null }) => void; onNavigate: (route: string, detail?: Record<string, unknown>) => void; onToast: (message: string, type?: "success" | "error") => void }) {
+export function ConversationDetailsPanel({ conversation, open, canManageClients, onClose, onContactUpdated, onCrmLinked, onNavigate, onToast, onAssumeConversation }:
+  { conversation: Conversation; open: boolean; canManageClients: boolean; onClose: () => void; onContactUpdated: (contact: { displayName: string; companyText: string | null }) => void; onCrmLinked: (crm: { crmClientId: string | null; companyName?: string | null }) => void; onNavigate: (route: string, detail?: Record<string, unknown>) => void; onToast: (message: string, type?: "success" | "error") => void; onAssumeConversation?: (conversationId: string) => void }) {
   const { theme } = useTheme();
   const [sections, setSections] = React.useState(() => new Set(initialSections));
   const closeButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -95,6 +95,7 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
   const utils = trpc.useUtils();
   const updateContact = trpc.conversations.updateContact.useMutation();
   const linkCrm = trpc.conversations.linkCrm.useMutation();
+  const claimConversation = trpc.conversations.claim.useMutation();
   const candidates = trpc.conversations.companyCandidates.useQuery({ search: normalizedCrmSearch, limit: 10, offset: crmOffset }, { enabled: open && linking && crmSearchIsReady });
   const phoneCandidates = trpc.conversations.phoneCandidates.useQuery({ phone: conversation.phone ?? "" }, { enabled: open && !conversation.crmClientId && !!conversation.phone });
   const historyDetail = trpc.conversations.historyDetail.useQuery({ contactId: conversation.contactId ?? "", conversationId: historyId ?? "" }, { enabled: !!historyId && !!conversation.contactId });
@@ -276,7 +277,141 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
       </Section>
     </div>
   </aside>;
-  const historyModal = historyId && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/40 p-0 sm:p-4" onMouseDown={e => { if (e.currentTarget === e.target) setHistoryId(null); }}><div role="dialog" aria-modal="true" aria-labelledby="history-title" className="flex h-full w-full flex-col overflow-hidden bg-white text-slate-900 group-data-[theme=dark]:bg-slate-950 group-data-[theme=dark]:text-slate-100 sm:h-[88vh] sm:max-w-5xl sm:rounded-2xl"><header className="flex justify-between border-b p-4 group-data-[theme=dark]:border-slate-800"><div><span className="text-xs font-semibold text-blue-700 group-data-[theme=dark]:text-blue-300">Somente leitura</span><h2 id="history-title" className="text-lg font-semibold">{historyDetail.data?.conversation.customerName || "Conversa anterior"}</h2><p className="text-xs">{historyDetail.data?.conversation.publicCode} · {historyDetail.data?.conversation.status} · {dateTime(historyDetail.data?.conversation.startedAt)}</p><p className="text-xs">Responsável: {historyDetail.data?.conversation.assignedUserName || "Não atribuído"}</p></div><button autoFocus aria-label="Fechar histórico" onClick={() => setHistoryId(null)} className="group-data-[theme=dark]:text-slate-200"><X /></button></header><div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4"><QueryState loading={historyDetail.isLoading} error={historyDetail.isError} empty={!historyTimeline.length && !historyIndeterminate.length} emptyText="Nenhuma atividade ou mensagem."><div className="space-y-3">{historyTimeline.map((item: any, i: number) => { if (item.kind === "activity") return <ConversationActivityEvent key={item.id || i} event={item} compact />; const out = item.direction === "outbound" || item.from === "agent"; const senderName = out ? operatorDisplayName(item) : item.sender; return <div key={item.id || i} className={cn("flex", out ? "justify-end" : "justify-start")}><div className={cn("max-w-[85%] rounded-2xl p-3", out ? "bg-blue-600 text-white" : "bg-slate-100")}>{item.replyTo && <ReadonlyQuote replyTo={item.replyTo} />}{item.type === "text" || !item.type ? <p>{item.text}</p> : <ConversationMedia conversationId={historyId} message={item} caption={item.text || item.message} fallback={<span>{item.text || "Mídia indisponível"}</span>} />}<span className="block text-[10px] opacity-70">{senderName} · {dateTime(item.timestamp)}</span></div></div>; })}{historyIndeterminate.length > 0 && <section aria-label="Histórico anterior sem horário confirmado" className="space-y-3 border-t border-dashed border-slate-300 pt-4 group-data-[theme=dark]:border-slate-700"><h3 className="text-center text-xs font-semibold text-slate-500 group-data-[theme=dark]:text-slate-400">Histórico anterior sem horário confirmado</h3>{historyIndeterminate.map((item: any, i: number) => { const out = item.direction === "outbound" || item.from === "agent"; return <div key={item.id || `indeterminate-history-${i}`} className={cn("flex", out ? "justify-end" : "justify-start")}><div className={cn("max-w-[85%] rounded-2xl p-3", out ? "bg-slate-600 text-white" : "bg-slate-100")}>{item.type === "text" || !item.type ? <p>{item.text || item.message}</p> : <ConversationMedia conversationId={historyId} message={item} fallback={<span>{item.text || item.message || "Mídia indisponível"}</span>} />}</div></div>; })}</section>}</div></QueryState></div><footer className="border-t border-slate-200 p-3 text-right group-data-[theme=dark]:border-slate-800"><button onClick={() => setHistoryId(null)} className="rounded bg-slate-900 px-4 py-2 text-white">Voltar para o atendimento</button></footer></div></div>;
+  const handleAssumeHistoryConversation = async () => {
+    if (!historyId) return;
+    try {
+      await claimConversation.mutateAsync({ conversationId: historyId });
+      await Promise.all([
+        utils.conversations.list.invalidate(),
+        utils.conversations.counts.invalidate(),
+      ]);
+      const targetId = historyId;
+      setHistoryId(null);
+      onAssumeConversation?.(targetId);
+      onToast("Atendimento assumido com sucesso!", "success");
+    } catch (error: any) {
+      onToast(error?.message || "Não foi possível assumir o atendimento.", "error");
+    }
+  };
+  const historyStatus = historyDetail.data?.conversation.status;
+  const canAssumeHistory = Boolean(historyId && historyStatus && historyStatus !== "closed");
+  const historyModal = historyId && (
+    <div
+      data-theme={theme}
+      className="group fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-0 backdrop-blur-[1px] sm:p-4"
+      onMouseDown={e => { if (e.currentTarget === e.target) setHistoryId(null); }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="history-title"
+        className="flex h-full w-full flex-col overflow-hidden border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 group-data-[theme=dark]:border-slate-800 group-data-[theme=dark]:bg-slate-950 group-data-[theme=dark]:text-slate-100 sm:h-[88vh] sm:max-w-5xl sm:rounded-2xl"
+      >
+        <header className="flex justify-between border-b border-slate-200 p-4 dark:border-slate-800 group-data-[theme=dark]:border-slate-800">
+          <div>
+            <span className="text-xs font-semibold text-blue-700 dark:text-blue-300 group-data-[theme=dark]:text-blue-300">Somente leitura</span>
+            <h2 id="history-title" className="text-lg font-semibold text-slate-900 dark:text-slate-100 group-data-[theme=dark]:text-slate-100">
+              {historyDetail.data?.conversation.customerName || "Conversa anterior"}
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 group-data-[theme=dark]:text-slate-400">
+              {historyDetail.data?.conversation.publicCode} · {historyDetail.data?.conversation.status} · {dateTime(historyDetail.data?.conversation.startedAt)}
+            </p>
+            <p className="text-xs text-slate-600 dark:text-slate-400 group-data-[theme=dark]:text-slate-400">
+              Responsável: {historyDetail.data?.conversation.assignedUserName || "Não atribuído"}
+            </p>
+          </div>
+          <button autoFocus aria-label="Fechar histórico" onClick={() => setHistoryId(null)} className="text-slate-500 hover:text-slate-800 dark:text-slate-300 dark:hover:text-white group-data-[theme=dark]:text-slate-200">
+            <X />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4">
+          <QueryState loading={historyDetail.isLoading} error={historyDetail.isError} empty={!historyTimeline.length && !historyIndeterminate.length} emptyText="Nenhuma atividade ou mensagem.">
+            <div className="space-y-3">
+              {historyTimeline.map((item: any, i: number) => {
+                if (item.kind === "activity") return <ConversationActivityEvent key={item.id || i} event={item} compact />;
+                const out = item.direction === "outbound" || item.from === "agent";
+                const senderName = out ? operatorDisplayName(item) : item.sender;
+                return (
+                  <div key={item.id || i} className={cn("flex", out ? "justify-end" : "justify-start")}>
+                    <div
+                      className={cn(
+                        "max-w-[85%] rounded-2xl p-3",
+                        out
+                          ? "bg-blue-600 text-white"
+                          : "border border-slate-200 bg-slate-100 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100"
+                      )}
+                    >
+                      {item.replyTo && <ReadonlyQuote replyTo={item.replyTo} />}
+                      {item.type === "text" || !item.type ? (
+                        <p className="whitespace-pre-wrap break-words text-sm">{item.text}</p>
+                      ) : (
+                        <ConversationMedia conversationId={historyId} message={item} caption={item.text || item.message} fallback={<span>{item.text || "Mídia indisponível"}</span>} />
+                      )}
+                      <span
+                        className={cn(
+                          "mt-1 block text-[10px]",
+                          out
+                            ? "text-blue-100"
+                            : "text-slate-500 dark:text-slate-400 group-data-[theme=dark]:text-slate-400"
+                        )}
+                      >
+                        {senderName} · {dateTime(item.timestamp)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+              {historyIndeterminate.length > 0 && (
+                <section aria-label="Histórico anterior sem horário confirmado" className="space-y-3 border-t border-dashed border-slate-300 pt-4 dark:border-slate-700 group-data-[theme=dark]:border-slate-700">
+                  <h3 className="text-center text-xs font-semibold text-slate-500 dark:text-slate-400 group-data-[theme=dark]:text-slate-400">Histórico anterior sem horário confirmado</h3>
+                  {historyIndeterminate.map((item: any, i: number) => {
+                    const out = item.direction === "outbound" || item.from === "agent";
+                    return (
+                      <div key={item.id || `indeterminate-history-${i}`} className={cn("flex", out ? "justify-end" : "justify-start")}>
+                        <div
+                          className={cn(
+                            "max-w-[85%] rounded-2xl p-3",
+                            out
+                              ? "bg-slate-600 text-white"
+                              : "border border-slate-200 bg-slate-100 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100"
+                          )}
+                        >
+                          {item.type === "text" || !item.type ? (
+                            <p className="whitespace-pre-wrap break-words text-sm">{item.text || item.message}</p>
+                          ) : (
+                            <ConversationMedia conversationId={historyId} message={item} fallback={<span>{item.text || item.message || "Mídia indisponível"}</span>} />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+            </div>
+          </QueryState>
+        </div>
+        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 p-3 dark:border-slate-800 group-data-[theme=dark]:border-slate-800">
+          {canAssumeHistory && (
+            <button
+              type="button"
+              disabled={claimConversation.isPending}
+              onClick={() => void handleAssumeHistoryConversation()}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
+            >
+              {claimConversation.isPending ? "Assumindo..." : "Assumir Atendimento"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setHistoryId(null)}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:hover:bg-slate-700"
+          >
+            Voltar para o atendimento
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
   const historyBrowserModal = historyBrowserOpen && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/40 p-0 sm:p-4" onMouseDown={event => { if (event.currentTarget === event.target) setHistoryBrowserOpen(false); }}><div role="dialog" aria-modal="true" aria-labelledby="history-browser-title" className="flex h-full w-full flex-col overflow-hidden bg-white text-slate-900 group-data-[theme=dark]:bg-slate-950 group-data-[theme=dark]:text-slate-100 sm:h-[80vh] sm:max-w-2xl sm:rounded-2xl"><header className="flex items-start justify-between border-b p-4 group-data-[theme=dark]:border-slate-800"><div><span className="text-xs font-semibold text-blue-700 group-data-[theme=dark]:text-blue-300">Atendimentos anteriores</span><h2 id="history-browser-title" className="text-lg font-semibold">Histórico de {contactName}</h2><p className="text-xs text-slate-500 group-data-[theme=dark]:text-slate-400">Selecione um atendimento para abrir em modo somente leitura.</p></div><button autoFocus aria-label="Fechar todos os atendimentos" onClick={() => setHistoryBrowserOpen(false)} className="group-data-[theme=dark]:text-slate-200"><X /></button></header><div className="min-h-0 flex-1 overflow-y-auto p-4"><QueryState loading={historyPage.isLoading && !historyPageItems.length} error={historyPage.isError} empty={!historyPageItems.length} emptyText="Nenhum atendimento anterior."><ol className="space-y-2">{historyPageItems.map(item => <li key={item.id}><button type="button" onClick={() => { setHistoryBrowserOpen(false); setHistoryId(item.id); }} className="w-full rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:hover:bg-slate-800"><strong className="block text-sm text-slate-800 group-data-[theme=dark]:text-slate-100">{item.publicCode}</strong><span className="block text-xs text-slate-600 group-data-[theme=dark]:text-slate-300">{dateTime(item.startedAt)} · {item.status}</span><span className="block text-xs text-slate-500 group-data-[theme=dark]:text-slate-400">Responsável: {item.assignedUserName || "Não atribuído"}</span></button></li>)}</ol>{historyPage.data?.hasMore && <button type="button" disabled={historyPage.isFetching} onClick={() => setHistoryPageOffset(offset => offset + 20)} className="mt-3 min-h-10 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-blue-700 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-blue-300">{historyPage.isFetching ? "Carregando…" : "Carregar mais"}</button>}</QueryState></div><footer className="border-t border-slate-200 p-3 text-right group-data-[theme=dark]:border-slate-800"><button onClick={() => setHistoryBrowserOpen(false)} className="rounded bg-slate-900 px-4 py-2 text-white">Voltar para o atendimento</button></footer></div></div>;
   return <>{<button type="button" aria-label="Fechar detalhes da conversa" onClick={onClose} className="absolute inset-0 z-40 bg-slate-950/20 min-[1280px]:hidden" />}{panel}{historyBrowserModal}{historyModal}{creatingClient && <ClientFormModal initialData={{ companyName: conversation.name ?? "", phone: conversation.phone ?? "", whatsapp: conversation.phone ?? "" }} onClose={() => setCreatingClient(false)} onUseExisting={client => { setCreatingClient(false); setPendingCrm({ id: client.crmClientId, name: client.companyName }); }} onViewExisting={client => { setCreatingClient(false); navigate("erp-clients", { crmClientId: client.crmClientId }); }} onSaved={async crmClientId => { if (!crmClientId) return; const linked = await applyCrm(crmClientId, conversation.name); if (!linked) { setCreatedButUnlinked({ id: crmClientId, name: conversation.name ?? "Cliente" }); throw new Error("Cliente criado, mas não foi possível vincular o contato"); } setCreatedButUnlinked(null); await utils.crm.list.invalidate(); }} />}</>;
 }

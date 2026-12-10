@@ -3495,6 +3495,11 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
         onContactUpdated={({ displayName, companyText }) => setConversations(current => current.map(item => item.contactId === selectedConv.contactId ? { ...item, name: displayName, companyText } : item))}
         onCrmLinked={({ crmClientId, companyName }) => setConversations(current => current.map(item => item.contactId === selectedConv.contactId ? { ...item, crmClientId, companyName: companyName ?? null } : item))}
         onToast={showToast}
+        onAssumeConversation={convId => {
+          selectInboxView('open');
+          selectAttendantScope('all');
+          setSelectedConversation(convId);
+        }}
         onNavigate={(route, detail) => window.dispatchEvent(new CustomEvent('megadesk-navigate', { detail: { route, ...detail } }))}
       />}
 

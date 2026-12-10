@@ -210,8 +210,10 @@ export const conversationsRouter = router({
     const activeCondition = input.viewMode === "bot"
       ? "c.status = 'bot'"
       : input.viewMode === "waiting"
-        ? "c.status IN ('bot', 'waiting_human') AND (c.assigned_user_id IS NULL OR c.assigned_user_id = 'bot_system')"
-        : `c.status = 'open' AND c.assigned_user_id IS NOT NULL AND ${eligibleOwner}`;
+        ? "((c.status IN ('bot', 'waiting_human') AND (c.assigned_user_id IS NULL OR c.assigned_user_id = 'bot_system')) OR (c.status = 'open' AND c.assigned_user_id IS NULL))"
+        : input.viewMode === "mine"
+          ? `c.status = 'open' AND c.assigned_user_id IS NOT NULL AND ${eligibleOwner}`
+          : `((c.status = 'open' AND c.assigned_user_id IS NOT NULL AND ${eligibleOwner}) OR (c.status = 'open' AND c.assigned_user_id IS NULL))`;
     const conditions = ["c.client_id = ?", input.status === "closed" ? "c.status = 'closed'" : activeCondition];
     const values: unknown[] = [ctx.tenantId];
     if (input.status === "active" && input.viewMode === "mine") { conditions.push("c.assigned_user_id = ?"); values.push(ctx.operationalUserId); }
@@ -276,13 +278,13 @@ export const conversationsRouter = router({
   counts: megadeskProcedure.query(async ({ ctx }) => {
     requireConversationAccess(ctx);
     const [rows] = await getPool().execute(
-      `SELECT SUM(c.status = 'open' AND c.assigned_user_id IS NOT NULL AND
+      `SELECT SUM((c.status = 'open' AND c.assigned_user_id IS NOT NULL AND
          EXISTS (SELECT 1 FROM megadesk_domain_client_users u
            WHERE u.client_id = c.client_id AND u.user_id = c.assigned_user_id AND u.status = 'active'
              AND u.role IN ('admin','manager','agent')
-             AND JSON_CONTAINS(u.permissions_json, JSON_QUOTE('conversations')))) AS active,
+             AND JSON_CONTAINS(u.permissions_json, JSON_QUOTE('conversations')))) OR (c.status = 'open' AND c.assigned_user_id IS NULL)) AS active,
        SUM(c.status = 'closed') AS closed,
-       SUM(c.status IN ('bot', 'waiting_human') AND (c.assigned_user_id IS NULL OR c.assigned_user_id = 'bot_system')) AS waiting,
+       SUM((c.status IN ('bot', 'waiting_human') AND (c.assigned_user_id IS NULL OR c.assigned_user_id = 'bot_system')) OR (c.status = 'open' AND c.assigned_user_id IS NULL)) AS waiting,
        SUM(c.status = 'bot') AS bot,
        SUM(c.status = 'open' AND c.assigned_user_id = ?) AS mine
        FROM megadesk_domain_conversations c WHERE c.client_id = ?`,
