@@ -85,7 +85,7 @@ const crmClientInputSchema = z.object({
   cep: z.string().max(10).optional().default(""),
   status: z.preprocess(
     (v) => (v === "cliente" ? "ativo" : v),
-    z.enum(["lead", "ativo", "inativo", "cancelado", "inadimplente"]).optional().default("lead")
+    z.enum(["lead", "ativo", "inativo", "cancelado", "inadimplente"]).optional().default("ativo")
   ),
   origin: z.enum(["whatsapp", "instagram", "facebook", "site", "indicacao", "outro"]).optional().default("outro"),
   internalResponsible: z.string().optional().default(""),

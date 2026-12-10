@@ -177,6 +177,12 @@ export async function listCrmClients(clientId: string, search?: string, lifecycl
   const lifecycleClause = lifecycle === "all"
     ? ne(megadeskCrmClients.lifecycleState, "archived")
     : eq(megadeskCrmClients.lifecycleState, lifecycle);
+  // Carteira de clientes (CRM > Clientes) nunca mistura leads (status='lead') nem leads
+  // descartados de prospecção B2B que jamais foram convertidos em cliente ativo.
+  const customerWalletClause = and(
+    ne(megadeskCrmClients.status, "lead"),
+    sql`NOT (${megadeskCrmClients.status} = 'inativo' AND (LOWER(COALESCE(${megadeskCrmClients.tags}, '')) LIKE '%origem:prospeccao_google%' OR LOWER(COALESCE(${megadeskCrmClients.tags}, '')) LIKE '%sem_demanda_atual%'))`
+  );
   if (search && search.trim()) {
     const trimmed = search.trim();
     const term = `%${trimmed}%`;
@@ -211,6 +217,7 @@ export async function listCrmClients(clientId: string, search?: string, lifecycl
         and(
           eq(megadeskCrmClients.clientId, clientId),
           lifecycleClause,
+          customerWalletClause,
           or(...searchPredicates)
         )
       )
@@ -220,7 +227,7 @@ export async function listCrmClients(clientId: string, search?: string, lifecycl
   return db
     .select()
     .from(megadeskCrmClients)
-    .where(and(eq(megadeskCrmClients.clientId, clientId), lifecycleClause))
+    .where(and(eq(megadeskCrmClients.clientId, clientId), lifecycleClause, customerWalletClause))
     .orderBy(desc(megadeskCrmClients.updatedAt), desc(megadeskCrmClients.createdAt));
 }
 
@@ -237,7 +244,9 @@ export async function getCrmClientLifecycleCounts(clientId: string): Promise<{
        COALESCE(SUM(CASE WHEN lifecycle_state = 'inactive' THEN 1 ELSE 0 END), 0) AS inactiveCount,
        COALESCE(SUM(CASE WHEN lifecycle_state = 'archived' THEN 1 ELSE 0 END), 0) AS archivedCount
      FROM megadesk_crm_clients
-     WHERE client_id = ?`,
+     WHERE client_id = ?
+       AND status <> 'lead'
+       AND NOT (status = 'inativo' AND (LOWER(COALESCE(tags, '')) LIKE '%origem:prospeccao_google%' OR LOWER(COALESCE(tags, '')) LIKE '%sem_demanda_atual%'))`,
     [clientId]
   )) as [Array<{ activeCount: number; inactiveCount: number; archivedCount: number }>, unknown];
 

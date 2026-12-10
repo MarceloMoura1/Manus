@@ -45,7 +45,7 @@ async function resolveCrmClientId(tenantId: string, args: Record<string, unknown
   if (Array.isArray(rows) && rows.length === 1) return String(rows[0].crmClientId);
   if (Array.isArray(rows) && rows.length > 1) throw new Error("HERMES_CRM_CLIENT_NOT_UNIQUE");
 
-  // Cadastra cliente automaticamente para permitir geração do rascunho de proposta
+  // Cadastra cliente ativo para permitir geração do rascunho de proposta via Assistente IA
   const created = await createCrmClient(tenantId, {
     customerType: "person",
     companyName: name,
@@ -54,7 +54,8 @@ async function resolveCrmClientId(tenantId: string, args: Record<string, unknown
     phone: "",
     whatsapp: "",
     email: "",
-    observations: "Cliente cadastrado automaticamente via proposta Hermes.",
+    status: "ativo",
+    observations: "Cliente cadastrado via Assistente IA (proposta Hermes).",
   });
   return created.crmClientId;
 }
@@ -146,6 +147,7 @@ function clientInput(raw: Record<string, unknown>) {
     phone: String(args.phone),
     whatsapp: String(args.phone),
     email: String(args.email),
+    status: "ativo" as const,
     observations: String(args.notes),
   };
 }

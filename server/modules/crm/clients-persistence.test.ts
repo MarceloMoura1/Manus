@@ -7,9 +7,12 @@ import {
   listCrmClients,
 } from "../../db-crm";
 import { deleteLead } from "./leads/repository";
+import { executeHermesCrmAction } from "../../hermes-crm-actions";
 
 vi.mock("../../db", () => ({
   getPool: vi.fn(),
+  getDb: vi.fn(() => ({})),
+  getLazyDb: vi.fn(() => ({})),
 }));
 
 describe("MegaDesk CRM — Persistência, Restauração e Contagem de Clientes (db-crm)", () => {
@@ -149,12 +152,74 @@ describe("MegaDesk CRM — Persistência, Restauração e Contagem de Clientes (
     const [qArg, params] = queryMock.mock.calls[0];
     const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
     expect(sqlStr).toContain("`megadesk_crm_clients`.`lifecycle_state` = ?");
+    expect(sqlStr).toContain("`megadesk_crm_clients`.`status` <> ?");
     expect(sqlStr).toContain("`megadesk_crm_clients`.`whatsapp` like ?");
-    expect(sqlStr).not.toContain("prospeccao");
     expect(params).toContain("tenant-jc");
     expect(params).toContain("active");
+    expect(params).toContain("lead");
     expect(params).toContain("%5541995484515%");
     expect(params).toContain("%554195484515%");
+  });
+
+  it("exclui estritamente leads e leads descartados de prospecção de listCrmClients e getCrmClientLifecycleCounts", async () => {
+    const queryMock = vi.fn().mockResolvedValue([[], []]);
+    const executeMock = vi.fn().mockResolvedValueOnce([
+      [{ activeCount: 1, inactiveCount: 0, archivedCount: 0 }],
+    ]);
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      query: queryMock,
+      execute: executeMock,
+    } as any);
+
+    await listCrmClients("tenant-jc", undefined, "all");
+    const [qArg, params] = queryMock.mock.calls[0];
+    const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
+    expect(sqlStr).toContain("`megadesk_crm_clients`.`status` <> ?");
+    expect(sqlStr).toContain("origem:prospeccao_google");
+    expect(sqlStr).toContain("sem_demanda_atual");
+    expect(params).toContain("lead");
+
+    const counts = await getCrmClientLifecycleCounts("tenant-jc");
+    const countSql = String(executeMock.mock.calls[0][0]);
+    expect(countSql).toContain("AND status <> 'lead'");
+    expect(countSql).toContain("origem:prospeccao_google");
+    expect(counts.active).toBe(1);
+  });
+
+  it("Assistente IA (CREATE_CLIENT) cadastra cliente diretamente com status='ativo' e lifecycleState='active'", async () => {
+    const queryMock = vi
+      .fn()
+      .mockResolvedValueOnce([[]])
+      .mockResolvedValue([{ affectedRows: 1, insertId: 1 }, []]);
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      query: queryMock,
+      execute: vi.fn(),
+    } as any);
+
+    const res = await executeHermesCrmAction({
+      tenantId: "tenant-jc",
+      userId: "user-1",
+      userName: "Marcelo",
+      role: "admin",
+      action: {
+        actionType: "CREATE_CLIENT",
+        args: {
+          name: "Cliente via Assistente IA",
+          phone: "41999887766",
+          document: "",
+          email: "ia@cliente.com",
+          notes: "Cadastro explícito via Hermes",
+        },
+      },
+    });
+
+    expect(res.success).toBe(true);
+    const [qArg, params] = queryMock.mock.calls[1];
+    const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
+    expect(sqlStr).toContain("insert into `megadesk_crm_clients`");
+    expect(params).toContain("Cliente via Assistente IA");
+    expect(params).toContain("ativo");
+    expect(params).toContain("active");
   });
 
   it("filtra arquivados por padrão em findDuplicateCrmClient e inclui apenas quando includeArchived=true", async () => {
