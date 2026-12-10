@@ -137,6 +137,9 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [aiObjective, setAiObjective] = useState("");
   const [aiToneAndRules, setAiToneAndRules] = useState("");
   const [aiQualification, setAiQualification] = useState("");
+  const [aiHandoffMessage, setAiHandoffMessage] = useState(
+    "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!"
+  );
   const [aiProfileHydrated, setAiProfileHydrated] = useState(false);
 
   useEffect(() => {
@@ -146,6 +149,10 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setAiObjective(profile.outreachObjective);
       setAiToneAndRules(profile.toneAndRules);
       setAiQualification(profile.qualificationCriteria);
+      setAiHandoffMessage(
+        profile.handoffMessage ||
+          "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!"
+      );
       setAiProfileHydrated(true);
     }
   }, [aiProfileQuery.data, aiProfileHydrated]);
@@ -156,6 +163,10 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setAiObjective(saved.outreachObjective);
       setAiToneAndRules(saved.toneAndRules);
       setAiQualification(saved.qualificationCriteria);
+      setAiHandoffMessage(
+        saved.handoffMessage ||
+          "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!"
+      );
       void utils.crm.prospecting.getAiProfile.invalidate();
       toast.success("Instruções da IA Comercial salvas com sucesso!");
     },
@@ -801,6 +812,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
               outreachObjective: aiObjective,
               toneAndRules: aiToneAndRules,
               qualificationCriteria: aiQualification,
+              handoffMessage: aiHandoffMessage,
             });
           }}
           className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-6 shadow-sm space-y-5"
@@ -887,6 +899,22 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
               />
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 Critérios mínimos para mover automaticamente para o Funil de Vendas.
+              </p>
+            </div>
+
+            <div className="space-y-1.5 md:col-span-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                5. Mensagem de Encaminhamento (após qualificar)
+              </label>
+              <textarea
+                rows={3}
+                value={aiHandoffMessage}
+                onChange={(e) => setAiHandoffMessage(e.target.value)}
+                placeholder="Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!"
+                className={inputClass}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Mensagem enviada ao cliente quando ele demonstrar interesse e for encaminhado ao comercial. Opcionalmente use <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{empresa}"}</code> ou <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{contato}"}</code>.
               </p>
             </div>
           </div>

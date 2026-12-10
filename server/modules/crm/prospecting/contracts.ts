@@ -137,6 +137,7 @@ export const prospectingAiProfileSchema = z.object({
   outreachObjective: z.string().trim().max(2000).default(""),
   toneAndRules: z.string().trim().max(2000).default(""),
   qualificationCriteria: z.string().trim().max(2000).default(""),
+  handoffMessage: z.string().trim().max(2000).optional().default(""),
 });
 
 export type ProspectingAiProfileInput = z.infer<typeof prospectingAiProfileSchema>;

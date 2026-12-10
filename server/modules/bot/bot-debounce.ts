@@ -9,6 +9,9 @@ interface DebounceEntry {
 
 const pendingDebounceMap = new Map<string, DebounceEntry>();
 
+/** Janela mínima de agrupamento (em segundos) para rajadas de mensagens na Prospecção B2B. */
+export const MIN_B2B_DEBOUNCE_SECONDS = 4;
+
 const debounceKey = (tenantId: string, phone: string, conversationId: string) => {
   const cleanPhone = String(phone || "").replace(/\D/g, "");
   return `${tenantId}:${cleanPhone || conversationId}`;
@@ -44,15 +47,22 @@ export async function enqueueDebouncedBotMessage(
   }
 
   const key = debounceKey(input.tenantId, input.phone, input.conversationId);
+  const existing = pendingDebounceMap.get(key);
+  const isB2b = Boolean(input.isB2bProspecting || existing?.latestInput.isB2bProspecting);
+
+  // Na Prospecção B2B, sempre aplica janela mínima de 4s para consolidar rajadas
+  // (ex: "Boa noite" + "Tenho interesse" enviados em sequência) em um único turno.
+  if (isB2b) {
+    delaySeconds = Math.max(MIN_B2B_DEBOUNCE_SECONDS, delaySeconds);
+  }
 
   if (delaySeconds <= 0) {
-    const existing = pendingDebounceMap.get(key);
     if (existing) {
       if (existing.timer) clearTimeout(existing.timer);
       pendingDebounceMap.delete(key);
       const merged = [...existing.texts, trimmedText].join("\n");
       console.log(`[BotDebounce] Delay 0s: disparando imediatamente ${existing.texts.length + 1} msg(s) agrupadas para ${input.tenantId}`);
-      await dispatch({ ...input, text: merged });
+      await dispatch({ ...input, isB2bProspecting: isB2b || undefined, text: merged });
       return;
     }
     console.log(`[BotDebounce] Delay 0s: disparando imediatamente para ${input.tenantId}`);
@@ -60,7 +70,6 @@ export async function enqueueDebouncedBotMessage(
     return;
   }
 
-  const existing = pendingDebounceMap.get(key);
   const entry: DebounceEntry = existing ?? {
     texts: [],
     latestInput: input,
@@ -68,7 +77,10 @@ export async function enqueueDebouncedBotMessage(
   };
 
   entry.texts.push(trimmedText);
-  entry.latestInput = input;
+  entry.latestInput = {
+    ...input,
+    ...(isB2b ? { isB2bProspecting: true } : {}),
+  };
 
   if (entry.timer) {
     clearTimeout(entry.timer);

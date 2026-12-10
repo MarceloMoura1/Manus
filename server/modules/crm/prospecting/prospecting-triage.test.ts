@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_B2B_HANDOFF_MESSAGE,
   executeDismissB2bProspect,
   executeQualifyB2bProspect,
   executeRecordB2bInterestProgress,
+  formatB2bHandoffMessage,
   loadB2bProspectingContext,
 } from "./prospecting-triage";
 import { extractCityAndStateFromAddress } from "./service";
@@ -151,10 +153,16 @@ function createTriageFakePool(options: {
               outreachObjective: "Falar com setor de Compras para cotação semanal.",
               toneAndRules: "Consultivo e objetivo.",
               qualificationCriteria: "Nome do comprador e interesse em cotação.",
+              handoffMessage:
+                "Show, {contato}! Já passei os detalhes da {empresa} para nosso consultor montar seu orçamento agora mesmo.",
             },
           ],
           [],
         ] as any;
+      }
+
+      if (/SELECT id, public_id AS publicId, title, observations\s+FROM megadesk_crm_opportunities/i.test(sql)) {
+        return [[], []] as any;
       }
 
       if (/INSERT INTO megadesk_crm_opportunities/i.test(sql)) {
@@ -227,7 +235,7 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
     );
     expect(convUpdate?.sql).toContain("ia_active = 0");
     expect(convUpdate?.sql).toContain("DATE_ADD(NOW(), INTERVAL 24 HOUR)");
-    expect(convUpdate?.values).toEqual(["tenant-1", "conv-b2b-1"]);
+    expect(convUpdate?.values).toEqual(["lead-dm-1", "tenant-1", "conv-b2b-1"]);
 
     expect(emitEvent).toHaveBeenCalledWith(
       "tenant-1",
@@ -319,6 +327,8 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
       outreachObjective: "Falar com setor de Compras para cotação semanal.",
       toneAndRules: "Consultivo e objetivo.",
       qualificationCriteria: "Nome do comprador e interesse em cotação.",
+      handoffMessage:
+        "Show, {contato}! Já passei os detalhes da {empresa} para nosso consultor montar seu orçamento agora mesmo.",
     });
 
     // Extração de cidade a partir do endereço Google Maps evita fallback genérico
@@ -476,6 +486,103 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
         action: "dismissed",
       })
     );
+  });
+
+  it("usa mensagem customizada de encaminhamento, cria card em Qualificação + histórico e move conversa para atendimento humano", async () => {
+    expect(
+      formatB2bHandoffMessage(
+        "Show, {contato}! Já passei os detalhes da {empresa} para nosso consultor.",
+        { empresa: "JC Unifilas", contato: "Cris" }
+      )
+    ).toBe("Show, Cris! Já passei os detalhes da JC Unifilas para nosso consultor.");
+    expect(formatB2bHandoffMessage("")).toBe(DEFAULT_B2B_HANDOFF_MESSAGE);
+
+    const triagePool = createTriageFakePool({
+      tenantId: "tenant-fayers",
+      conversationId: "conv-b2b-handoff",
+      leadId: "lead-jc-1",
+      companyName: "JC Unifilas",
+    });
+
+    const origGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "test-key";
+
+    // Simula a IA acionando qualify_b2b_prospect com os dados coletados
+    mockGenerateText.mockImplementationOnce(async (args: any) => {
+      await args.tools.qualify_b2b_prospect.execute({
+        summary: "Locação de 15 organizadores de fila para evento em 15/12 em Curitiba",
+        estimatedValue: 1800,
+        contactName: "Cris",
+      });
+      return { text: "Texto genérico que deve ser substituído pela mensagem configurada" };
+    });
+
+    const botPool = {
+      async execute(sql: string, values: unknown[] = []) {
+        if (/FROM megadesk_domain_clients/i.test(sql)) {
+          return [[{ niche_profile: "personalizado", enabled_modules: null }], []] as any;
+        }
+        if (/FROM megadesk_domain_bot_scripts/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_domain_conversations_messages/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_whatsapp_config/i.test(sql)) {
+          return [[{ bot_strict_literal_mode: 0 }], []] as any;
+        }
+        if (/FROM megadesk_company_settings/i.test(sql)) {
+          return [[{ company_name: "FaYerS", bot_personality_prompt: "" }], []] as any;
+        }
+        return triagePool.execute(sql, values);
+      },
+      async query(sql: string, values: unknown[] = []) {
+        return this.execute(sql, values);
+      },
+    };
+
+    mockActivePoolExecute = (sql, values) => botPool.execute(sql, values);
+    try {
+      const { processCognitiveBotMessage } = await import("../../bot/bot-gemini-engine");
+      const outcome = await processCognitiveBotMessage({
+        tenantId: "tenant-fayers",
+        conversationId: "conv-b2b-handoff",
+        phone: "5541999926530",
+        text: "Preciso de 15 organizadores de fila para dia 15/12 em Curitiba",
+        customerName: "Cris",
+        isB2bProspecting: true,
+      });
+
+      expect(outcome.replied).toBe(true);
+      expect(outcome.transferredToHuman).toBe(true);
+      expect(outcome.replyText).toBe(
+        "Show, Cris! Já passei os detalhes da JC Unifilas para nosso consultor montar seu orçamento agora mesmo."
+      );
+
+      // Card criado em megadesk_crm_opportunities na etapa Qualificação
+      const oppInsert = triagePool.executed.find((q) =>
+        /INSERT INTO megadesk_crm_opportunities\b/i.test(q.sql)
+      );
+      expect(oppInsert).toBeDefined();
+      expect(String(oppInsert?.values[5])).toContain("[Prospecção B2B] JC Unifilas");
+
+      // Histórico registrado em megadesk_crm_opportunity_history
+      const historyInsert = triagePool.executed.find((q) =>
+        /INSERT INTO megadesk_crm_opportunity_history/i.test(q.sql)
+      );
+      expect(historyInsert).toBeDefined();
+
+      // Conversa movida da aba BOT para atendimento humano (status = 'open', ia_active = 0)
+      const convUpdate = triagePool.executed.find((q) =>
+        /UPDATE megadesk_domain_conversations/i.test(q.sql)
+      );
+      expect(convUpdate?.sql).toContain("status = 'open'");
+      expect(convUpdate?.sql).toContain("ia_active = 0");
+    } finally {
+      mockActivePoolExecute = null;
+      if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origGemini;
+    }
   });
 });
 

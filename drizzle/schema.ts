@@ -4828,6 +4828,7 @@ export const megadeskCrmProspectingAiProfiles = mysqlTable(
     outreachObjective: text("outreach_objective").notNull(),
     toneAndRules: text("tone_and_rules").notNull(),
     qualificationCriteria: text("qualification_criteria").notNull(),
+    handoffMessage: text("handoff_message"),
     updatedAt: timestamp("updated_at", { mode: "string" })
       .defaultNow()
       .onUpdateNow()

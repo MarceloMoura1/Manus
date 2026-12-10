@@ -1333,6 +1333,9 @@ export function extractCityAndStateFromAddress(
   return { city: cleanFallbackCity, state: cleanFallbackState };
 }
 
+export const DEFAULT_B2B_HANDOFF_MESSAGE =
+  "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!";
+
 export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
   companyPresentation:
     "Somos especialistas em soluções para otimizar a operação e atendimento de empresas.",
@@ -1342,6 +1345,7 @@ export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
     "Tom consultivo, educado, direto e humano para WhatsApp. Mensagens curtas sem textões ou jargões.",
   qualificationCriteria:
     "Considerar qualificado quando houver interesse em orçamento, catálogo ou conversa com especialista (coletando nome, necessidade e cidade).",
+  handoffMessage: DEFAULT_B2B_HANDOFF_MESSAGE,
 };
 
 export async function getProspectingAiProfile(
@@ -1354,6 +1358,7 @@ export async function getProspectingAiProfile(
        outreach_objective AS outreachObjective,
        tone_and_rules AS toneAndRules,
        qualification_criteria AS qualificationCriteria,
+       handoff_message AS handoffMessage,
        updated_at AS updatedAt
      FROM megadesk_crm_prospecting_ai_profiles
      WHERE client_id = ?
@@ -1375,6 +1380,7 @@ export async function getProspectingAiProfile(
     outreachObjective: String(row.outreachObjective || ""),
     toneAndRules: String(row.toneAndRules || ""),
     qualificationCriteria: String(row.qualificationCriteria || ""),
+    handoffMessage: String(row.handoffMessage || "").trim() || DEFAULT_B2B_HANDOFF_MESSAGE,
     configured: true,
     updatedAt:
       row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt || ""),
@@ -1387,15 +1393,17 @@ export async function saveProspectingAiProfile(
 ): Promise<ProspectingAiProfileView> {
   const pool = getPool();
   const id = `paip-${randomUUID()}`;
+  const cleanHandoff = (input.handoffMessage || "").trim() || DEFAULT_B2B_HANDOFF_MESSAGE;
   await pool.query(
     `INSERT INTO megadesk_crm_prospecting_ai_profiles (
-       id, client_id, company_presentation, outreach_objective, tone_and_rules, qualification_criteria
-     ) VALUES (?, ?, ?, ?, ?, ?)
+       id, client_id, company_presentation, outreach_objective, tone_and_rules, qualification_criteria, handoff_message
+     ) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        company_presentation = VALUES(company_presentation),
        outreach_objective = VALUES(outreach_objective),
        tone_and_rules = VALUES(tone_and_rules),
        qualification_criteria = VALUES(qualification_criteria),
+       handoff_message = VALUES(handoff_message),
        updated_at = NOW()`,
     [
       id,
@@ -1404,6 +1412,7 @@ export async function saveProspectingAiProfile(
       input.outreachObjective.trim(),
       input.toneAndRules.trim(),
       input.qualificationCriteria.trim(),
+      cleanHandoff,
     ]
   );
 

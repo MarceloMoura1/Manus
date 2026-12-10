@@ -28,6 +28,7 @@ import {
   executeDismissB2bProspect,
   executeQualifyB2bProspect,
   executeRecordB2bInterestProgress,
+  formatB2bHandoffMessage,
   loadB2bProspectingContext,
 } from "../crm/prospecting/prospecting-triage";
 
@@ -163,6 +164,8 @@ export async function processCognitiveBotMessage(
     // 4. Declaração das ferramentas cognitivas integradas ao ERP/CRM
     let requestedHumanTransfer = false;
     let b2bTriageHandled = false;
+    let b2bProgressRecorded = false;
+    let b2bQualifiedHandoffText: string | null = null;
     let transferReason = "Solicitado via atendimento inteligente";
 
     const tools: Record<string, any> = {
@@ -258,8 +261,35 @@ export async function processCognitiveBotMessage(
           reason: z.string().optional().describe("Motivo da transferência para atendente humano"),
         }),
         execute: async ({ reason }: { reason?: string }) => {
-          requestedHumanTransfer = true;
           if (reason) transferReason = reason;
+          // Em Prospecção B2B, qualquer transferência por interesse deve qualificar no Funil de Vendas
+          if (b2bCtx?.isB2bProspecting && !b2bTriageHandled) {
+            try {
+              const res = await executeQualifyB2bProspect(
+                {
+                  tenantId,
+                  conversationId,
+                  phone,
+                  summary: (reason || text || "Interesse demonstrado via Prospecção B2B").trim(),
+                  contactName: customerName,
+                },
+                { pool }
+              );
+              b2bTriageHandled = true;
+              b2bQualifiedHandoffText = formatB2bHandoffMessage(
+                b2bCtx.aiProfile?.handoffMessage,
+                { empresa: b2bCtx.companyName, contato: customerName }
+              );
+              return {
+                ...res,
+                transferred: true,
+                message: `Lead qualificado no Funil de Vendas e transferido para fila humana. Envie exatamente a mensagem de encaminhamento configurada.`,
+              };
+            } catch (err: any) {
+              console.error("[BotGeminiEngine] Falha ao qualificar B2B via transfer_to_human:", err);
+            }
+          }
+          requestedHumanTransfer = true;
           return {
             transferred: true,
             message: `Atendimento transferido para fila humana com sucesso. Motivo: ${transferReason}`,
@@ -282,9 +312,10 @@ export async function processCognitiveBotMessage(
               { tenantId, conversationId, summary },
               { pool }
             );
+            b2bProgressRecorded = true;
             return {
               ...res,
-              message: "Progresso da triagem salvo no CRM em tempo real.",
+              message: "Progresso da triagem salvo no CRM em tempo real. Agora faça apenas a pergunta curta para coletar os dados do orçamento e aguarde o cliente responder.",
             };
           } catch (err: any) {
             return {
@@ -297,7 +328,7 @@ export async function processCognitiveBotMessage(
 
       qualify_b2b_prospect: tool({
         description:
-          "Qualifica uma empresa prospectada via B2B quando ela demonstra interesse real ou pede orçamento, criando o card na etapa Qualificação do Funil de Vendas, gerando tarefa de retorno em Atividades e transferindo para atendimento humano.",
+          "Qualifica uma empresa prospectada via B2B SOMENTE quando ela já informou a demanda/itens/prazo necessários OU pediu explicitamente para falar com um atendente/orçamentista. Cria o card na etapa Qualificação do Funil de Vendas, gera tarefa de retorno em Atividades e transfere a conversa para a fila humana.",
         parameters: z.object({
           summary: z
             .string()
@@ -335,10 +366,18 @@ export async function processCognitiveBotMessage(
               { pool }
             );
             b2bTriageHandled = true;
+            b2bQualifiedHandoffText = formatB2bHandoffMessage(
+              b2bCtx?.aiProfile?.handoffMessage,
+              {
+                empresa: b2bCtx?.companyName,
+                contato: contactName || customerName,
+              }
+            );
             return {
               ...res,
+              handoffMessage: b2bQualifiedHandoffText,
               message:
-                "Lead qualificado no Funil de Vendas, atividade criada e conversa transferida para especialista humano. Avise o contato cordialmente que um especialista já vai enviar a proposta.",
+                "Lead qualificado no Funil de Vendas, atividade criada e conversa transferida para especialista humano.",
             };
           } catch (err: any) {
             return {
@@ -494,7 +533,8 @@ DIRETRIZES OBRIGATÓRIAS PARA RESPOSTAS DE PROSPECÇÃO B2B:
 - NAVEGAÇÃO EM MENUS AUTOMÁTICOS (URAs / BOTS): Se a empresa abordada responder com um menu automático numerado ou lista de setores (ex.: [Opções do Menu Recebido]), NUNCA repita sua apresentação nem ignore o menu. Analise as opções disponíveis e responda imediatamente escolhendo apenas o número ou o nome exato da opção mais alinhada ao objetivo da abordagem (ex.: 'Compras', 'Comercial', 'Vendas', 'Orçamentos' ou 'Informações Gerais'), para avançar até um atendente humano ou setor responsável.
 - Continue o assunto naturalmente a partir da abordagem inicial acima, com tom consultivo, direto, educado e humano (mensagens curtas de WhatsApp, sem textões ou listas longas).
 - Se o contato disser que NÃO precisa no momento, que já tem fornecedor ou não tem interesse: chame IMEDIATAMENTE \`dismiss_b2b_prospect\` com o motivo e despeça-se agradecendo de forma cordial.
-- Se o contato responder demonstrando interesse inicial, dúvidas comerciais ou abertura de diálogo (fora apenas recusa ou menu de URA), registre o avanço com \`record_b2b_interest_progress\` enquanto faz as perguntas curtas de contexto, e assim que tiver o contexto mínimo (necessidade/itens, prazo e cidade/local), acione IMEDIATAMENTE \`qualify_b2b_prospect\` e avise que um especialista já vai enviar a proposta.`
+- NÃO ATROPELE A PRÓPRIA PERGUNTA DE QUALIFICAÇÃO: se o contato apenas cumprimentou ou disse algo genérico como "Tenho interesse" / "Quero saber mais" SEM ainda informar qual produto/equipamento precisa, quantidade/medida ou data/prazo (e sem pedir explicitamente para falar com um atendente humano), registre o avanço com \`record_b2b_interest_progress\`, faça APENAS 1 pergunta curta e objetiva para coletar esses dados e AGUARDE a resposta do cliente. NUNCA chame \`qualify_b2b_prospect\` nem \`transfer_to_human\` no mesmo turno em que você ainda está perguntando os detalhes iniciais!
+- SOMENTE acione \`qualify_b2b_prospect\` quando o contato já tiver informado a demanda/itens/prazo mínimos OU pedido explicitamente para falar com um consultor/orçamentista humano. Em modo Prospecção B2B, prefira SEMPRE \`qualify_b2b_prospect\` em vez de \`transfer_to_human\`.`
       : "";
 
     const systemInstruction = `${strictLiteralPrefix}Você é o assistente virtual de atendimento da empresa "${companyName}".
@@ -556,7 +596,15 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}${b2bProspectingB
       console.error("[ai-usage] failed to record in bot-gemini-engine:", usageErr);
     }
 
-    // 6. Se o transbordo humano foi acionado por ferramenta ou detecção
+    // 6. Quando a qualificação B2B foi concluída, sempre utiliza a mensagem de encaminhamento configurada pelo tenant
+    if (b2bQualifiedHandoffText) {
+      replyText = b2bQualifiedHandoffText;
+      if (botSettings.botStrictLiteralMode) {
+        replyText = stripEmojisFromText(replyText);
+      }
+    }
+
+    // 7. Se o transbordo humano foi acionado por ferramenta ou detecção (fluxo não-B2B)
     if (requestedHumanTransfer && !b2bTriageHandled) {
       await transferConversationToHuman({
         tenantId,
@@ -570,17 +618,46 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}${b2bProspectingB
       }
     }
 
-    // 7. Se não houve texto de resposta gerado (ou falha na geração de texto), aciona transbordo elegante
+    // 8. Em B2B: se apenas registrou progresso de interesse e o modelo não gerou texto, faz pergunta curta SEM transferir prematuramente
+    if (!replyText && b2bCtx?.isB2bProspecting && b2bProgressRecorded && !b2bTriageHandled) {
+      replyText =
+        "Ótimo! Para eu já organizar seu orçamento com a nossa equipe, pode me informar qual item ou equipamento você precisa, a quantidade aproximada e a data prevista?";
+    }
+
+    // 9. Se não houve texto de resposta gerado (ou falha na geração de texto), aciona transbordo elegante
     if (!replyText && !b2bTriageHandled) {
-      console.log(`[BotGeminiEngine] Resposta vazia da IA. Executando transbordo elegante para conv=${conversationId}...`);
-      await transferConversationToHuman({
-        tenantId,
-        conversationId,
-        phone,
-        reason: "Transbordo elegante por ausência de texto final da IA",
-      });
-      replyText = ELEGANT_TRANSFER_MESSAGE;
-      requestedHumanTransfer = true;
+      if (b2bCtx?.isB2bProspecting) {
+        try {
+          await executeQualifyB2bProspect(
+            {
+              tenantId,
+              conversationId,
+              phone,
+              summary: (text || "Interesse na Prospecção B2B").trim(),
+              contactName: customerName,
+            },
+            { pool }
+          );
+          b2bTriageHandled = true;
+          replyText = formatB2bHandoffMessage(b2bCtx.aiProfile?.handoffMessage, {
+            empresa: b2bCtx.companyName,
+            contato: customerName,
+          });
+        } catch (qualifyFallbackErr) {
+          console.error("[BotGeminiEngine] Falha no fallback de qualificação B2B:", qualifyFallbackErr);
+        }
+      }
+      if (!replyText && !b2bTriageHandled) {
+        console.log(`[BotGeminiEngine] Resposta vazia da IA. Executando transbordo elegante para conv=${conversationId}...`);
+        await transferConversationToHuman({
+          tenantId,
+          conversationId,
+          phone,
+          reason: "Transbordo elegante por ausência de texto final da IA",
+        });
+        replyText = ELEGANT_TRANSFER_MESSAGE;
+        requestedHumanTransfer = true;
+      }
     }
 
     if (replyText) {
