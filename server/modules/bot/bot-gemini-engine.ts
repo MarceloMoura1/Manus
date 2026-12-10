@@ -149,16 +149,23 @@ export async function processCognitiveBotMessage(
     const historyMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
     const ordered = (msgRows || []).reverse();
     for (const m of ordered) {
+      const content = String(m.message || "").trim();
+      if (!content) continue;
       if (m.sender === "customer" || m.direction === "inbound") {
-        historyMessages.push({ role: "user", content: String(m.message || "") });
+        historyMessages.push({ role: "user", content });
       } else {
-        historyMessages.push({ role: "assistant", content: String(m.message || "") });
+        historyMessages.push({ role: "assistant", content });
       }
     }
 
-    // Garante que a mensagem atual está presente no histórico
-    if (!historyMessages.some(m => m.role === "user" && m.content === text)) {
-      historyMessages.push({ role: "user", content: text });
+    // Gemini exige que o histórico comece com turno de usuário e termine com turno de usuário
+    while (historyMessages.length > 0 && historyMessages[0].role === "assistant") {
+      historyMessages.shift();
+    }
+
+    const lastHist = historyMessages[historyMessages.length - 1];
+    if (!lastHist || lastHist.role !== "user" || lastHist.content !== text.trim()) {
+      historyMessages.push({ role: "user", content: text.trim() });
     }
 
     // 4. Declaração das ferramentas cognitivas integradas ao ERP/CRM
@@ -171,7 +178,7 @@ export async function processCognitiveBotMessage(
     const tools: Record<string, any> = {
       get_erp_products: tool({
         description: "Consulta o catálogo de produtos e serviços do ERP, seus preços e disponibilidade em estoque.",
-        parameters: z.object({
+        inputSchema: z.object({
           search: z.string().optional().describe("Termo de busca, nome do produto, serviço ou código"),
         }),
         execute: async ({ search }: { search?: string }) => {
@@ -203,7 +210,7 @@ export async function processCognitiveBotMessage(
 
       get_open_tickets: tool({
         description: "Consulta chamados de suporte abertos ou recentes vinculados ao telefone do cliente.",
-        parameters: z.object({
+        inputSchema: z.object({
           phone: z.string().optional().describe("Número de telefone a consultar. Se omitido, usa o do cliente atual."),
         }),
         execute: async ({ phone: queryPhone }: { phone?: string }) => {
@@ -230,7 +237,7 @@ export async function processCognitiveBotMessage(
 
       capture_lead: tool({
         description: "Registra ou atualiza os dados cadastrais e interesse do cliente (lead) no CRM.",
-        parameters: z.object({
+        inputSchema: z.object({
           name: z.string().optional().describe("Nome do contato ou cliente"),
           phone: z.string().optional().describe("Telefone de contato"),
           email: z.string().optional().describe("E-mail de contato"),
@@ -257,7 +264,7 @@ export async function processCognitiveBotMessage(
 
       transfer_to_human: tool({
         description: "Transfere o atendimento imediatamente para a equipe de especialistas humanos e silencia o robô por 24h.",
-        parameters: z.object({
+        inputSchema: z.object({
           reason: z.string().optional().describe("Motivo da transferência para atendente humano"),
         }),
         execute: async ({ reason }: { reason?: string }) => {
@@ -304,7 +311,7 @@ export async function processCognitiveBotMessage(
       record_b2b_interest_progress: tool({
         description:
           "Registra imediatamente o progresso de interesse inicial de um prospect B2B quando ele respondeu demonstrando interesse (sem ser apenas recusa ou navegação de URA), mantendo-o em Em Qualificação enquanto você coleta detalhes finais antes de qualificar no funil.",
-        parameters: z.object({
+        inputSchema: z.object({
           summary: z
             .string()
             .min(5)
@@ -333,7 +340,7 @@ export async function processCognitiveBotMessage(
       qualify_b2b_prospect: tool({
         description:
           "Qualifica uma empresa prospectada via B2B SOMENTE quando ela já informou a demanda/itens/prazo necessários OU pediu explicitamente para falar com um atendente/orçamentista. Cria o card na etapa Qualificação do Funil de Vendas, gera tarefa de retorno em Atividades e transfere a conversa para a fila humana.",
-        parameters: z.object({
+        inputSchema: z.object({
           summary: z
             .string()
             .min(5)
@@ -386,6 +393,7 @@ export async function processCognitiveBotMessage(
                 : "Lead qualificado no Funil de Vendas, atividade criada e conversa transferida para especialista humano. Escreva agora uma resposta final curta, natural e contextualizada com o que o cliente informou, confirmando que nosso time comercial já vai retornar com o orçamento.",
             };
           } catch (err: any) {
+            console.error("[B2B Qualify] Erro ao executar qualify_b2b_prospect:", err);
             return {
               success: false,
               error: err?.message || "Falha ao qualificar prospect B2B.",
@@ -397,7 +405,7 @@ export async function processCognitiveBotMessage(
       dismiss_b2b_prospect: tool({
         description:
           "Marca uma empresa prospectada via B2B como Descartado / Sem Interesse quando o contato informar que não precisa no momento, já possui fornecedor ou não tem interesse, encerrando a atuação da IA sem gerar card no Funil.",
-        parameters: z.object({
+        inputSchema: z.object({
           reason: z
             .string()
             .min(3)
@@ -416,6 +424,7 @@ export async function processCognitiveBotMessage(
                 "Lead marcado como Sem Interesse / Descartado e IA encerrada. Agradeça cordialmente pela atenção e despeça-se de forma breve.",
             };
           } catch (err: any) {
+            console.error("[B2B Dismiss] Erro ao executar dismiss_b2b_prospect:", err);
             return {
               success: false,
               error: err?.message || "Falha ao registrar descarte B2B.",
@@ -430,7 +439,7 @@ export async function processCognitiveBotMessage(
       tools.create_restaurant_delivery_order = tool({
         description:
           "Registra automaticamente um pedido de delivery confirmado pelo cliente no WhatsApp, criando o Ticket, o Pedido de Delivery (código de 4 dígitos e link de rastreio) e a Venda no ERP > Vendas. Só acione após o cliente confirmar os itens, endereço completo e forma de pagamento.",
-        parameters: z.object({
+        inputSchema: z.object({
           customerName: z.string().min(2).describe("Nome do cliente"),
           deliveryAddress: z.string().min(3).describe("Endereço completo de entrega (rua, número, bairro)"),
           addressType: z

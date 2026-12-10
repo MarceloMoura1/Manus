@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "mysql2/promise";
 import { getPool } from "../../../db";
+import { normalizeContactPhone } from "../../../../shared/contact-phone";
 import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
 
 export const DEFAULT_B2B_HANDOFF_MESSAGE =
@@ -177,7 +178,9 @@ export async function loadB2bProspectingContext(
   const isB2bProspecting =
     conv.origin === "prospeccao_b2b" ||
     leadRow?.origin === "prospeccao_google" ||
+    leadRow?.origin === "prospeccao_b2b" ||
     tagsLower.includes("prospeccao:") ||
+    tagsLower.includes("etapa:em_qualificacao") ||
     Boolean(queueRow);
 
   const cityState = [leadRow?.city?.trim(), leadRow?.state?.trim()]
@@ -266,10 +269,61 @@ export async function executeQualifyB2bProspect(
     params.conversationId,
     pool
   );
-  const leadId = ctx.leadId;
+  let leadId = ctx.leadId;
   const companyName = ctx.companyName || "Cliente B2B";
 
-  // 1. Atualiza o Lead para "Qualificado"
+  // 1. Garante existência do Lead em megadesk_crm_clients e atualiza para "Qualificado"
+  if (!leadId) {
+    const normalizedPhone = normalizeContactPhone(params.phone);
+    const canonicalPhone =
+      normalizedPhone.status === "valid" && normalizedPhone.value
+        ? normalizedPhone.value
+        : String(params.phone || "").replace(/\D/g, "");
+    const suffix8 = canonicalPhone.slice(-8);
+
+    if (suffix8) {
+      try {
+        const [existingByPhone] = (await pool.execute(
+          `SELECT crm_client_id AS crmClientId
+           FROM megadesk_crm_clients
+           WHERE client_id = ? AND lifecycle_state = 'active'
+             AND (RIGHT(REGEXP_REPLACE(COALESCE(whatsapp, ''), '[^0-9]', ''), 8) = ?
+               OR RIGHT(REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', ''), 8) = ?)
+           ORDER BY updated_at DESC
+           LIMIT 1`,
+          [params.tenantId, suffix8, suffix8]
+        )) as [Array<{ crmClientId: string }>, unknown];
+        if (existingByPhone?.[0]?.crmClientId) {
+          leadId = existingByPhone[0].crmClientId;
+        }
+      } catch (err) {
+        console.error("[B2B Qualify] Erro ao buscar lead por telefone:", err);
+      }
+    }
+
+    if (!leadId) {
+      const createdLeadId = `crm-${randomUUID()}`;
+      const leadPublicCode = `CLI-${randomUUID().slice(0, 8).toUpperCase()}`;
+      await pool.execute(
+        `INSERT INTO megadesk_crm_clients
+         (crm_client_id, client_id, public_code, customer_type, company_name, responsible_name, phone, whatsapp, status, origin, tags, observations, lifecycle_state, last_interaction_at, created_at, updated_at)
+         VALUES (?, ?, ?, 'company', ?, ?, ?, ?, 'lead', 'prospeccao_google', 'origem:prospeccao_google, etapa:qualificado', ?, 'active', NOW(), NOW(), NOW())`,
+        [
+          createdLeadId,
+          params.tenantId,
+          leadPublicCode,
+          companyName,
+          params.contactName?.trim() || "",
+          canonicalPhone || null,
+          canonicalPhone || null,
+          `[Triagem IA • Qualificado] ${params.summary.trim()}`,
+        ]
+      );
+      leadId = createdLeadId;
+      console.log(`[B2B Qualify] Lead criado automaticamente: crmClientId=${leadId} tenant=${params.tenantId}`);
+    }
+  }
+
   if (leadId) {
     const [leadRows] = (await pool.execute(
       `SELECT tags, observations, responsible_name AS responsibleName
@@ -308,7 +362,7 @@ export async function executeQualifyB2bProspect(
     }
   }
 
-  // 2. Localiza a etapa "Qualificação" (ou primeira etapa ativa) do Funil de Vendas
+  // 2. Localiza a etapa "Qualificação" (ou inicializa o Funil de Vendas Padrão completo para o tenant)
   const [stageRows] = (await pool.execute(
     `SELECT s.id AS stageId, s.pipeline_id AS pipelineId
      FROM megadesk_crm_stages s
@@ -327,22 +381,35 @@ export async function executeQualifyB2bProspect(
   let stageId = stageRows?.[0]?.stageId;
 
   if (!pipelineId || !stageId) {
-    // Cria pipeline e etapa padrão caso o tenant ainda não tenha inicializado o funil
+    // Bootstrap canônico do Funil de Vendas Padrão completo caso o tenant ainda não tenha aberto o Funil
     const pipelinePublicId = randomUUID();
     const [pipeRes] = (await pool.execute(
-      `INSERT INTO megadesk_crm_pipelines (public_id, client_id, name, is_default, is_active)
-       VALUES (?, ?, 'Funil Padrão', 1, 1)`,
+      `INSERT INTO megadesk_crm_pipelines
+       (public_id, client_id, name, is_default, display_order, is_active, created_at, updated_at)
+       VALUES (?, ?, 'Funil de Vendas Padrão', 1, 0, 1, NOW(), NOW())`,
       [pipelinePublicId, params.tenantId]
     )) as [{ insertId?: number }, unknown];
     pipelineId = Number(pipeRes?.insertId ?? 1);
 
-    const stagePublicId = randomUUID();
-    const [stgRes] = (await pool.execute(
-      `INSERT INTO megadesk_crm_stages (public_id, client_id, pipeline_id, name, display_order, probability_pct, color)
-       VALUES (?, ?, ?, 'Qualificação', 1, 20, '#3B82F6')`,
-      [stagePublicId, params.tenantId, pipelineId]
-    )) as [{ insertId?: number }, unknown];
-    stageId = Number(stgRes?.insertId ?? 1);
+    const defaultStages = [
+      { name: "Qualificação", order: 0, pct: 20, color: "#3B82F6", sla: 3 },
+      { name: "Contato / Apresentação", order: 1, pct: 40, color: "#8B5CF6", sla: 5 },
+      { name: "Proposta Comercial", order: 2, pct: 70, color: "#F59E0B", sla: 7 },
+      { name: "Fechado / Ganho", order: 3, pct: 100, color: "#10B981", sla: null },
+      { name: "Perdido", order: 4, pct: 0, color: "#EF4444", sla: null },
+    ];
+    for (const st of defaultStages) {
+      const [stgRes] = (await pool.execute(
+        `INSERT INTO megadesk_crm_stages
+         (public_id, client_id, pipeline_id, name, display_order, probability_pct, color, sla_days, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [randomUUID(), params.tenantId, pipelineId, st.name, st.order, st.pct, st.color, st.sla]
+      )) as [{ insertId?: number }, unknown];
+      if (st.order === 0) {
+        stageId = Number(stgRes?.insertId ?? 1);
+      }
+    }
+    console.log(`[B2B Qualify] Funil de Vendas Padrão inicializado automaticamente para tenant=${params.tenantId} (pipelineId=${pipelineId}, stageId=${stageId})`);
   }
 
   // 3. Cria ou atualiza oportunidade aberta no Funil de Vendas (evitando duplicata aberta para o mesmo lead)
@@ -412,6 +479,9 @@ export async function executeQualifyB2bProspect(
     opportunityId = oppRes?.insertId ? Number(oppRes.insertId) : null;
 
     if (opportunityId) {
+      console.log(
+        `[B2B Qualify] Opportunity created: publicId=${opportunityPublicId} id=${opportunityId} tenant=${params.tenantId} lead=${leadId} stageId=${stageId}`
+      );
       try {
         await pool.execute(
           `INSERT INTO megadesk_crm_opportunity_history
@@ -426,8 +496,8 @@ export async function executeQualifyB2bProspect(
             `Card criado automaticamente via qualificação B2B (conversa ${params.conversationId}).`,
           ]
         );
-      } catch {
-        // Histórico auxiliar não deve bloquear qualificação caso o ambiente de teste não simule essa tabela
+      } catch (historyErr) {
+        console.error("[B2B Qualify] Erro ao gravar histórico da oportunidade:", historyErr);
       }
     }
   }

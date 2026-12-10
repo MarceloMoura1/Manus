@@ -667,5 +667,162 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
       else process.env.GEMINI_API_KEY = origGemini;
     }
   });
+
+  it("cria Funil de Vendas Padrão, lead automático (quando crm_client_id é null) e oportunidade em Qualificação para tenant novo", async () => {
+    const executed: Array<{ sql: string; values: unknown[] }> = [];
+    const newTenantPool = {
+      async execute(sql: string, values: unknown[] = []) {
+        executed.push({ sql, values });
+        if (/FROM megadesk_domain_conversations c/i.test(sql)) {
+          return [
+            [
+              {
+                origin: "prospeccao_b2b",
+                crmClientId: null,
+                phone: "5541995484515",
+                company: "Eventos Curitiba",
+                customerName: "Marcelo",
+              },
+            ],
+            [],
+          ] as any;
+        }
+        if (/FROM megadesk_crm_clients/i.test(sql) && /LIMIT 1/i.test(sql)) {
+          // Simula que ainda não existe lead cadastrado
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_crm_prospecting_queue/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_crm_stages s/i.test(sql)) {
+          // Tenant novo sem pipeline nem estágios ainda
+          return [[], []] as any;
+        }
+        if (/INSERT INTO megadesk_crm_pipelines/i.test(sql)) {
+          return [{ insertId: 44, affectedRows: 1 }, []] as any;
+        }
+        if (/INSERT INTO megadesk_crm_stages/i.test(sql)) {
+          return [{ insertId: 160, affectedRows: 1 }, []] as any;
+        }
+        if (/INSERT INTO megadesk_crm_opportunities\b/i.test(sql)) {
+          return [{ insertId: 901, affectedRows: 1 }, []] as any;
+        }
+        return [{ affectedRows: 1 }, []] as any;
+      },
+    };
+
+    const emitEvent = vi.fn().mockResolvedValue(undefined);
+    const res = await executeQualifyB2bProspect(
+      {
+        tenantId: "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        conversationId: "conv-new-tenant-1",
+        phone: "5541995484515",
+        summary: "Locação de BoxTruss 3x2m para 20/12",
+        contactName: "Marcelo",
+      },
+      { pool: newTenantPool as any, emitEvent }
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.leadId).toMatch(/^crm-/);
+
+    // Garante criação automática do lead em megadesk_crm_clients
+    const leadInsert = executed.find((q) => /INSERT INTO megadesk_crm_clients\b/i.test(q.sql));
+    expect(leadInsert).toBeDefined();
+
+    // Garante bootstrap completo do Funil de Vendas Padrão (pipeline + 5 estágios)
+    const pipeInsert = executed.find((q) => /INSERT INTO megadesk_crm_pipelines/i.test(q.sql));
+    expect(pipeInsert).toBeDefined();
+    expect(pipeInsert?.sql).toContain("Funil de Vendas Padrão");
+
+    const stageInserts = executed.filter((q) => /INSERT INTO megadesk_crm_stages/i.test(q.sql));
+    expect(stageInserts).toHaveLength(5);
+
+    // Garante criação do card em megadesk_crm_opportunities vinculado ao lead recém-criado e etapa Qualificação
+    const oppInsert = executed.find((q) => /INSERT INTO megadesk_crm_opportunities\b/i.test(q.sql));
+    expect(oppInsert).toBeDefined();
+    expect(oppInsert?.values[2]).toBe(44);
+    expect(oppInsert?.values[3]).toBe(160);
+    expect(oppInsert?.values[4]).toBe(res.leadId);
+  });
+
+  it("garante que tools usam inputSchema (AI SDK v7) e histórico repetido nunca termina com turn assistant", async () => {
+    const triagePool = createTriageFakePool({
+      tenantId: "tenant-fayers",
+      conversationId: "conv-repeat-msg",
+      leadId: "lead-rep-1",
+      companyName: "Empresa Repetida",
+    });
+
+    const origGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "test-key";
+
+    let capturedMessages: Array<{ role: string; content: string }> = [];
+    let capturedTools: Record<string, any> = {};
+
+    mockGenerateText.mockImplementationOnce(async (args: any) => {
+      capturedMessages = args.messages;
+      capturedTools = args.tools;
+      return { text: "Entendido, qual equipamento você precisa?" };
+    });
+
+    const botPool = {
+      async execute(sql: string, values: unknown[] = []) {
+        if (/FROM megadesk_domain_clients/i.test(sql)) {
+          return [[{ niche_profile: "personalizado", enabled_modules: null }], []] as any;
+        }
+        if (/FROM megadesk_domain_bot_scripts/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_domain_conversations_messages/i.test(sql)) {
+          // Simula histórico DESC onde o cliente já disse "Tenho interesse" antes e o bot respondeu por último
+          return [
+            [
+              { sender: "bot", message: "Qual equipamento você precisa?", direction: "outbound" },
+              { sender: "customer", message: "Tenho interesse", direction: "inbound" },
+            ],
+            [],
+          ] as any;
+        }
+        if (/FROM megadesk_whatsapp_config/i.test(sql)) {
+          return [[{ bot_strict_literal_mode: 0 }], []] as any;
+        }
+        if (/FROM megadesk_company_settings/i.test(sql)) {
+          return [[{ company_name: "JC BoxTruss", bot_personality_prompt: "" }], []] as any;
+        }
+        return triagePool.execute(sql, values);
+      },
+      async query(sql: string, values: unknown[] = []) {
+        return this.execute(sql, values);
+      },
+    };
+
+    mockActivePoolExecute = (sql, values) => botPool.execute(sql, values);
+    try {
+      const { processCognitiveBotMessage } = await import("../../bot/bot-gemini-engine");
+      await processCognitiveBotMessage({
+        tenantId: "tenant-fayers",
+        conversationId: "conv-repeat-msg",
+        phone: "5541999926530",
+        text: "Tenho interesse",
+        customerName: "Cris",
+        isB2bProspecting: true,
+      });
+
+      // Último turno enviado ao Gemini deve SEMPRE ser "user" (evitando Requests ending with a model turn)
+      expect(capturedMessages.length).toBeGreaterThan(0);
+      expect(capturedMessages[capturedMessages.length - 1]).toEqual({
+        role: "user",
+        content: "Tenho interesse",
+      });
+      // Tools no AI SDK v7 devem expor inputSchema (nunca apenas parameters legado)
+      expect(capturedTools.qualify_b2b_prospect?.inputSchema).toBeDefined();
+      expect(capturedTools.dismiss_b2b_prospect?.inputSchema).toBeDefined();
+    } finally {
+      mockActivePoolExecute = null;
+      if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origGemini;
+    }
+  });
 });
 
