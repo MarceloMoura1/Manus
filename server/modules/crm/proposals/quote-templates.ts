@@ -101,7 +101,7 @@ export class QuoteTemplatesService {
 
   /**
    * Garante de forma idempotente o modelo oficial "JC Eventos" (`locacao_eventos`)
-   * exclusivamente para a FaYerS Company LTDA (`cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3`).
+   * exclusivamente para a JC BoxTruss (`cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0`).
    */
   async ensureDefaultRentalEventsTemplate(clientId: string): Promise<void> {
     if (!isRentalEventsQuoteEnabled(clientId)) return;
