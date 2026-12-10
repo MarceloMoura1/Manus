@@ -17,8 +17,9 @@ export interface B2bProspectingAiProfile {
 export function formatB2bHandoffMessage(
   template: string | null | undefined,
   vars?: { empresa?: string | null; contato?: string | null }
-): string {
-  const base = String(template || "").trim() || DEFAULT_B2B_HANDOFF_MESSAGE;
+): string | null {
+  const base = String(template || "").trim();
+  if (!base) return null;
   const empresa = String(vars?.empresa || "").trim();
   const contato = String(vars?.contato || "").trim();
   return base
@@ -206,8 +207,7 @@ export async function loadB2bProspectingContext(
           outreachObjective: String(row.outreachObjective || ""),
           toneAndRules: String(row.toneAndRules || ""),
           qualificationCriteria: String(row.qualificationCriteria || ""),
-          handoffMessage:
-            String(row.handoffMessage || "").trim() || DEFAULT_B2B_HANDOFF_MESSAGE,
+          handoffMessage: String(row.handoffMessage || "").trim(),
         };
       }
     } catch {

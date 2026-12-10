@@ -1345,7 +1345,7 @@ export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
     "Tom consultivo, educado, direto e humano para WhatsApp. Mensagens curtas sem textões ou jargões.",
   qualificationCriteria:
     "Considerar qualificado quando houver interesse em orçamento, catálogo ou conversa com especialista (coletando nome, necessidade e cidade).",
-  handoffMessage: DEFAULT_B2B_HANDOFF_MESSAGE,
+  handoffMessage: "",
 };
 
 export async function getProspectingAiProfile(
@@ -1380,7 +1380,7 @@ export async function getProspectingAiProfile(
     outreachObjective: String(row.outreachObjective || ""),
     toneAndRules: String(row.toneAndRules || ""),
     qualificationCriteria: String(row.qualificationCriteria || ""),
-    handoffMessage: String(row.handoffMessage || "").trim() || DEFAULT_B2B_HANDOFF_MESSAGE,
+    handoffMessage: String(row.handoffMessage || "").trim(),
     configured: true,
     updatedAt:
       row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt || ""),
@@ -1393,7 +1393,7 @@ export async function saveProspectingAiProfile(
 ): Promise<ProspectingAiProfileView> {
   const pool = getPool();
   const id = `paip-${randomUUID()}`;
-  const cleanHandoff = (input.handoffMessage || "").trim() || DEFAULT_B2B_HANDOFF_MESSAGE;
+  const cleanHandoff = (input.handoffMessage || "").trim();
   await pool.query(
     `INSERT INTO megadesk_crm_prospecting_ai_profiles (
        id, client_id, company_presentation, outreach_objective, tone_and_rules, qualification_criteria, handoff_message

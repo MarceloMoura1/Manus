@@ -276,14 +276,18 @@ export async function processCognitiveBotMessage(
                 { pool }
               );
               b2bTriageHandled = true;
-              b2bQualifiedHandoffText = formatB2bHandoffMessage(
+              const customHandoff = formatB2bHandoffMessage(
                 b2bCtx.aiProfile?.handoffMessage,
                 { empresa: b2bCtx.companyName, contato: customerName }
               );
+              b2bQualifiedHandoffText = customHandoff;
               return {
                 ...res,
                 transferred: true,
-                message: `Lead qualificado no Funil de Vendas e transferido para fila humana. Envie exatamente a mensagem de encaminhamento configurada.`,
+                ...(customHandoff ? { handoffMessage: customHandoff } : {}),
+                message: customHandoff
+                  ? "Lead qualificado no Funil de Vendas e transferido para fila humana. Envie exatamente a mensagem de encaminhamento configurada."
+                  : "Lead qualificado no Funil de Vendas e transferido para fila humana. Gere agora uma resposta final curta, natural e contextualizada com base na conversa avisando que o time comercial dará sequência.",
               };
             } catch (err: any) {
               console.error("[BotGeminiEngine] Falha ao qualificar B2B via transfer_to_human:", err);
@@ -366,18 +370,20 @@ export async function processCognitiveBotMessage(
               { pool }
             );
             b2bTriageHandled = true;
-            b2bQualifiedHandoffText = formatB2bHandoffMessage(
+            const customHandoff = formatB2bHandoffMessage(
               b2bCtx?.aiProfile?.handoffMessage,
               {
                 empresa: b2bCtx?.companyName,
                 contato: contactName || customerName,
               }
             );
+            b2bQualifiedHandoffText = customHandoff;
             return {
               ...res,
-              handoffMessage: b2bQualifiedHandoffText,
-              message:
-                "Lead qualificado no Funil de Vendas, atividade criada e conversa transferida para especialista humano.",
+              ...(customHandoff ? { handoffMessage: customHandoff } : {}),
+              message: customHandoff
+                ? "Lead qualificado no Funil de Vendas, atividade criada e conversa transferida para especialista humano."
+                : "Lead qualificado no Funil de Vendas, atividade criada e conversa transferida para especialista humano. Escreva agora uma resposta final curta, natural e contextualizada com o que o cliente informou, confirmando que nosso time comercial já vai retornar com o orçamento.",
             };
           } catch (err: any) {
             return {
@@ -639,10 +645,11 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}${b2bProspectingB
             { pool }
           );
           b2bTriageHandled = true;
-          replyText = formatB2bHandoffMessage(b2bCtx.aiProfile?.handoffMessage, {
-            empresa: b2bCtx.companyName,
-            contato: customerName,
-          });
+          replyText =
+            formatB2bHandoffMessage(b2bCtx.aiProfile?.handoffMessage, {
+              empresa: b2bCtx.companyName,
+              contato: customerName,
+            }) || "";
         } catch (qualifyFallbackErr) {
           console.error("[BotGeminiEngine] Falha no fallback de qualificação B2B:", qualifyFallbackErr);
         }

@@ -137,9 +137,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [aiObjective, setAiObjective] = useState("");
   const [aiToneAndRules, setAiToneAndRules] = useState("");
   const [aiQualification, setAiQualification] = useState("");
-  const [aiHandoffMessage, setAiHandoffMessage] = useState(
-    "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!"
-  );
+  const [aiHandoffMessage, setAiHandoffMessage] = useState("");
   const [aiProfileHydrated, setAiProfileHydrated] = useState(false);
 
   useEffect(() => {
@@ -149,10 +147,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setAiObjective(profile.outreachObjective);
       setAiToneAndRules(profile.toneAndRules);
       setAiQualification(profile.qualificationCriteria);
-      setAiHandoffMessage(
-        profile.handoffMessage ||
-          "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!"
-      );
+      setAiHandoffMessage(profile.handoffMessage || "");
       setAiProfileHydrated(true);
     }
   }, [aiProfileQuery.data, aiProfileHydrated]);
@@ -163,10 +158,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setAiObjective(saved.outreachObjective);
       setAiToneAndRules(saved.toneAndRules);
       setAiQualification(saved.qualificationCriteria);
-      setAiHandoffMessage(
-        saved.handoffMessage ||
-          "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!"
-      );
+      setAiHandoffMessage(saved.handoffMessage || "");
       void utils.crm.prospecting.getAiProfile.invalidate();
       toast.success("Instruções da IA Comercial salvas com sucesso!");
     },
@@ -914,7 +906,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                 className={inputClass}
               />
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Mensagem enviada ao cliente quando ele demonstrar interesse e for encaminhado ao comercial. Opcionalmente use <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{empresa}"}</code> ou <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{contato}"}</code>.
+                Opcional: deixe vazio para a própria IA responder de forma contextualizada com base na conversa, ou preencha uma mensagem fixa (aceita <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{empresa}"}</code> e <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{contato}"}</code>).
               </p>
             </div>
           </div>

@@ -495,7 +495,8 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
         { empresa: "JC Unifilas", contato: "Cris" }
       )
     ).toBe("Show, Cris! Já passei os detalhes da JC Unifilas para nosso consultor.");
-    expect(formatB2bHandoffMessage("")).toBe(DEFAULT_B2B_HANDOFF_MESSAGE);
+    expect(formatB2bHandoffMessage("")).toBeNull();
+    expect(formatB2bHandoffMessage(null)).toBeNull();
 
     const triagePool = createTriageFakePool({
       tenantId: "tenant-fayers",
@@ -578,6 +579,88 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
       );
       expect(convUpdate?.sql).toContain("status = 'open'");
       expect(convUpdate?.sql).toContain("ia_active = 0");
+    } finally {
+      mockActivePoolExecute = null;
+      if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = origGemini;
+    }
+  });
+
+  it("permite que o Gemini gere resposta contextualizada de encaminhamento quando handoffMessage estiver vazio", async () => {
+    const triagePool = createTriageFakePool({
+      tenantId: "tenant-fayers",
+      conversationId: "conv-b2b-free-ai",
+      leadId: "lead-jc-2",
+      companyName: "JC Unifilas",
+    });
+
+    const origGemini = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = "test-key";
+
+    const contextualGeminiReply =
+      "Anotado, Cris! Já registrei as 15 unidades de organizadores para o dia 15/12 em Curitiba e nosso consultor já vai te chamar com os valores.";
+
+    mockGenerateText.mockImplementationOnce(async (args: any) => {
+      await args.tools.qualify_b2b_prospect.execute({
+        summary: "Locação de 15 organizadores de fila para 15/12 em Curitiba",
+        contactName: "Cris",
+      });
+      return { text: contextualGeminiReply };
+    });
+
+    const botPool = {
+      async execute(sql: string, values: unknown[] = []) {
+        if (/FROM megadesk_crm_prospecting_ai_profiles/i.test(sql)) {
+          return [
+            [
+              {
+                companyPresentation: "Somos a JC BoxTruss.",
+                outreachObjective: "Qualificar demandas de locação de estruturas.",
+                toneAndRules: "Consultivo e direto.",
+                qualificationCriteria: "Item, quantidade e data.",
+                handoffMessage: "",
+              },
+            ],
+            [],
+          ] as any;
+        }
+        if (/FROM megadesk_domain_clients/i.test(sql)) {
+          return [[{ niche_profile: "personalizado", enabled_modules: null }], []] as any;
+        }
+        if (/FROM megadesk_domain_bot_scripts/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_domain_conversations_messages/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_whatsapp_config/i.test(sql)) {
+          return [[{ bot_strict_literal_mode: 0 }], []] as any;
+        }
+        if (/FROM megadesk_company_settings/i.test(sql)) {
+          return [[{ company_name: "JC BoxTruss", bot_personality_prompt: "" }], []] as any;
+        }
+        return triagePool.execute(sql, values);
+      },
+      async query(sql: string, values: unknown[] = []) {
+        return this.execute(sql, values);
+      },
+    };
+
+    mockActivePoolExecute = (sql, values) => botPool.execute(sql, values);
+    try {
+      const { processCognitiveBotMessage } = await import("../../bot/bot-gemini-engine");
+      const outcome = await processCognitiveBotMessage({
+        tenantId: "tenant-fayers",
+        conversationId: "conv-b2b-free-ai",
+        phone: "5541999926530",
+        text: "Preciso de 15 organizadores para 15/12 em Curitiba",
+        customerName: "Cris",
+        isB2bProspecting: true,
+      });
+
+      expect(outcome.replied).toBe(true);
+      expect(outcome.transferredToHuman).toBe(true);
+      expect(outcome.replyText).toBe(contextualGeminiReply);
     } finally {
       mockActivePoolExecute = null;
       if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
