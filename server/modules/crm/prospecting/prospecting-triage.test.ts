@@ -868,5 +868,74 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
       expect(upd.sql).toContain("CASE WHEN status = 'ativo' THEN 'ativo'");
     }
   });
+
+  it("auto-cria lead válido (sem public_code, origin='outro', status='lead') quando crm_client_id é NULL ou órfão em qualify e progress, criando oportunidade e atividade", async () => {
+    const queries: Array<{ sql: string; values: unknown[] }> = [];
+    const pool = {
+      async execute(sql: string, values: unknown[] = []) {
+        queries.push({ sql, values });
+        if (/FROM megadesk_domain_conversations c/i.test(sql)) {
+          return [[{
+            origin: "prospeccao_b2b",
+            crmClientId: "crm-deleted-stale-id",
+            phone: "5541999725911",
+            company: "IM Assessoria de Eventos",
+            customerName: "IM Assessoria de Eventos",
+          }], []] as any;
+        }
+        if (/FROM megadesk_crm_clients/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_crm_prospecting_queue/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_crm_prospecting_ai_profiles/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/FROM megadesk_crm_stages s/i.test(sql)) {
+          return [[{ stageId: 16, pipelineId: 4 }], []] as any;
+        }
+        if (/FROM megadesk_crm_opportunities/i.test(sql)) {
+          return [[], []] as any;
+        }
+        if (/INSERT INTO megadesk_crm_opportunities/i.test(sql)) {
+          return [{ insertId: 99 }, []] as any;
+        }
+        return [{ affectedRows: 1 }, []] as any;
+      },
+    };
+    const emitEvent = vi.fn().mockResolvedValue(undefined);
+
+    const res = await executeQualifyB2bProspect(
+      {
+        tenantId: "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        conversationId: "conv-im-assessoria",
+        phone: "5541999725911",
+        summary: "Pediu catálogo e tabela de preços de BoxTruss e Unifilas",
+        contactName: "Jéssica",
+      },
+      { pool: pool as any, emitEvent }
+    );
+
+    expect(res.success).toBe(true);
+    expect(res.leadId).toBe("crm-deleted-stale-id");
+    const insertLead = queries.find((q) => /INSERT INTO megadesk_crm_clients/i.test(q.sql));
+    expect(insertLead).toBeDefined();
+    expect(insertLead!.sql).not.toContain("public_code");
+    expect(insertLead!.sql).toContain("'outro'");
+    expect(insertLead!.sql).not.toContain("'prospeccao_google'");
+    expect(insertLead!.values).toContain("lead");
+
+    const insertOpp = queries.find((q) => /INSERT INTO megadesk_crm_opportunities/i.test(q.sql));
+    expect(insertOpp).toBeDefined();
+    const insertAct = queries.find((q) => /INSERT INTO megadesk_crm_activities/i.test(q.sql));
+    expect(insertAct).toBeDefined();
+
+    const emittedEvents = emitEvent.mock.calls.map((c) => c[1]);
+    expect(emittedEvents).toContain("crm:opportunity.changed");
+    expect(emittedEvents).toContain("crm:pipeline_updated");
+    expect(emittedEvents).toContain("crm:leads_updated");
+    expect(emittedEvents).toContain("crm:activities_updated");
+  });
 });
 
