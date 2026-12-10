@@ -2653,15 +2653,25 @@ function SaleFormDialog({
                                   ? `${item.variantName || "Mão de Obra"} · sem baixa de estoque`
                                   : `${item.variantName || item.sku} · disponível ${item.availableQuantity ? formatQuantity(item.availableQuantity) : "—"}`}
                               </span>
-                              {rentalEventsEnabled && form.documentType === "quote" && (item.technicalSpecs || item.dimensions) && (
-                                <span className="mt-0.5 block truncate text-[11px] text-slate-500 dark:text-slate-400">
-                                  {[
-                                    item.technicalSpecs?.trim() || null,
-                                    item.dimensions?.trim() ? `Medidas: ${item.dimensions.trim()}` : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </span>
+                              {rentalEventsEnabled && form.documentType === "quote" && (
+                                <div className="mt-1.5 space-y-1.5">
+                                  {item.technicalSpecs?.trim() && (
+                                    <span className="block truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                      {item.technicalSpecs.trim()}
+                                    </span>
+                                  )}
+                                  <label className="flex items-center gap-2 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                    <span className="shrink-0">Medidas</span>
+                                    <Input
+                                      type="text"
+                                      data-testid={`quote-item-dimensions-${index}`}
+                                      placeholder="Ex: 3,00 m x 2,30 m"
+                                      value={item.dimensions ?? ""}
+                                      onChange={event => patchItem(index, { dimensions: event.target.value })}
+                                      className="h-7 max-w-[220px] px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                                    />
+                                  </label>
+                                </div>
                               )}
                             </div>
                           </div>

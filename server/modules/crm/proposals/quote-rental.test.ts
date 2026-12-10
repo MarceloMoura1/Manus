@@ -473,4 +473,153 @@ describe("Orçamento de Locação (locacao_eventos) — Isolamento e Renderizaç
     expect(detail?.items[0].technicalSpecs).toBe("Estrutura Boxtruss Q15 em alumínio");
     expect(detail?.items[0].dimensions).toBe("3,00 m x 2,30 m");
   });
+
+  it("prioriza medidas editadas na proposta sobre o catálogo e renderiza na coluna MEDIDAS do HTML e PDF para JC BoxTruss", async () => {
+    const { SaleRepository } = await import("../../erp/sales/repository");
+    const fakeConn = {
+      execute: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM erp_sale_orders o")) {
+          return [
+            [
+              {
+                id: 100,
+                public_id: "sale-rental-100",
+                client_id: RENTAL_EVENTS_TENANT_ID,
+                document_type: "quote",
+                order_number: "O-40",
+                customer_id: "crm-1",
+                customer_name_snapshot: "Evento Teste LTDA",
+                customer_phone: "41999998888",
+                customer_cpf_cnpj: null,
+                customer_city: "Curitiba",
+                customer_state: "PR",
+                customer_address: "Rua XV, 100",
+                customer_cep: "80020-000",
+                seller_user_id: null,
+                seller_name_snapshot: null,
+                sale_status: "completed",
+                commercial_status: "open",
+                commercial_date: "2026-12-09",
+                expected_date: "2026-12-20",
+                rental_start_date: "2026-12-20",
+                rental_end_date: "2026-12-22",
+                payment_method: "PIX",
+                payment_terms: "50% na reserva",
+                subtotal_cents: 15000,
+                discount_cents: 0,
+                freight_cents: 0,
+                charges_cents: 0,
+                total_cents: 15000,
+                notes: null,
+                document_custom_name: null,
+                service_metadata_json: null,
+                converted_from_quote_id: null,
+                converted_to_sale_id: null,
+                stock_exited_at: null,
+                cancelled_at: null,
+                cancellation_reason: null,
+                created_by: "user-1",
+                updated_by: "user-1",
+                created_at: "2026-12-09 10:00:00",
+                updated_at: "2026-12-09 10:00:00",
+              },
+            ],
+            [],
+          ] as any;
+        }
+        if (sql.includes("COUNT(*) total FROM erp_sale_order_items")) {
+          return [[{ total: 1 }], []] as any;
+        }
+        if (sql.includes("FROM erp_sale_order_items i")) {
+          return [
+            [
+              {
+                public_id: "item-100",
+                product_public_id: "prod-box",
+                inventory_item_public_id: "inv-box",
+                product_name_snapshot: "BoxTruss Q15",
+                sku_snapshot: "BOX-15",
+                technical_specs: "Estrutura Boxtruss Q15 em alumínio",
+                dimensions: "3,00 m x 2,30 m",
+                product_technical_specs: null,
+                product_dimensions: "2,00 m x 2,00 m",
+                unit: "unit",
+                quantity: "1.000",
+                unit_price_cents: 15000,
+                discount_cents: 0,
+                line_total_cents: 15000,
+                current_available: "5.000",
+                stock_exited: 0,
+              },
+            ],
+            [],
+          ] as any;
+        }
+        return [[], []] as any;
+      }),
+    };
+
+    const repo = new SaleRepository(() => fakeConn as any);
+    const detail = await repo.detail(RENTAL_EVENTS_TENANT_ID, "sale-rental-100", fakeConn as any);
+    expect(detail?.items[0].dimensions).toBe("3,00 m x 2,30 m");
+
+    const htmlPages = renderRentalEventsQuotePages({
+      company: {
+        brandTitle: "JC BoxTruss",
+      },
+      quote: {
+        orderNumber: "O-40",
+        commercialDate: "2026-12-09",
+        customerName: "Evento Teste LTDA",
+        customerPhone: "41999998888",
+        customerCpfCnpj: null,
+        customerCity: "Curitiba",
+        customerState: "PR",
+        customerAddress: "Rua XV, 100",
+        customerCep: "80020-000",
+        paymentMethod: "PIX",
+        paymentTerms: "50% na reserva",
+        notes: null,
+        rentalStartDate: "2026-12-20",
+        rentalEndDate: "2026-12-22",
+        items: detail!.items.map(it => ({
+          productName: it.productName,
+          technicalSpecs: it.technicalSpecs,
+          dimensions: it.dimensions,
+          quantity: it.quantity,
+          lineTotalCents: it.lineTotalCents,
+        })),
+        subtotalCents: 15000,
+        discountCents: 0,
+        freightCents: 0,
+        totalCents: 15000,
+      },
+    });
+    const html = htmlPages.map(p => p.html).join("\n");
+    expect(html).toContain("DETALHAMENTO DOS EQUIPAMENTOS");
+    expect(html).toContain("3,00 m x 2,30 m");
+
+    const baseSample = makeSampleQuoteInput();
+    const pdfStr = renderQuotePdf(
+      makeSampleQuoteInput({
+        quote: {
+          ...baseSample.quote,
+          items: [
+            {
+              description: "BoxTruss Q15",
+              sku: "BOX-15",
+              technicalSpecs: "Estrutura Boxtruss Q15 em alumínio",
+              dimensions: detail!.items[0].dimensions,
+              quantity: "1.000",
+              unit: "unit",
+              unitPriceCents: 15000,
+              discountCents: 0,
+              lineTotalCents: 15000,
+            },
+          ],
+        },
+      })
+    ).toString("latin1");
+    expect(pdfStr).toContain("3,00 m x 2,30 m");
+  });
 });

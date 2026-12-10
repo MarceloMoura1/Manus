@@ -836,16 +836,16 @@ export class SaleRepository {
           variantName: entry.variant_attributes || entry.variant_name || null,
           sku: entry.sku_snapshot,
           technicalSpecs:
-            typeof entry.product_technical_specs === "string" && entry.product_technical_specs.trim() !== ""
-              ? entry.product_technical_specs
-              : (typeof entry.technical_specs === "string" && entry.technical_specs.trim() !== ""
-                  ? entry.technical_specs
+            typeof entry.technical_specs === "string" && entry.technical_specs.trim() !== ""
+              ? entry.technical_specs
+              : (typeof entry.product_technical_specs === "string" && entry.product_technical_specs.trim() !== ""
+                  ? entry.product_technical_specs
                   : null),
           dimensions:
-            typeof entry.product_dimensions === "string" && entry.product_dimensions.trim() !== ""
-              ? entry.product_dimensions
-              : (typeof entry.dimensions === "string" && entry.dimensions.trim() !== ""
-                  ? entry.dimensions
+            typeof entry.dimensions === "string" && entry.dimensions.trim() !== ""
+              ? entry.dimensions
+              : (typeof entry.product_dimensions === "string" && entry.product_dimensions.trim() !== ""
+                  ? entry.product_dimensions
                   : null),
           unit: isService ? "serviço" : (entry.unit ?? "unit"),
           quantity: entry.quantity,
