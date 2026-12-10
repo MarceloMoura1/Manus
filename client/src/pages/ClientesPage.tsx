@@ -1763,18 +1763,31 @@ export function ClientesPage({
     };
   }, [filteredClients]);
 
-  const selectedClient = filteredClients.find(c => c.crmClientId === selectedClientId) ?? null;
-
-  // Quando initialSelectedId é passado e os dados carregam, garantir que o cliente seja encontrado
-  // mesmo que esteja fora do filtro atual (resetar filtro se necessário)
-  useEffect(() => {
-    if (initialSelectedId && clients.length > 0 && !selectedClient) {
-      const found = clients.find(c => c.crmClientId === initialSelectedId);
-      if (found) {
-        setSelectedClientId(initialSelectedId);
-      }
+  const directLookupId = selectedClientId || initialSelectedId || "";
+  const inFilteredList = filteredClients.find(c => c.crmClientId === selectedClientId) ?? null;
+  const directClientQuery = trpc.crm.getById.useQuery(
+    { crmClientId: directLookupId },
+    {
+      enabled: Boolean(directLookupId) && !inFilteredList,
+      retry: false,
+      refetchOnWindowFocus: false,
     }
-  }, [initialSelectedId, clients, selectedClient]);
+  );
+  const directClient = (directClientQuery.data?.client as unknown as CrmClient | undefined) ?? null;
+  const selectedClient = inFilteredList ?? (directClient && directClient.crmClientId === (selectedClientId || initialSelectedId) ? directClient : null);
+
+  // Quando initialSelectedId é passado (ex.: deep-link a partir de uma Proposta),
+  // garante abertura imediata do perfil mesmo se o cliente estiver fora do filtro atual
+  useEffect(() => {
+    if (!initialSelectedId) return;
+    setSelectedClientId(initialSelectedId);
+    if (search.trim()) {
+      setSearch("");
+    }
+    if (directClient && directClient.crmClientId === initialSelectedId && directClient.lifecycleState === "archived" && lifecycleFilter === "active") {
+      setLifecycleFilter("all");
+    }
+  }, [initialSelectedId, directClient, lifecycleFilter, search]);
 
   return (
     <div data-testid="clients-page" className="flex h-full min-w-0 flex-col gap-0 overflow-hidden rounded-[24px] border border-slate-200/80 bg-slate-100/70 shadow-sm dark:border-slate-800 dark:bg-slate-950/70 lg:flex-row">

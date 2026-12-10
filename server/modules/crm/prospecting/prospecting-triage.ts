@@ -350,7 +350,7 @@ export async function executeQualifyB2bProspect(
 
       await pool.execute(
         `UPDATE megadesk_crm_clients
-         SET status = 'lead',
+         SET status = CASE WHEN status = 'ativo' THEN 'ativo' ELSE 'lead' END,
              tags = ?,
              responsible_name = ?,
              observations = ?,
@@ -651,7 +651,7 @@ export async function executeDismissB2bProspect(
 
       await pool.execute(
         `UPDATE megadesk_crm_clients
-         SET status = 'inativo',
+         SET status = CASE WHEN status = 'ativo' THEN 'ativo' ELSE 'inativo' END,
              tags = ?,
              observations = ?,
              last_interaction_at = NOW(),
@@ -755,7 +755,7 @@ export async function executeRecordB2bInterestProgress(
 
       await pool.execute(
         `UPDATE megadesk_crm_clients
-         SET status = 'lead',
+         SET status = CASE WHEN status = 'ativo' THEN 'ativo' ELSE 'lead' END,
              tags = ?,
              observations = ?,
              last_interaction_at = NOW(),

@@ -273,7 +273,7 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
       /UPDATE megadesk_crm_clients/i.test(q.sql)
     );
     expect(leadUpdate).toBeDefined();
-    expect(leadUpdate?.sql).toContain("status = 'inativo'");
+    expect(leadUpdate?.sql).toContain("CASE WHEN status = 'ativo' THEN 'ativo' ELSE 'inativo' END");
     expect(String(leadUpdate?.values[0])).toContain("etapa:descartado");
     expect(String(leadUpdate?.values[0])).toContain("sem_demanda_atual");
     expect(String(leadUpdate?.values[1])).toContain("Já possui fornecedor fixo para 2027");
@@ -822,6 +822,50 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
       mockActivePoolExecute = null;
       if (origGemini === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = origGemini;
+    }
+  });
+
+  it("nunca rebaixa nem oculta um Cliente já 'ativo' em CRM > Clientes durante qualify, dismiss ou progress B2B", async () => {
+    const pool = createTriageFakePool({
+      tenantId: "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+      conversationId: "conv-active-client-1",
+      leadId: "crm-marcelo-ativo",
+      companyName: "marcelo",
+    });
+    const emitEvent = vi.fn().mockResolvedValue(undefined);
+
+    await executeRecordB2bInterestProgress(
+      {
+        tenantId: "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        conversationId: "conv-active-client-1",
+        summary: "Demonstrou interesse em BoxTruss",
+      },
+      { pool: pool as any, emitEvent }
+    );
+
+    await executeQualifyB2bProspect(
+      {
+        tenantId: "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        conversationId: "conv-active-client-1",
+        phone: "5541995484515",
+        summary: "Orçamento de BoxTruss para 12/02",
+      },
+      { pool: pool as any, emitEvent }
+    );
+
+    await executeDismissB2bProspect(
+      {
+        tenantId: "cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0",
+        conversationId: "conv-active-client-1",
+        reason: "Sem demanda agora",
+      },
+      { pool: pool as any, emitEvent }
+    );
+
+    const clientUpdates = pool.executed.filter((q) => /UPDATE megadesk_crm_clients/i.test(q.sql));
+    expect(clientUpdates.length).toBe(3);
+    for (const upd of clientUpdates) {
+      expect(upd.sql).toContain("CASE WHEN status = 'ativo' THEN 'ativo'");
     }
   });
 });

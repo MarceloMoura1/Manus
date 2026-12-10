@@ -361,7 +361,7 @@ async function appendTagToLead(
 
   await pool.execute(
     `UPDATE megadesk_crm_clients
-     SET status = 'lead',
+     SET status = CASE WHEN status = 'ativo' THEN 'ativo' ELSE 'lead' END,
          tags = ?,
          last_interaction_at = NOW(),
          updated_at = NOW()
