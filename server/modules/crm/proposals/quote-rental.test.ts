@@ -133,7 +133,7 @@ describe("Orçamento de Locação (locacao_eventos) — Isolamento e Renderizaç
     expect(pdfStr).toContain("Fita 2,00 m");
     expect(pdfStr).toContain("(\x97) Tj"); // travessão — para item sem technicalSpecs/dimensions
 
-    // Rodapé estruturado + assinatura + bullet WinAnsi (\x95) no rodapé da página
+    // Rodapé estruturado + assinatura + rodapé limpo (somente cidade e data por extenso)
     expect(pdfStr).toContain("CONDI\xC7\xD5ES COMERCIAIS");
     expect(pdfStr).toContain("PIX / Transfer\xEAncia");
     expect(pdfStr).toContain("Assinatura do Cliente");
@@ -142,7 +142,8 @@ describe("Orçamento de Locação (locacao_eventos) — Isolamento e Renderizaç
     expect(pdfStr).toContain("Frete:");
     expect(pdfStr).toContain("TOTAL GERAL:");
     expect(pdfStr).toContain("R$ 300,00");
-    expect(pdfStr).toContain("Curitiba, 09 de dezembro de 2026 \x95 Documento emitido via MegaDesk");
+    expect(pdfStr).toContain("Curitiba, 09 de dezembro de 2026");
+    expect(pdfStr).not.toContain("Documento emitido via MegaDesk");
     expect(pdfStr).not.toContain("P\xE1gina 1 de 1");
   });
 
@@ -211,6 +212,12 @@ describe("Orçamento de Locação (locacao_eventos) — Isolamento e Renderizaç
     expect(htmlPages[1].html).toContain("CONDIÇÕES COMERCIAIS");
     expect(htmlPages[1].html).toContain("Assinatura do Cliente");
     expect(htmlPages[1].html).toContain("TOTAL GERAL:");
+    expect(htmlPages[1].html).toContain("margin-top:auto");
+    expect(htmlPages[1].html).toContain("flex:1;display:flex;flex-direction:column");
+    expect(htmlPages[1].html).toContain("break-inside:avoid");
+    expect(htmlPages[0].html).toContain("Curitiba, 09 de dezembro de 2026");
+    expect(htmlPages[0].html).not.toContain("Documento emitido via MegaDesk");
+    expect(htmlPages[1].html).not.toContain("Documento emitido via MegaDesk");
     expect(htmlPages[0].html).not.toContain("?");
     expect(htmlPages[1].html).not.toContain("?");
   });

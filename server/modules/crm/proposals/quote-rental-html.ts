@@ -240,7 +240,7 @@ export function renderRentalEventsQuotePages(
     const hasTermsLine = Boolean(input.quote.paymentTerms?.trim()) || !input.quote.paymentMethod?.trim();
     const footerBlockHtml = isLastPage
       ? `
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:3%;margin-top:26px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:3%;margin-top:auto;padding-top:24px;margin-bottom:18px;page-break-inside:avoid;break-inside:avoid;">
         <div style="width:48.5%;box-sizing:border-box;">
           <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:10px;padding:14px 16px;box-sizing:border-box;">
             <div style="font-size:14px;font-weight:700;color:#1E293B;letter-spacing:0.02em;text-transform:uppercase;border-bottom:1px solid #E2E8F0;padding-bottom:8px;margin-bottom:10px;">CONDIÇÕES COMERCIAIS</div>
@@ -284,9 +284,9 @@ export function renderRentalEventsQuotePages(
       pageNumber,
       html: `
       <div class="a4-page" style="width:210mm;min-height:297mm;padding:0;box-sizing:border-box;background:#FFFFFF;color:#0F172A;font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;display:flex;flex-direction:column;justify-content:space-between;page-break-after:always;">
-        <div>
+        <div style="flex:1;display:flex;flex-direction:column;">
           ${headerHtml}
-          <div style="padding:${isFirstPage ? "22px" : "20px"} 40px 0 40px;box-sizing:border-box;">
+          <div style="flex:1;display:flex;flex-direction:column;padding:${isFirstPage ? "22px" : "20px"} 40px 0 40px;box-sizing:border-box;">
             ${infoCardsHtml}
             <div style="font-size:15px;font-weight:700;color:#1E293B;letter-spacing:0.02em;text-transform:uppercase;padding-bottom:7px;border-bottom:1px solid #CBD5E1;margin-bottom:12px;">DETALHAMENTO DOS EQUIPAMENTOS</div>
             <table style="width:100%;border-collapse:collapse;border:1px solid #CBD5E1;table-layout:fixed;">
@@ -308,7 +308,7 @@ export function renderRentalEventsQuotePages(
         </div>
         <div style="padding:0 40px 20px 40px;box-sizing:border-box;">
           <div style="position:relative;border-top:1px solid #E2E8F0;padding-top:12px;text-align:center;font-size:11.5px;color:#334155;">
-            <span>${escapeHtml(city)}, ${escapeHtml(formatLongDate(input.quote.commercialDate))} • Documento emitido via MegaDesk</span>
+            <span>${escapeHtml(city)}, ${escapeHtml(formatLongDate(input.quote.commercialDate))}</span>
             ${totalPages > 1 ? `<span style="position:absolute;right:0;top:12px;font-size:11px;color:#64748B;">Página ${pageNumber} de ${totalPages}</span>` : ""}
           </div>
         </div>

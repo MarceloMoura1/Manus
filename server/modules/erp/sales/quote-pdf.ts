@@ -1133,7 +1133,7 @@ function rentalEventsQuotePages(input: QuotePdfInput): string[] {
 
       const leftCardHMm = Math.max(rightCardHMm, 16.5 + condLines.length * 5.0 + 4.5);
       const maxFootTop = 281 - leftCardHMm - 26;
-      const footTop = Math.min(cursorTopMm + 9.0, maxFootTop);
+      const footTop = Math.max(cursorTopMm + 9.0, maxFootTop);
 
       // Left Column: Compact CONDIÇÕES COMERCIAIS Card
       commands.push(fillRoundedRect(padX, yFromTopMm(footTop, leftCardHMm), colW, mmToPt(leftCardHMm), cardRadius, "0.973 0.980 0.988"));
@@ -1196,7 +1196,7 @@ function rentalEventsQuotePages(input: QuotePdfInput): string[] {
 
     // 5. Bottom Page Footer (Every Page)
     commands.push(strokeLine(padX, yAtMm(281.5), padX + contentWidth, yAtMm(281.5), "0.886 0.910 0.941", 0.7));
-    const footerLine = `${city}, ${formatLongBrDate(input.quote.issuedOn)} • Documento emitido via MegaDesk`;
+    const footerLine = `${city}, ${formatLongBrDate(input.quote.issuedOn)}`;
     commands.push(centerText(PAGE_WIDTH / 2, yAtMm(288.5), 8.4, footerLine, "0.278 0.333 0.412", false));
     if (totalPages > 1) {
       commands.push(rightText(padX + contentWidth, yAtMm(288.5), 8.0, `Página ${pageNumber} de ${totalPages}`, "0.392 0.455 0.545", false));
