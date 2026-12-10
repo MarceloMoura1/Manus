@@ -545,7 +545,11 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
         requestAnimationFrame(() => document.querySelector<HTMLElement>("[aria-invalid='true']")?.focus());
         return;
       }
-      const message = "Não foi possível salvar o cliente. Tente novamente.";
+      const backendMsg = (error as { message?: string } | null)?.message?.trim();
+      const message =
+        backendMsg && !/^TRPC/i.test(backendMsg) && backendMsg.length <= 220
+          ? backendMsg
+          : "Não foi possível salvar o cliente. Tente novamente.";
       setSubmitError(message);
       toast.error(message);
     }
@@ -1784,8 +1788,12 @@ export function ClientesPage({
     if (search.trim()) {
       setSearch("");
     }
-    if (directClient && directClient.crmClientId === initialSelectedId && directClient.lifecycleState === "archived" && lifecycleFilter === "active") {
-      setLifecycleFilter("all");
+    if (directClient && directClient.crmClientId === initialSelectedId) {
+      if (directClient.lifecycleState === "archived" && lifecycleFilter !== "archived") {
+        setLifecycleFilter("archived");
+      } else if (directClient.lifecycleState === "inactive" && lifecycleFilter === "active") {
+        setLifecycleFilter("inactive");
+      }
     }
   }, [initialSelectedId, directClient, lifecycleFilter, search]);
 
@@ -2184,12 +2192,14 @@ export function ClientesPage({
             if (!editClient) {
               setSearch("");
               setLifecycleFilter("active");
+              setPage(1);
             }
             if (savedCrmClientId) {
               setSelectedClientId(savedCrmClientId);
             }
             await Promise.all([
               utils.crm.list.invalidate(),
+              utils.crm.getById.invalidate(),
               utils.crm.lifecycleCounts.invalidate(),
               utils.crm.leads.list.invalidate(),
               utils.crm.leads.summary.invalidate(),

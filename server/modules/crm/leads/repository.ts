@@ -935,11 +935,16 @@ export async function deleteLead(
     await connection.beginTransaction();
 
     const [rows] = await connection.execute(
-      `SELECT crm_client_id FROM megadesk_crm_clients WHERE client_id = ? AND crm_client_id = ? LIMIT 1`,
+      `SELECT crm_client_id, status, lifecycle_state FROM megadesk_crm_clients WHERE client_id = ? AND crm_client_id = ? LIMIT 1`,
       [clientId, crmClientId]
     ) as any[];
     if (!rows || rows.length === 0) {
       throw new Error("Lead não encontrado ou sem permissão.");
+    }
+    if (String(rows[0].status || "").toLowerCase() === "ativo") {
+      throw new Error(
+        "Este cadastro já é um Cliente Ativo em CRM > Clientes e não pode ser excluído pela aba de Leads. Gerencie-o em CRM > Clientes."
+      );
     }
 
     const [salesRefs] = await connection.execute(
@@ -957,7 +962,13 @@ export async function deleteLead(
     if (hasReferences) {
       await connection.execute(
         `UPDATE megadesk_crm_clients
-         SET status = 'inativo', lifecycle_state = 'archived', archived_at = NOW(), updated_at = NOW()
+         SET status = 'inativo',
+             lifecycle_state = 'archived',
+             pre_archive_state = IF(lifecycle_state = 'inactive', 'inactive', 'active'),
+             lifecycle_changed_at = NOW(),
+             archived_at = NOW(),
+             lifecycle_version = lifecycle_version + 1,
+             updated_at = NOW()
          WHERE client_id = ? AND crm_client_id = ?`,
         [clientId, crmClientId]
       );

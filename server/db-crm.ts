@@ -3,7 +3,7 @@
  * REGRA 1: Toda query DEVE filtrar por clientId para garantir isolamento de dados.
  */
 import { drizzle } from "drizzle-orm/mysql2";
-import { eq, and, like, or, desc, ne } from "drizzle-orm";
+import { eq, and, like, or, desc, ne, sql } from "drizzle-orm";
 import { megadeskCrmClients } from "../drizzle/schema";
 
 import { getPool } from "./db";
@@ -178,7 +178,32 @@ export async function listCrmClients(clientId: string, search?: string, lifecycl
     ? ne(megadeskCrmClients.lifecycleState, "archived")
     : eq(megadeskCrmClients.lifecycleState, lifecycle);
   if (search && search.trim()) {
-    const term = `%${search.trim()}%`;
+    const trimmed = search.trim();
+    const term = `%${trimmed}%`;
+    const searchPredicates = [
+      like(megadeskCrmClients.companyName, term),
+      like(megadeskCrmClients.phone, term),
+      like(megadeskCrmClients.whatsapp, term),
+      like(megadeskCrmClients.cpfCnpj, term),
+      like(megadeskCrmClients.email, term),
+      like(megadeskCrmClients.responsibleName, term),
+    ];
+
+    const phoneDigitVariants = new Set<string>(contactPhoneStorageDigitsVariants(trimmed));
+    const rawDigits = trimmed.replace(/\D/g, "");
+    if (rawDigits.length >= 4) {
+      phoneDigitVariants.add(rawDigits);
+      searchPredicates.push(like(megadeskCrmClients.cpfCnpj, `%${rawDigits}%`));
+    }
+    for (const variant of phoneDigitVariants) {
+      if (variant.length >= 4) {
+        searchPredicates.push(
+          like(megadeskCrmClients.phone, `%${variant}%`),
+          like(megadeskCrmClients.whatsapp, `%${variant}%`)
+        );
+      }
+    }
+
     const rows = await db
       .select()
       .from(megadeskCrmClients)
@@ -186,13 +211,7 @@ export async function listCrmClients(clientId: string, search?: string, lifecycl
         and(
           eq(megadeskCrmClients.clientId, clientId),
           lifecycleClause,
-          or(
-            like(megadeskCrmClients.companyName, term),
-            like(megadeskCrmClients.phone, term),
-            like(megadeskCrmClients.cpfCnpj, term),
-            like(megadeskCrmClients.email, term),
-            like(megadeskCrmClients.responsibleName, term)
-          )
+          or(...searchPredicates)
         )
       )
       .orderBy(desc(megadeskCrmClients.updatedAt), desc(megadeskCrmClients.createdAt));
@@ -285,35 +304,76 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
   );
 
   if (duplicate) {
-    // Se o registro correspondente estava arquivado (ex: excluído antes em Leads),
-    // restaurar automaticamente para 'active' para que o cliente recém-cadastrado não suma da listagem.
-    const updateData: Partial<typeof megadeskCrmClients.$inferInsert> = {
-      updatedAt: new Date().toISOString() as any,
+    // Se o registro correspondente estava arquivado, inativo ou era lead (ex.: excluído antes em Leads
+    // ou capturado por prospecção), reativa/promove de forma idempotente para cliente ativo sem erro.
+    const shouldReactivate =
+      duplicate.lifecycleState === "archived" ||
+      duplicate.lifecycleState === "inactive" ||
+      duplicate.status === "inativo" ||
+      duplicate.status === "cancelado";
+    const shouldPromoteLead =
+      !shouldReactivate && input.status === "ativo" && duplicate.status === "lead";
+
+    const updateData: Record<string, unknown> = {
+      updatedAt: sql`NOW()`,
     };
-    if (duplicate.lifecycleState === "archived") {
+
+    if (shouldReactivate) {
       updateData.lifecycleState = "active";
-      updateData.archivedAt = null as any;
-      updateData.preArchiveState = null as any;
-      updateData.lifecycleChangedAt = new Date() as any;
+      updateData.archivedAt = null;
+      updateData.preArchiveState = null;
+      updateData.lifecycleChangedAt = sql`NOW()`;
       updateData.companyName = input.companyName;
       if (input.customerType) updateData.customerType = input.customerType;
       updateData.status = input.status ?? "ativo";
-    } else if (input.status === "ativo" && duplicate.status === "lead") {
+      if (input.responsibleName !== undefined && input.responsibleName.trim()) {
+        updateData.responsibleName = input.responsibleName.trim();
+      }
+      if (normalizedDoc) updateData.cpfCnpj = normalizedDoc;
+      if (normalizedPhone) updateData.phone = normalizedPhone;
+      if (normalizedWhatsapp) updateData.whatsapp = normalizedWhatsapp;
+      if (normalizedEmail) updateData.email = normalizedEmail;
+      if (input.address?.trim()) updateData.address = input.address.trim();
+      if (input.city?.trim()) updateData.city = input.city.trim();
+      if (input.state?.trim()) updateData.state = input.state.trim();
+      if (input.cep?.trim()) updateData.cep = input.cep.trim();
+      if (input.origin) updateData.origin = input.origin;
+      if (input.internalResponsible?.trim()) updateData.internalResponsible = input.internalResponsible.trim();
+      if (input.tags?.trim()) updateData.tags = input.tags.trim();
+      if (input.observations?.trim()) updateData.observations = input.observations.trim();
+      if (input.contacts && input.contacts.length > 0) {
+        updateData.contactsJson = JSON.stringify(input.contacts);
+      }
+    } else if (shouldPromoteLead) {
       updateData.status = "ativo";
+      updateData.lifecycleState = "active";
+      if (input.companyName?.trim()) updateData.companyName = input.companyName.trim();
+      if (input.customerType) updateData.customerType = input.customerType;
+      if (input.responsibleName?.trim()) updateData.responsibleName = input.responsibleName.trim();
+      if (normalizedDoc) updateData.cpfCnpj = normalizedDoc;
+      if (normalizedPhone) updateData.phone = normalizedPhone;
+      if (normalizedWhatsapp) updateData.whatsapp = normalizedWhatsapp;
+      if (normalizedEmail) updateData.email = normalizedEmail;
+      if (input.address?.trim()) updateData.address = input.address.trim();
+      if (input.city?.trim()) updateData.city = input.city.trim();
+      if (input.state?.trim()) updateData.state = input.state.trim();
+      if (input.cep?.trim()) updateData.cep = input.cep.trim();
+      if (input.observations?.trim()) updateData.observations = input.observations.trim();
+    } else {
+      if (!duplicate.phone && normalizedPhone) updateData.phone = normalizedPhone;
+      if ((!duplicate.whatsapp || duplicate.whatsapp === "") && normalizedWhatsapp) updateData.whatsapp = normalizedWhatsapp;
+      if (!duplicate.cpfCnpj && normalizedDoc) updateData.cpfCnpj = normalizedDoc;
+      if (!duplicate.email && normalizedEmail) updateData.email = normalizedEmail;
+      if (input.address?.trim()) updateData.address = input.address.trim();
+      if (input.city?.trim()) updateData.city = input.city.trim();
+      if (input.state?.trim()) updateData.state = input.state.trim();
+      if (input.cep?.trim()) updateData.cep = input.cep.trim();
     }
-    if (!duplicate.phone && normalizedPhone) updateData.phone = normalizedPhone;
-    if ((!duplicate.whatsapp || duplicate.whatsapp === "") && normalizedWhatsapp) updateData.whatsapp = normalizedWhatsapp;
-    if (!duplicate.cpfCnpj && normalizedDoc) updateData.cpfCnpj = normalizedDoc;
-    if (!duplicate.email && normalizedEmail) updateData.email = normalizedEmail;
-    if (input.address && !duplicate.phone) updateData.address = input.address;
-    if (input.city) updateData.city = input.city;
-    if (input.state) updateData.state = input.state;
-    if (input.cep) updateData.cep = input.cep;
 
     if (Object.keys(updateData).length > 1) {
       await db
         .update(megadeskCrmClients)
-        .set(updateData)
+        .set(updateData as Partial<typeof megadeskCrmClients.$inferInsert>)
         .where(
           and(
             eq(megadeskCrmClients.crmClientId, duplicate.crmClientId),
@@ -321,9 +381,39 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
           )
         );
     }
+
+    // Ao reativar ou promover um cadastro, revincula automaticamente contatos/conversas abertas
+    // daquele mesmo telefone que ficaram com crm_client_id NULL.
+    if (shouldReactivate || shouldPromoteLead) {
+      const linkPhoneSource = normalizedPhone || normalizedWhatsapp || duplicate.phone || duplicate.whatsapp || "";
+      const linkVariants = contactPhoneStorageDigitsVariants(linkPhoneSource);
+      if (linkVariants.length > 0) {
+        const pool = getPool();
+        if (pool && typeof pool.execute === "function") {
+          const placeholders = linkVariants.map(() => "?").join(", ");
+          try {
+            await pool.execute(
+              `UPDATE megadesk_conversation_contacts
+               SET crm_client_id = ?, updated_at = NOW()
+               WHERE client_id = ? AND crm_client_id IS NULL AND canonical_phone IN (${placeholders})`,
+              [duplicate.crmClientId, clientId, ...linkVariants]
+            );
+            await pool.execute(
+              `UPDATE megadesk_domain_conversations
+               SET crm_client_id = ?, updated_at = NOW()
+               WHERE client_id = ? AND status <> 'closed' AND crm_client_id IS NULL AND phone IN (${placeholders})`,
+              [duplicate.crmClientId, clientId, ...linkVariants]
+            );
+          } catch {
+            // Não bloqueia criação/reativação do cliente caso tabelas de atendimento não estejam presentes em mocks
+          }
+        }
+      }
+    }
+
     return {
       crmClientId: duplicate.crmClientId,
-      deduplicated: duplicate.lifecycleState !== "archived",
+      deduplicated: !shouldReactivate && !shouldPromoteLead,
     };
   }
 

@@ -267,7 +267,7 @@ export const conversationsRouter = router({
        LEFT JOIN megadesk_conversation_contacts contact
          ON contact.contact_id = c.contact_id AND contact.client_id = c.client_id
        LEFT JOIN megadesk_crm_clients crm
-         ON crm.crm_client_id = contact.crm_client_id AND crm.client_id = c.client_id
+         ON crm.crm_client_id = contact.crm_client_id AND crm.client_id = c.client_id AND crm.lifecycle_state <> 'archived'
        WHERE ${conditions.join(" AND ")}
        ORDER BY (c.public_code = ?) DESC, c.updated_at DESC LIMIT ${input.limit} OFFSET ${input.offset}`,
       [...values, input.search || ""],

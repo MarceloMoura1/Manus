@@ -137,12 +137,22 @@ function safeCrmWriteError(error: unknown): never {
   if (error instanceof TRPCError) throw error;
   const wrapped = error as { code?: string; message?: string; cause?: { code?: string; message?: string } };
   const dbError = wrapped.cause?.code ? wrapped.cause : wrapped;
+  console.error("[CRM] Erro ao salvar cliente:", dbError.code || "", dbError.message || error);
   if (dbError.code === "ER_DUP_ENTRY") {
     const message = dbError.message ?? "";
     if (message.includes("tenant_document")) throw new TRPCError({ code: "CONFLICT", message: "Documento já cadastrado." });
     if (message.includes("tenant_phone")) throw new TRPCError({ code: "CONFLICT", message: "Telefone já cadastrado." });
     if (message.includes("tenant_email")) throw new TRPCError({ code: "CONFLICT", message: "E-mail já cadastrado." });
     throw new TRPCError({ code: "CONFLICT", message: "Cliente duplicado." });
+  }
+  if (dbError.code === "ER_DATA_TOO_LONG") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Um dos campos informados excede o tamanho máximo permitido." });
+  }
+  if (dbError.code === "ER_TRUNCATED_WRONG_VALUE" || dbError.code === "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Formato de dado inválido em um dos campos do cliente." });
+  }
+  if (error instanceof Error && /telefone|whatsapp|cpf|cnpj|e-mail|email/i.test(error.message)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
   }
   throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível salvar o cliente. Tente novamente." });
 }

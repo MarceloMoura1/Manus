@@ -23,7 +23,11 @@ vi.mock("./db-crm", () => ({
   listCrmTimeline: mocks.listCrmTimeline,
   listCrmLifecycleTimeline: mocks.listCrmLifecycleTimeline,
 }));
-vi.mock("./db", () => ({ getPool: () => ({ execute: mocks.execute }) }));
+vi.mock("./db", () => ({
+  getPool: () => ({ execute: mocks.execute }),
+  getDb: () => ({}),
+  getLazyDb: () => ({}),
+}));
 vi.mock("./crm-client-lifecycle", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./crm-client-lifecycle")>()),
   permanentlyDeleteCrmClient: mocks.permanentlyDeleteCrmClient,

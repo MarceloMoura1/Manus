@@ -4,7 +4,9 @@ import {
   createCrmClient,
   findDuplicateCrmClient,
   getCrmClientLifecycleCounts,
+  listCrmClients,
 } from "../../db-crm";
+import { deleteLead } from "./leads/repository";
 
 vi.mock("../../db", () => ({
   getPool: vi.fn(),
@@ -65,15 +67,18 @@ describe("MegaDesk CRM — Persistência, Restauração e Contagem de Clientes (
       ])
       .mockResolvedValue([{ affectedRows: 1 }, []]);
 
+    const executeMock = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]);
     vi.mocked(dbMod.getPool).mockReturnValue({
       query: queryMock,
-      execute: vi.fn(),
+      execute: executeMock,
     } as any);
 
     const result = await createCrmClient("tenant-fayers", {
       customerType: "person",
       companyName: "Bryan",
       phone: "41988159462",
+      address: "Rua XV, 100",
+      city: "Curitiba",
       status: "ativo",
       origin: "outro",
     });
@@ -85,11 +90,71 @@ describe("MegaDesk CRM — Persistência, Restauração e Contagem de Clientes (
     const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
     expect(sqlStr).toContain("update `megadesk_crm_clients` set");
     expect(sqlStr).toContain("`lifecycle_state` = ?");
+    expect(sqlStr).toContain("`updated_at` = NOW()");
+    expect(sqlStr).toContain("`lifecycle_changed_at` = NOW()");
+    // Nunca enviar ISO-8601 com 'T'/'Z' nem objeto Date bruto para coluna TIMESTAMP do MySQL 8.0
+    for (const param of params) {
+      expect(param instanceof Date).toBe(false);
+      if (typeof param === "string") {
+        expect(param).not.toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+      }
+    }
     expect(params).toContain("active");
     expect(params).toContain("ativo");
     expect(params).toContain("Bryan");
+    expect(params).toContain("Rua XV, 100");
+    expect(params).toContain("Curitiba");
     expect(params).toContain("crm-archived-1");
     expect(params).toContain("tenant-fayers");
+    // Revincula contato e conversas abertas do mesmo telefone que ficaram com crm_client_id NULL
+    const executeSqls = executeMock.mock.calls.map(([s]) => String(s));
+    expect(executeSqls.some((s) => s.includes("UPDATE megadesk_conversation_contacts"))).toBe(true);
+    expect(executeSqls.some((s) => s.includes("UPDATE megadesk_domain_conversations"))).toBe(true);
+  });
+
+  it("impede que deleteLead em CRM > Leads arquive ou exclua um Cliente Ativo", async () => {
+    const conn = {
+      beginTransaction: vi.fn().mockResolvedValue(undefined),
+      commit: vi.fn().mockResolvedValue(undefined),
+      rollback: vi.fn().mockResolvedValue(undefined),
+      release: vi.fn(),
+      execute: vi.fn().mockResolvedValueOnce([
+        [{ crm_client_id: "crm-marcelo", status: "ativo", lifecycle_state: "active" }],
+      ]),
+    };
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      getConnection: vi.fn().mockResolvedValue(conn),
+      query: vi.fn(),
+      execute: vi.fn(),
+    } as any);
+
+    await expect(deleteLead("tenant-jc", "crm-marcelo")).rejects.toThrow(
+      /Cliente Ativo em CRM > Clientes/i
+    );
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
+    expect(conn.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("listCrmClients busca por nome, telefone formatado (+55/máscara) e whatsapp sem excluir clientes com histórico B2B", async () => {
+    const queryMock = vi.fn().mockResolvedValue([[], []]);
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      query: queryMock,
+      execute: vi.fn(),
+    } as any);
+
+    await listCrmClients("tenant-jc", "+55 (41) 99548-4515", "active");
+
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    const [qArg, params] = queryMock.mock.calls[0];
+    const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
+    expect(sqlStr).toContain("`megadesk_crm_clients`.`lifecycle_state` = ?");
+    expect(sqlStr).toContain("`megadesk_crm_clients`.`whatsapp` like ?");
+    expect(sqlStr).not.toContain("prospeccao");
+    expect(params).toContain("tenant-jc");
+    expect(params).toContain("active");
+    expect(params).toContain("%5541995484515%");
+    expect(params).toContain("%554195484515%");
   });
 
   it("filtra arquivados por padrão em findDuplicateCrmClient e inclui apenas quando includeArchived=true", async () => {
