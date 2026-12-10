@@ -205,7 +205,7 @@ export const TimelineActivity: React.FC<TimelineActivityProps> = ({ activities, 
           return (
             <div key={activity.id} data-testid={`timeline-activity-${activity.id}`} className="relative pl-20 min-w-0">
               {/* Ícone */}
-               <div className="absolute left-0 top-0 flex h-16 w-16 items-center justify-center rounded-full border-4 border-white bg-white dark:border-slate-950 dark:bg-slate-950">
+               <div className="absolute left-0 top-0 flex h-16 w-16 items-center justify-center rounded-full border-4 border-white bg-white dark:border-slate-900 dark:bg-slate-900">
                 <div className={`rounded-full p-1.5 ${getActivityTintClass(activity.actionType)}`}>
                   {getActionIcon(activity.actionType)}
                 </div>
@@ -216,8 +216,8 @@ export const TimelineActivity: React.FC<TimelineActivityProps> = ({ activities, 
                 <div data-testid={`timeline-activity-header-${activity.id}`} className={`flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5 dark:border-slate-800 ${getActivityTintClass(activity.actionType)}`}>
                 {/* Data e Hora */}
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-600">{date}</span>
-                    <span className="text-xs text-slate-500">{time}</span>
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{date}</span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">{time}</span>
                   </div>
                   <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badge.className}`}>{badge.label}</span>
                 </div>

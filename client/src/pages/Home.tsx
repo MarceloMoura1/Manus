@@ -23,6 +23,7 @@ import { ERPWorkspace, getErpTopbarItems, type ErpSection } from "./erp/ERPWorks
 import { CRMWorkspace, getCrmTopbarItems, type CrmSection } from "./crm/CRMWorkspace";
 import { Users } from "lucide-react";
 import { buildSalesPath, readSalesRoute } from "./erp/sales-navigation";
+import { salesPaginationItems } from "./erp/sales-ux";
 import { NotificationsModernPage } from "./NotificationsModernPage";
 import { hasDeliveryFeature, isModuleEnabled, hasAnyCrmEnabled, hasAnyErpEnabled, isCrmSectionEnabled, isErpSectionEnabled, getFirstEnabledCrmSection, getFirstEnabledErpSection, resolveEffectiveUserModules, type TenantNicheProfile, type TenantModuleKey } from "@shared/tenant-modules";
 import type { CrmWhatsAppIntent } from "../../../shared/crm";
@@ -3678,7 +3679,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
   });
   const [validationErrors, setValidationErrors] = React.useState<ValidationError[]>([]);
   const [currentPage, setCurrentPage] = React.useState(1);
-  const ITEMS_PER_PAGE = 20;
+  const [pageSize, setPageSize] = React.useState(20);
   // Estado do autocomplete canônico de clientes do ERP.
   const [customerSearch, setCustomerSearch] = React.useState('');
   const [debouncedCustomerSearch, setDebouncedCustomerSearch] = React.useState('');
@@ -3724,8 +3725,8 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
     {
       status: selectedCanonicalStatus,
       stageLabel: selectedStageFilter,
-      limit: ITEMS_PER_PAGE,
-      offset: (currentPage - 1) * ITEMS_PER_PAGE,
+      limit: pageSize,
+      offset: (currentPage - 1) * pageSize,
       scope: chamadoFilter,
       search: searchTerm || undefined,
       sortBy: ticketSort.key,
@@ -3739,7 +3740,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
   );
   // Calcular total de páginas
   const totalChamados = chamadosQuery.data?.total || 0;
-  const totalPages = Math.ceil(totalChamados / ITEMS_PER_PAGE);
+  const totalPages = Math.ceil(totalChamados / pageSize);
 
   const utils = trpc.useUtils();
   const updateChamadoMutation = trpc.chamados.update.useMutation();
@@ -4407,15 +4408,15 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
   const getStatusBadgeColor = (status: string) => {
     switch (status) {
       case 'open':
-        return 'border-blue-200/80 bg-blue-50 text-blue-700';
+        return 'border-blue-200/80 bg-blue-50 text-blue-700 dark:border-blue-800/80 dark:bg-blue-950/50 dark:text-blue-300';
       case 'in_progress':
-        return 'border-amber-200/80 bg-amber-50 text-amber-700';
+        return 'border-amber-200/80 bg-amber-50 text-amber-700 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300';
       case 'waiting':
-        return 'border-orange-200/80 bg-orange-50 text-orange-700';
+        return 'border-orange-200/80 bg-orange-50 text-orange-700 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300';
       case 'closed':
-        return 'border-emerald-200/80 bg-emerald-50 text-emerald-700';
+        return 'border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300';
       default:
-        return 'border-slate-200 bg-slate-50 text-slate-700';
+        return 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300';
     }
   };
 
@@ -4437,29 +4438,29 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
   const getPriorityColor = (priority?: string) => {
     switch (priority) {
       case 'baixa':
-        return 'text-green-600';
+        return 'text-green-600 dark:text-emerald-400';
       case 'media':
-        return 'text-amber-600';
+        return 'text-amber-600 dark:text-amber-400';
       case 'alta':
-        return 'text-red-600';
+        return 'text-red-600 dark:text-rose-400';
       case 'critica':
-        return 'text-red-600';
+        return 'text-red-600 dark:text-rose-400';
       default:
-        return 'text-gray-600';
+        return 'text-gray-600 dark:text-slate-400';
     }
   };
 
   const getPriorityBadgeColor = (priority?: string) => {
     switch (priority) {
       case 'baixa':
-        return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+        return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300';
       case 'media':
-        return 'border-amber-200 bg-amber-50 text-amber-700';
+        return 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300';
       case 'alta':
       case 'critica':
-        return 'border-red-200 bg-red-50 text-red-700';
+        return 'border-red-200 bg-red-50 text-red-700 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-300';
       default:
-        return 'border-slate-200 bg-slate-50 text-slate-700';
+        return 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300';
     }
   };
 
@@ -4487,8 +4488,8 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
-          <Ticket className="w-12 h-12 mx-auto mb-4 animate-spin text-blue-600" />
-          <p className="text-slate-600">Carregando chamados...</p>
+          <Ticket className="w-12 h-12 mx-auto mb-4 animate-spin text-blue-600 dark:text-blue-400" />
+          <p className="text-slate-600 dark:text-slate-300">Carregando chamados...</p>
         </div>
       </div>
     );
@@ -4498,7 +4499,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
     <div className="relative min-h-full space-y-4">
       {/* Cards de Status - Estilizados */}
       <div className="flex flex-wrap gap-4">
-        {statusCards.map((card: any, idx) => {
+        {statusCards.map((card: any) => {
           const Icon = card.icon;
           const isSelected = selectedFilter === card.id;
           // Para status personalizados, usar a cor hex diretamente
@@ -4506,15 +4507,28 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
             borderColor: isSelected ? card.customColor : 'transparent',
             backgroundColor: isSelected ? `${card.customColor}15` : undefined,
           } : {};
+          const darkAccentBorder =
+            card.id === 'open'
+              ? 'dark:border-blue-500/35'
+              : card.id === 'in_progress'
+                ? 'dark:border-amber-500/35'
+                : card.id === 'waiting'
+                  ? 'dark:border-orange-500/35'
+                  : card.id === 'closed'
+                    ? 'dark:border-emerald-500/35'
+                    : 'dark:border-slate-800';
           return (
             <button
               key={card.id}
-              onClick={() => setSelectedFilter(card.id)}
+              onClick={() => {
+                setSelectedFilter(card.id);
+                setCurrentPage(1);
+              }}
               style={cardStyle}
-              className={`group relative overflow-hidden rounded-2xl ${card.customColor ? '' : `bg-gradient-to-br ${card.bgGradient}`
+              className={`group relative overflow-hidden rounded-2xl ${card.customColor ? 'bg-white dark:bg-slate-900/90' : `bg-gradient-to-br ${card.bgGradient} dark:from-slate-900/95 dark:to-slate-900/80`
                 } p-5 transition-all duration-300 border-2 min-w-[140px] flex-1 ${isSelected
-                  ? `${card.customColor ? '' : 'border-current'} shadow-xl scale-105`
-                  : `border-transparent hover:shadow-lg hover:scale-102 hover:-translate-y-1`
+                  ? `${card.customColor ? '' : 'border-current dark:border-slate-500'} shadow-xl scale-105`
+                  : `border-transparent ${darkAccentBorder} hover:shadow-lg hover:scale-102 hover:-translate-y-1`
                 }`}
             >
               {!card.customColor && (
@@ -4535,9 +4549,9 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
                     style={card.customColor ? { backgroundColor: card.customColor } : {}}
                   />
                 </div>
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">{card.label}</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">{card.label}</p>
                 <p
-                  className={`text-3xl font-black group-hover:scale-110 transition-transform duration-300 origin-left ${card.customColor ? '' : `bg-gradient-to-r ${card.gradient} bg-clip-text text-transparent`
+                  className={`text-3xl font-black group-hover:scale-110 transition-transform duration-300 origin-left ${card.customColor ? '' : `bg-gradient-to-r ${card.gradient} bg-clip-text text-transparent dark:text-slate-100`
                     }`}
                   style={card.customColor ? { color: card.customColor } : {}}
                 >
@@ -4561,32 +4575,41 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
 
       {/* Filtro de Pesquisa e Botao Novo Chamado */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        {onOpenMobileMenu && <button type="button" onClick={onOpenMobileMenu} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 lg:hidden" title="Abrir menu" aria-label="Abrir menu principal"><Menu className="h-5 w-5" /></button>}
-        <div className="inline-flex h-11 shrink-0 rounded-[10px] border border-slate-200 bg-slate-50 p-1" role="group" aria-label="Escopo dos tickets" data-testid="ticket-scope-control">
+        {onOpenMobileMenu && <button type="button" onClick={onOpenMobileMenu} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 lg:hidden" title="Abrir menu" aria-label="Abrir menu principal"><Menu className="h-5 w-5" /></button>}
+        <div className="inline-flex h-11 shrink-0 rounded-[10px] border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900" role="group" aria-label="Escopo dos tickets" data-testid="ticket-scope-control">
           <button
             type="button"
-            onClick={() => setChamadoFilter('all')}
+            onClick={() => {
+              setChamadoFilter('all');
+              setCurrentPage(1);
+            }}
             aria-pressed={chamadoFilter === 'all'}
-            className={`rounded-[7px] px-3 text-sm font-semibold transition-colors ${chamadoFilter === 'all' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-slate-800'}`}
+            className={`rounded-[7px] px-3 text-sm font-semibold transition-colors ${chamadoFilter === 'all' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'}`}
           >
             Todos
           </button>
           <button
             type="button"
-            onClick={() => setChamadoFilter('mine')}
+            onClick={() => {
+              setChamadoFilter('mine');
+              setCurrentPage(1);
+            }}
             aria-pressed={chamadoFilter === 'mine'}
-            className={`rounded-[7px] px-3 text-sm font-semibold transition-colors ${chamadoFilter === 'mine' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-slate-800'}`}
+            className={`rounded-[7px] px-3 text-sm font-semibold transition-colors ${chamadoFilter === 'mine' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white hover:text-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'}`}
           >
             Meus
           </button>
         </div>
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
           <Input
             placeholder="Buscar por nome, empresa, nº ou título..."
             value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            className="h-11 rounded-[10px] border-slate-200 bg-white pl-10 pr-4 text-sm text-slate-700 shadow-none placeholder:text-slate-400 focus-visible:border-blue-400 focus-visible:ring-2 focus-visible:ring-blue-500/10"
+            onChange={e => {
+              setSearchTerm(e.target.value);
+              setCurrentPage(1);
+            }}
+            className="h-11 rounded-[10px] border-slate-200 bg-white pl-10 pr-4 text-sm text-slate-700 shadow-none placeholder:text-slate-400 focus-visible:border-blue-400 focus-visible:ring-2 focus-visible:ring-blue-500/10 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-400"
           />
         </div>
         <Button
@@ -4599,7 +4622,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
       </div>
 
       {/* Tabela de Chamados */}
-      <div className="overflow-hidden rounded-[14px] border border-slate-200/80 bg-white">
+      <div className="overflow-hidden rounded-[14px] border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900/90">
         <div className="overflow-x-auto w-full touch-pan-x">
           <table className="w-full min-w-[1080px] table-fixed">
             <colgroup>
@@ -4611,22 +4634,22 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
               <col className="w-[8%]" />
               <col className="w-[9%]" />
             </colgroup>
-            <thead className="border-b border-slate-200/80 bg-slate-50/70">
+            <thead className="border-b border-slate-200/80 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60">
               <tr>
                 {ticketSortHeaders.map(header => {
                   const isActive = ticketSort.key === header.key;
                   const ariaSort = isActive ? (ticketSort.direction === 'asc' ? 'ascending' : 'descending') : 'none';
                   const SortIcon = ticketSort.direction === 'asc' ? ChevronUp : ChevronDown;
                   return (
-                    <th key={header.key} aria-sort={ariaSort} className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                    <th key={header.key} aria-sort={ariaSort} className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400">
                       <button
                         type="button"
                         onClick={() => requestTicketSort(header.key)}
-                        className={`inline-flex items-center gap-1 transition-colors hover:text-slate-700 focus-visible:outline-none focus-visible:text-slate-800 ${isActive ? 'font-semibold text-slate-700' : ''}`}
+                        className={`inline-flex items-center gap-1 transition-colors hover:text-slate-700 focus-visible:outline-none focus-visible:text-slate-800 dark:hover:text-slate-200 dark:focus-visible:text-slate-100 ${isActive ? 'font-semibold text-slate-700 dark:text-slate-100' : ''}`}
                         aria-label={`Ordenar por ${header.label}`}
                       >
                         {header.label}
-                        {isActive && <SortIcon className="h-3 w-3 text-blue-600" aria-hidden="true" />}
+                        {isActive && <SortIcon className="h-3 w-3 text-blue-600 dark:text-blue-400" aria-hidden="true" />}
                       </button>
                     </th>
                   );
@@ -4636,7 +4659,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
             <tbody>
               {filteredChamados.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500">
+                  <td colSpan={7} className="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
                     Nenhum ticket encontrado
                   </td>
                 </tr>
@@ -4648,39 +4671,39 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
                     <tr
                       key={chamado.id}
                       onClick={() => setSelectedChamado(chamado)}
-                      className="cursor-pointer border-b border-slate-100 transition-colors duration-150 last:border-b-0 hover:bg-slate-50/70"
+                      className="cursor-pointer border-b border-slate-100 transition-colors duration-150 last:border-b-0 hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-800/60"
                     >
-                      <td className="whitespace-nowrap px-5 py-3.5 text-xs font-mono font-medium text-slate-500">#{String(chamado.number).padStart(4, '0')}</td>
+                      <td className="whitespace-nowrap px-5 py-3.5 text-xs font-mono font-medium text-slate-500 dark:text-slate-400">#{String(chamado.number).padStart(4, '0')}</td>
                       <td className="whitespace-nowrap px-5 py-3.5">
-                        <div className="text-sm font-medium text-slate-700">{formatDate(chamado.createdAt) || '—'}</div>
-                        {formatTime(chamado.createdAt) && <div className="mt-0.5 text-xs text-slate-400">{formatTime(chamado.createdAt)}</div>}
+                        <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{formatDate(chamado.createdAt) || '—'}</div>
+                        {formatTime(chamado.createdAt) && <div className="mt-0.5 text-xs text-slate-400 dark:text-slate-500">{formatTime(chamado.createdAt)}</div>}
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="flex min-w-0 items-center gap-3">
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600" aria-hidden="true">{getInitials(chamado.customerName)}</span>
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300" aria-hidden="true">{getInitials(chamado.customerName)}</span>
                           <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold text-slate-800">{chamado.customerName || '—'}</div>
-                            {chamado.company && <div className="mt-0.5 truncate text-xs text-slate-500">{chamado.company}</div>}
+                            <div className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{chamado.customerName || '—'}</div>
+                            {chamado.company && <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{chamado.company}</div>}
                           </div>
                         </div>
                       </td>
                       <td className="px-5 py-3.5">
-                        <div className="max-w-sm truncate text-sm font-medium text-slate-800" title={chamado.title}>{chamado.title}</div>
+                        <div className="max-w-sm truncate text-sm font-medium text-slate-800 dark:text-slate-100" title={chamado.title}>{chamado.title}</div>
                       </td>
                       <td className="px-4 py-3.5">
                         {assignees.length > 0 ? (
                           <div className="flex min-w-0 items-center gap-2.5" title={assigneeNames.join(', ')}>
                             <div className="flex shrink-0 -space-x-1.5" aria-hidden="true">
                               {assignees.slice(0, 2).map(assignee => (
-                                <span key={`${assignee.userId}-${assignee.userName}`} className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-slate-100 text-[10px] font-semibold text-slate-600">
+                                <span key={`${assignee.userId}-${assignee.userName}`} className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-slate-100 text-[10px] font-semibold text-slate-600 dark:border-slate-900 dark:bg-slate-800 dark:text-slate-200">
                                   {getInitials(assignee.userName)}
                                 </span>
                               ))}
-                              {assignees.length > 2 && <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-slate-200 text-[10px] font-semibold text-slate-600">+{assignees.length - 2}</span>}
+                              {assignees.length > 2 && <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-slate-200 text-[10px] font-semibold text-slate-600 dark:border-slate-900 dark:bg-slate-700 dark:text-slate-200">+{assignees.length - 2}</span>}
                             </div>
-                            <span className="truncate text-sm text-slate-700">{assignees[0].userName}{assignees.length > 1 ? ` +${assignees.length - 1}` : ''}</span>
+                            <span className="truncate text-sm text-slate-700 dark:text-slate-200">{assignees[0].userName}{assignees.length > 1 ? ` +${assignees.length - 1}` : ''}</span>
                           </div>
-                        ) : <span className="text-sm text-slate-400">—</span>}
+                        ) : <span className="text-sm text-slate-400 dark:text-slate-500">—</span>}
                       </td>
                       <td className="px-5 py-3.5">
                         <span className={`text-sm font-medium ${getPriorityColor(chamado.priority)}`}>{getPriorityLabel(chamado.priority)}</span>
@@ -4717,60 +4740,83 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
         </div>
       </div>
 
-      {/* Controles de Paginação */}
-      {filteredChamados.length > 0 && (
-        <div className="flex items-center justify-between mt-6 px-6 py-4 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
-          <div className="text-sm text-slate-600 dark:text-slate-300">
-            Mostrando <span className="font-semibold">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> a{' '}
-            <span className="font-semibold">
-              {Math.min(currentPage * ITEMS_PER_PAGE, totalChamados)}
-            </span>{' '}
-            de <span className="font-semibold">{totalChamados}</span> chamados
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-              disabled={currentPage === 1}
-              className="px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-md hover:bg-slate-50 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              ← Anterior
-            </button>
-
-            <div className="flex items-center gap-1">
-              {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
-                let pageNum;
-                if (totalPages <= 5) {
-                  pageNum = i + 1;
-                } else if (currentPage <= 3) {
-                  pageNum = i + 1;
-                } else if (currentPage >= totalPages - 2) {
-                  pageNum = totalPages - 4 + i;
-                } else {
-                  pageNum = currentPage - 2 + i;
-                }
-                return (
-                  <button
-                    key={pageNum}
-                    onClick={() => setCurrentPage(pageNum)}
-                    className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${currentPage === pageNum
-                      ? 'bg-blue-500 text-white'
-                      : 'text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-600'
+      {/* Rodapé de Paginação Padronizado */}
+      {chamadosQuery.data && (
+        <div
+          className="grid gap-3 rounded-2xl border border-slate-200/90 bg-white/95 px-4 py-3 text-xs text-slate-600 shadow-[0_12px_30px_-20px_rgba(15,23,42,0.22)] backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300 dark:shadow-[0_18px_34px_-24px_rgba(2,6,23,0.9)] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+          data-testid="tickets-premium-pagination"
+        >
+          <span className="min-w-0 tabular-nums text-slate-600 dark:text-slate-300">
+            {totalChamados === 0
+              ? 'Nenhum chamado'
+              : `Mostrando ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, totalChamados)} de ${totalChamados} chamados`}
+          </span>
+          <div className="flex flex-wrap items-center gap-3 sm:justify-end">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Itens por página
+              <select
+                aria-label="Itens por página"
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                value={pageSize}
+                onChange={event => {
+                  setPageSize(Number(event.target.value));
+                  setCurrentPage(1);
+                }}
+              >
+                {[6, 10, 20, 50].map(value => (
+                  <option key={value} value={value} className="bg-white text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {totalPages > 1 && (
+              <nav aria-label="Paginação dos chamados" className="flex flex-wrap items-center justify-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 border-slate-200 bg-white px-2.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  aria-label="Página anterior"
+                  disabled={currentPage <= 1}
+                  onClick={() => setCurrentPage(value => Math.max(1, value - 1))}
+                >
+                  Anterior
+                </Button>
+                {salesPaginationItems(currentPage, totalPages).map(item =>
+                  typeof item === 'number' ? (
+                    <Button
+                      key={item}
+                      variant={item === currentPage ? 'default' : 'outline'}
+                      size="sm"
+                      className={`h-8 min-w-8 px-2 font-bold ${
+                        item === currentPage
+                          ? 'bg-blue-600 text-white hover:bg-blue-700'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
                       }`}
-                  >
-                    {pageNum}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
-              disabled={currentPage === totalPages}
-              className="px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-md hover:bg-slate-50 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              Próximo →
-            </button>
+                      aria-current={item === currentPage ? 'page' : undefined}
+                      aria-label={`Página ${item}`}
+                      onClick={() => setCurrentPage(item)}
+                    >
+                      {item}
+                    </Button>
+                  ) : (
+                    <span key={item} className="px-1 text-slate-400 dark:text-slate-500" aria-hidden="true">
+                      …
+                    </span>
+                  )
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 border-slate-200 bg-white px-2.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  aria-label="Próxima página"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setCurrentPage(value => Math.min(totalPages, value + 1))}
+                >
+                  Próximo
+                </Button>
+              </nav>
+            )}
           </div>
         </div>
       )}
@@ -4973,22 +5019,22 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
         </div>
       )}
 
-      {/* Tela Branca de Detalhes do Chamado */}
+      {/* Tela de Detalhes do Chamado */}
       {selectedChamado && (
-        <div data-testid="ticket-detail-shell" className="absolute inset-0 z-20 min-h-full overflow-y-auto bg-slate-50 pb-8">
+        <div data-testid="ticket-detail-shell" className="absolute inset-0 z-20 min-h-full overflow-y-auto bg-slate-50 pb-8 dark:bg-slate-950">
           {/* Header com Botao Voltar */}
-          <div data-testid="ticket-detail-header" className="sticky top-0 z-10 flex flex-col gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between">
+          <div data-testid="ticket-detail-header" className="sticky top-0 z-10 flex flex-col gap-3 border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900/90 sm:px-6 md:flex-row md:items-center md:justify-between">
             <div className="flex min-w-0 items-center gap-3">
-              {onOpenMobileMenu && <button type="button" onClick={onOpenMobileMenu} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 lg:hidden" title="Abrir menu" aria-label="Abrir menu principal"><Menu className="h-5 w-5" /></button>}
+              {onOpenMobileMenu && <button type="button" onClick={onOpenMobileMenu} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 lg:hidden" title="Abrir menu" aria-label="Abrir menu principal"><Menu className="h-5 w-5" /></button>}
               <Button
                 onClick={() => setSelectedChamado(null)}
                 variant="ghost"
-                className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                className="flex h-9 shrink-0 items-center gap-1.5 px-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
               >
                 <ArrowLeft className="h-4 w-4" />
                 Voltar
               </Button>
-              <h1 className="truncate text-lg font-bold text-slate-900 sm:text-xl">
+              <h1 className="truncate text-lg font-bold text-slate-900 dark:text-slate-100 sm:text-xl">
                 #{String(selectedChamado.number).padStart(4, '0')} · {detailCustomer.name || 'Cliente não informado'}
               </h1>
             </div>
@@ -5019,7 +5065,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
                       >
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent className="bg-white border-2 border-slate-200">
+                      <SelectContent className="bg-white border-2 border-slate-200 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100">
                         {customStatuses.map((cs) => (
                           <SelectItem key={cs.statusId} value={cs.name}>
                             {cs.name}
@@ -5031,10 +5077,10 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
                 })()
               ) : (
                 <Select value={selectedChamado.status} onValueChange={(value) => handleUpdateStatus(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
-                  <SelectTrigger data-testid="ticket-status-control" data-status={selectedChamado.status} className={`h-9 w-36 border ${getStatusBadgeColor(selectedChamado.status)} focus:ring-2 focus:ring-blue-200`}>
+                  <SelectTrigger data-testid="ticket-status-control" data-status={selectedChamado.status} className={`h-9 w-36 border ${getStatusBadgeColor(selectedChamado.status)} focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-900`}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-white border-2 border-slate-200">
+                  <SelectContent className="bg-white border-2 border-slate-200 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100">
                     <SelectItem value="open">Aberto</SelectItem>
                     <SelectItem value="in_progress">Em Progresso</SelectItem>
                     <SelectItem value="waiting">Aguardando</SelectItem>
@@ -5052,38 +5098,38 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
           </div>
 
           {/* Cliente canonico do ERP, com fallback seguro para snapshots legados */}
-          <section data-testid="ticket-customer-card" aria-labelledby="ticket-customer-heading" className="mx-4 mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:mx-6 sm:px-5 lg:mx-8">
+          <section data-testid="ticket-customer-card" aria-labelledby="ticket-customer-heading" className="mx-4 mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900/90 sm:mx-6 sm:px-5 lg:mx-8">
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:gap-6">
               <div className="flex min-w-0 items-center gap-3 md:min-w-[270px]">
-                <span data-testid="ticket-customer-main-icon" className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 ring-4 ring-blue-50"><Building2 className="h-7 w-7" /></span>
+                <span data-testid="ticket-customer-main-icon" className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 ring-4 ring-blue-50 dark:bg-blue-950/60 dark:text-blue-300 dark:ring-blue-950/30"><Building2 className="h-7 w-7" /></span>
                 <div className="min-w-0">
-                  <p id="ticket-customer-heading" className="text-xs font-bold uppercase tracking-wider text-blue-600">Cliente</p>
+                  <p id="ticket-customer-heading" className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Cliente</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <p className="truncate text-base font-semibold text-slate-900 sm:text-lg">{detailCustomer.name || 'N/A'}</p>
-                    {detailCustomer.source === 'erp' && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">ERP</span>}
+                    <p className="truncate text-base font-semibold text-slate-900 dark:text-slate-100 sm:text-lg">{detailCustomer.name || 'N/A'}</p>
+                    {detailCustomer.source === 'erp' && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">ERP</span>}
                   </div>
                 </div>
               </div>
-              <div data-testid="ticket-customer-data" className="grid min-w-0 flex-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-3 md:border-l md:border-t-0 md:py-1 md:pl-6">
+              <div data-testid="ticket-customer-data" className="grid min-w-0 flex-1 gap-3 border-t border-slate-100 pt-3 dark:border-slate-800 sm:grid-cols-3 md:border-l md:border-t-0 md:py-1 md:pl-6">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+                  <FileText className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
                   <div className="min-w-0">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">CPF/CNPJ</p>
-                    <p className="mt-0.5 truncate text-sm font-medium text-slate-800">{detailCustomer.document || 'N/A'}</p>
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">CPF/CNPJ</p>
+                    <p className="mt-0.5 truncate text-sm font-medium text-slate-800 dark:text-slate-100">{detailCustomer.document || 'N/A'}</p>
                   </div>
                 </div>
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <PhoneIcon className="h-4 w-4 shrink-0 text-slate-400" />
+                  <PhoneIcon className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
                   <div className="min-w-0">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Telefone</p>
-                    <p className="mt-0.5 truncate text-sm font-medium text-slate-800">{detailCustomer.phone || 'N/A'}</p>
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Telefone</p>
+                    <p className="mt-0.5 truncate text-sm font-medium text-slate-800 dark:text-slate-100">{detailCustomer.phone || 'N/A'}</p>
                   </div>
                 </div>
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <Mail className="h-4 w-4 shrink-0 text-slate-400" />
+                  <Mail className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500" />
                   <div className="min-w-0">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Email</p>
-                    <p className="mt-0.5 truncate text-sm font-medium text-slate-800" title={detailCustomer.email || 'N/A'}>{detailCustomer.email || 'N/A'}</p>
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Email</p>
+                    <p className="mt-0.5 truncate text-sm font-medium text-slate-800 dark:text-slate-100" title={detailCustomer.email || 'N/A'}>{detailCustomer.email || 'N/A'}</p>
                   </div>
                 </div>
               </div>
@@ -5106,29 +5152,29 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
           )}
 
           {/* Barra de ações do detalhe: mantém os handlers existentes na ordem canônica */}
-          <div data-testid="ticket-action-bar" className="mx-4 mt-3 flex min-h-[72px] items-stretch justify-start overflow-x-auto rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-sm sm:mx-6 lg:mx-8 lg:justify-center">
+          <div data-testid="ticket-action-bar" className="mx-4 mt-3 flex min-h-[72px] items-stretch justify-start overflow-x-auto rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-sm dark:border-slate-800 dark:bg-slate-900/90 sm:mx-6 lg:mx-8 lg:justify-center">
             <Select value={selectedChamado.status} onValueChange={(value) => handleUpdateStatus(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
-              <SelectTrigger data-testid="ticket-status-action" data-action="status" aria-label="Alterar status" className="group flex !h-[58px] min-w-[88px] flex-col justify-center gap-1 rounded-lg border-0 px-3 py-1.5 text-slate-600 shadow-none hover:bg-blue-50 hover:text-blue-700 focus:ring-2 focus:ring-blue-200 [&>svg:last-child]:hidden">
+              <SelectTrigger data-testid="ticket-status-action" data-action="status" aria-label="Alterar status" className="group flex !h-[58px] min-w-[88px] flex-col justify-center gap-1 rounded-lg border-0 bg-transparent px-3 py-1.5 text-slate-600 shadow-none hover:bg-blue-50 hover:text-blue-700 focus:ring-2 focus:ring-blue-200 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300 dark:focus:ring-blue-900 [&>svg:last-child]:hidden">
                 <Clock className="h-5 w-5" />
                 <span className="text-[11px] font-medium">Status</span>
               </SelectTrigger>
-              <SelectContent className="border-2 border-slate-200 bg-white">
+              <SelectContent className="border-2 border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
                 <SelectItem value="open">Aberto</SelectItem>
                 <SelectItem value="in_progress">Em Progresso</SelectItem>
                 <SelectItem value="waiting">Aguardando</SelectItem>
                 <SelectItem value="closed">Encerrado</SelectItem>
               </SelectContent>
             </Select>
-            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200"></div>
-            <button type="button" data-testid="ticket-manage-collaborators" data-action="collaborators" className="group relative flex h-[58px] min-w-[104px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700" onClick={handleToggleCollaboratorsCard}>
+            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200 dark:bg-slate-800"></div>
+            <button type="button" data-testid="ticket-manage-collaborators" data-action="collaborators" className="group relative flex h-[58px] min-w-[104px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300" onClick={handleToggleCollaboratorsCard}>
               {/* Gerenciar colaboradores - mantém */}
               <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
               </svg>
               <span className="text-[11px] font-medium">Colaboradores</span>
             </button>
-            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200"></div>
-            <button type="button" data-testid="ticket-edit-action" data-action="edit" className="group relative flex h-[58px] min-w-[82px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700" onClick={handleToggleEditCard}>
+            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200 dark:bg-slate-800"></div>
+            <button type="button" data-testid="ticket-edit-action" data-action="edit" className="group relative flex h-[58px] min-w-[82px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300" onClick={handleToggleEditCard}>
               {/* Editar chamado - mantém */}
               <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z" />
@@ -5136,8 +5182,8 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
               </svg>
               <span className="text-[11px] font-medium">Editar</span>
             </button>
-            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200"></div>
-            <button type="button" data-testid="ticket-register-action" data-action="register" className="group relative flex h-[58px] min-w-[88px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700" onClick={() => setShowRegisterActivityModal(true)}>
+            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200 dark:bg-slate-800"></div>
+            <button type="button" data-testid="ticket-register-action" data-action="register" className="group relative flex h-[58px] min-w-[88px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300" onClick={() => setShowRegisterActivityModal(true)}>
               {/* Balão retangular com 2 linhas - Atividade */}
               <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                 <rect x="3" y="5" width="14" height="10" rx="2" />
@@ -5147,8 +5193,8 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
               </svg>
               <span className="text-[11px] font-medium">Registrar</span>
             </button>
-            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200"></div>
-            <button type="button" data-testid="ticket-forward-action" data-action="forward" className="group relative flex h-[58px] min-w-[92px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700" onClick={() => setShowForwardCard(!showForwardCard)}>
+            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200 dark:bg-slate-800"></div>
+            <button type="button" data-testid="ticket-forward-action" data-action="forward" className="group relative flex h-[58px] min-w-[92px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300" onClick={() => setShowForwardCard(!showForwardCard)}>
               {/* Círculo com seta - Encaminhar */}
               <svg className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                 <circle cx="12" cy="12" r="10" />
@@ -5157,26 +5203,26 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
               </svg>
               <span className="text-[11px] font-medium">Encaminhar</span>
             </button>
-            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200"></div>
-            <button type="button" data-testid="ticket-attachment-upload-action" data-action="attachment-upload" onClick={() => setShowAttachmentsModal(true)} title="Anexar arquivo" className="flex h-[58px] min-w-[92px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700">
+            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200 dark:bg-slate-800"></div>
+            <button type="button" data-testid="ticket-attachment-upload-action" data-action="attachment-upload" onClick={() => setShowAttachmentsModal(true)} title="Anexar arquivo" className="flex h-[58px] min-w-[92px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-emerald-50 hover:text-emerald-700 dark:text-slate-200 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-300">
               <Paperclip className="h-5 w-5" />
               <span className="text-[11px] font-medium">Anexar arquivo</span>
             </button>
-            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200"></div>
+            <div role="separator" className="my-3 w-px shrink-0 bg-slate-200 dark:bg-slate-800"></div>
             <div data-testid="ticket-detail-collaborators" className="flex h-[58px] min-w-max items-center gap-2 px-4 py-1.5">
-              <span className="text-xs font-semibold text-slate-500">Colabs:</span>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Colabs:</span>
               <div className="flex -space-x-2">
                 {(selectedChamado.collaborators ?? []).slice(0, 3).map((collab: { userId: string; userName: string }, index: number) => (
-                  <div key={collab.userId} className={`flex h-8 w-8 items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white shadow-sm ${index % 2 === 0 ? 'bg-blue-600' : 'bg-violet-600'}`} title={collab.userName}>
+                  <div key={collab.userId} className={`flex h-8 w-8 items-center justify-center rounded-full border-2 border-white text-[10px] font-bold text-white shadow-sm dark:border-slate-900 ${index % 2 === 0 ? 'bg-blue-600' : 'bg-violet-600'}`} title={collab.userName}>
                     {getInitials(collab.userName)}
                   </div>
                 ))}
                 {(selectedChamado.collaborators?.length ?? 0) > 3 && (
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-slate-200 text-[10px] font-bold text-slate-700" title={`+${selectedChamado.collaborators.length - 3} mais`}>
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-slate-200 text-[10px] font-bold text-slate-700 dark:border-slate-900 dark:bg-slate-700 dark:text-slate-200" title={`+${selectedChamado.collaborators.length - 3} mais`}>
                     +{selectedChamado.collaborators.length - 3}
                   </div>
                 )}
-                <button type="button" data-testid="ticket-add-collaborator" aria-label="Adicionar colaborador" onClick={() => { setShowEditCard(false); setShowManageCollaboratorsCard(true); }} className="relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-slate-100 text-slate-600 shadow-sm transition-colors hover:bg-blue-50 hover:text-blue-700">
+                <button type="button" data-testid="ticket-add-collaborator" aria-label="Adicionar colaborador" onClick={() => { setShowEditCard(false); setShowManageCollaboratorsCard(true); }} className="relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-slate-100 text-slate-600 shadow-sm transition-colors hover:bg-blue-50 hover:text-blue-700 dark:border-slate-900 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-blue-300">
                   <Plus className="h-4 w-4" />
                 </button>
               </div>
@@ -5185,33 +5231,33 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
 
           {/* Primeira camada: historico principal e detalhes laterais */}
           <div className="mx-4 mt-6 grid gap-6 sm:mx-6 lg:mx-8 lg:grid-cols-[minmax(0,7fr)_minmax(280px,3fr)]">
-            <section data-testid="ticket-history-panel" aria-labelledby="ticket-history-heading" className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <h2 id="ticket-history-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900"><span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><MessageSquare className="h-4 w-4" /></span>Histórico do Ticket</h2>
+            <section data-testid="ticket-history-panel" aria-labelledby="ticket-history-heading" className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900/90">
+              <h2 id="ticket-history-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100"><span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400"><MessageSquare className="h-4 w-4" /></span>Histórico do Ticket</h2>
               <div className="mt-6">
                 {selectedChamado.activities && selectedChamado.activities.length > 0 ? (
                   <TimelineActivity activities={selectedChamado.activities} chamadoId={selectedChamado.id} />
                 ) : (
-                  <div className="rounded-lg border border-dashed border-slate-200 py-10 text-center text-sm text-slate-500">
+                  <div className="rounded-lg border border-dashed border-slate-200 py-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
                     Nenhuma atividade registrada ainda.
                   </div>
                 )}
               </div>
             </section>
 
-            <aside data-testid="ticket-details-panel" aria-labelledby="ticket-details-heading" className="self-start rounded-xl border border-slate-200 bg-white p-5 shadow-sm min-w-0 w-full break-words">
-              <h2 id="ticket-details-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900"><ClipboardList className="h-5 w-5 text-blue-600" />Detalhes do Chamado</h2>
+            <aside data-testid="ticket-details-panel" aria-labelledby="ticket-details-heading" className="self-start rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900/90 min-w-0 w-full break-words">
+              <h2 id="ticket-details-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100"><ClipboardList className="h-5 w-5 text-blue-600 dark:text-blue-400" />Detalhes do Chamado</h2>
               <dl className="mt-5 space-y-4">
                 <div>
-                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Título</dt>
-                  <dd className="mt-1 text-sm font-medium text-slate-800">{selectedChamado.title || 'N/A'}</dd>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Título</dt>
+                  <dd className="mt-1 text-sm font-medium text-slate-800 dark:text-slate-100">{selectedChamado.title || 'N/A'}</dd>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
-                    <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Prioridade</dt>
+                    <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Prioridade</dt>
                     <dd data-testid="ticket-detail-priority" className={`mt-1 inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${getPriorityBadgeColor(selectedChamado.priority)}`}>{getPriorityLabel(selectedChamado.priority)}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Status</dt>
+                    <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</dt>
                     {(() => {
                       const disp = resolveTicketDisplayStatus(selectedChamado);
                       return (
@@ -5237,10 +5283,10 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
                   </div>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Atendente</dt>
-                  <dd className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-800">
+                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Atendente</dt>
+                  <dd className="mt-1 flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-100">
                     {selectedChamado.assignedTo && (
-                      <span aria-hidden="true" className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">
+                      <span aria-hidden="true" className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                         {selectedChamado.assignedTo.charAt(0).toUpperCase()}
                       </span>
                     )}
@@ -5248,11 +5294,11 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Participantes</dt>
-                  <dd data-testid="ticket-detail-participants" className="mt-1 flex flex-wrap gap-1.5 text-sm font-medium text-slate-800">
+                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Participantes</dt>
+                  <dd data-testid="ticket-detail-participants" className="mt-1 flex flex-wrap gap-1.5 text-sm font-medium text-slate-800 dark:text-slate-100">
                     {selectedChamado.collaborators?.length
                       ? selectedChamado.collaborators.map((collaborator: { userId: string; userName: string }) => (
-                        <span key={collaborator.userId} className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                        <span key={collaborator.userId} className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                           {collaborator.userName}
                         </span>
                       ))
@@ -5260,15 +5306,15 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Data de abertura</dt>
-                  <dd className="mt-1 text-sm font-medium text-slate-800">
+                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Data de abertura</dt>
+                  <dd className="mt-1 text-sm font-medium text-slate-800 dark:text-slate-100">
                     {[formatDate(selectedChamado.createdAt), formatTime(selectedChamado.createdAt)].filter(Boolean).join(' · ') || 'N/A'}
                   </dd>
                 </div>
                 {selectedChamado.observations && (
                   <div>
-                    <dt className="text-xs font-medium uppercase tracking-wide text-slate-500">Mensagem inicial</dt>
-                    <dd data-testid="ticket-initial-message" className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">{selectedChamado.observations}</dd>
+                    <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Mensagem inicial</dt>
+                    <dd data-testid="ticket-initial-message" className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-200">{selectedChamado.observations}</dd>
                   </div>
                 )}
               </dl>
@@ -5650,10 +5696,6 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
             </div>
           )}
 
-          {/* Conteudo da Tela Branca */}
-          <div className="p-8 max-w-6xl mx-auto">
-            <p className="text-slate-600">Detalhes do chamado serao exibidos aqui...</p>
-          </div>
         </div>
       )}
     </div>
