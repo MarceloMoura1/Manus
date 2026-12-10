@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { getPool } from "../../../db";
 import { evoCheckWhatsappNumbers } from "../../../evolution/client";
+import { contactPhoneStorageDigitsVariants } from "../../../../shared/contact-phone";
 import * as leadsRepo from "../leads/repository";
 import {
   computeStaggeredScheduleDates,
@@ -950,14 +951,23 @@ export async function searchBusinesses(
           onlyWithPhone: input.onlyWithPhone,
         });
 
-  const existingSuffixes = await loadExistingTenantPhoneSuffixes(clientId);
+  const [existingSuffixes, conversationHistoryIndex] = await Promise.all([
+    loadExistingTenantPhoneSuffixes(clientId),
+    loadConversationHistoryIndex(
+      clientId,
+      filtered.map((item) => item.phone)
+    ),
+  ]);
 
   const items: ProspectedPlaceView[] = filtered.map((item) => {
     const suffix8 = item.phone ? item.phone.slice(-8) : "";
     const alreadyInCrm = Boolean(suffix8 && existingSuffixes.has(suffix8));
+    const history = resolveConversationHistory(conversationHistoryIndex, item.phone);
     return {
       ...item,
       alreadyInCrm,
+      hasConversationHistory: history.hasConversationHistory,
+      lastConversationAt: history.lastConversationAt,
       matchedTerm: item.matchedTerm || primaryTerm,
       leadScore: calculateLeadScore(item),
     };
@@ -1114,6 +1124,127 @@ async function loadQueuedStatusIndex(clientId: string): Promise<{
   return { bySuffix8, byLeadId };
 }
 
+function toIsoTimestampOrNull(value: unknown): string | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  const str = String(value).trim();
+  if (!str) return null;
+  const parsed = new Date(str);
+  return Number.isNaN(parsed.getTime()) ? str : parsed.toISOString();
+}
+
+function pickLatestIso(a: string | null | undefined, b: string | null | undefined): string | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return b > a ? b : a;
+}
+
+export async function loadConversationHistoryIndex(
+  clientId: string,
+  phones: Array<string | null | undefined>
+): Promise<Map<string, string>> {
+  const tenantId = assertValidProspectingTenantId(clientId);
+  const suffixes8 = new Set<string>();
+
+  for (const raw of phones) {
+    const digits = String(raw || "").replace(/\D/g, "");
+    if (digits.length >= 8) {
+      suffixes8.add(digits.slice(-8));
+    }
+    for (const variant of contactPhoneStorageDigitsVariants(raw)) {
+      if (variant.length >= 8) {
+        suffixes8.add(variant.slice(-8));
+      }
+    }
+  }
+
+  const index = new Map<string, string>();
+  if (suffixes8.size === 0) return index;
+
+  const suffixList = Array.from(suffixes8);
+  const placeholders = suffixList.map(() => "?").join(", ");
+
+  try {
+    const pool = getPool();
+    const [rows] = (await pool.query(
+      `SELECT phone_raw, MAX(last_at) AS last_at
+       FROM (
+         SELECT
+           REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '') AS phone_raw,
+           COALESCE(updated_at, created_at) AS last_at
+         FROM megadesk_domain_conversations
+         WHERE client_id = ?
+           AND phone IS NOT NULL
+           AND phone != ''
+           AND RIGHT(REGEXP_REPLACE(phone, '[^0-9]', ''), 8) IN (${placeholders})
+         UNION ALL
+         SELECT
+           REGEXP_REPLACE(COALESCE(canonical_phone, ''), '[^0-9]', '') AS phone_raw,
+           COALESCE(updated_at, created_at) AS last_at
+         FROM megadesk_conversation_contacts
+         WHERE client_id = ?
+           AND canonical_phone IS NOT NULL
+           AND canonical_phone != ''
+           AND RIGHT(REGEXP_REPLACE(canonical_phone, '[^0-9]', ''), 8) IN (${placeholders})
+       ) conv_hist
+       GROUP BY phone_raw`,
+      [tenantId, ...suffixList, tenantId, ...suffixList]
+    )) as any[];
+
+    for (const row of rows || []) {
+      const digits = String(row.phone_raw || "").replace(/\D/g, "");
+      if (digits.length < 8) continue;
+      const iso = toIsoTimestampOrNull(row.last_at) ?? new Date(0).toISOString();
+
+      const keys = new Set<string>([digits, digits.slice(-8)]);
+      for (const variant of contactPhoneStorageDigitsVariants(digits)) {
+        keys.add(variant);
+        if (variant.length >= 8) keys.add(variant.slice(-8));
+      }
+
+      for (const key of keys) {
+        const merged = pickLatestIso(index.get(key), iso);
+        if (merged) index.set(key, merged);
+      }
+    }
+  } catch {
+    return index;
+  }
+
+  return index;
+}
+
+export function resolveConversationHistory(
+  historyIndex: Map<string, string>,
+  phone: string | null | undefined
+): { hasConversationHistory: boolean; lastConversationAt: string | null } {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (digits.length < 8) {
+    return { hasConversationHistory: false, lastConversationAt: null };
+  }
+
+  let matchedAt: string | null = null;
+  const candidates = new Set<string>([digits, digits.slice(-8)]);
+  for (const variant of contactPhoneStorageDigitsVariants(phone)) {
+    candidates.add(variant);
+    if (variant.length >= 8) candidates.add(variant.slice(-8));
+  }
+
+  for (const key of candidates) {
+    const found = historyIndex.get(key);
+    if (found) {
+      matchedAt = pickLatestIso(matchedAt, found);
+    }
+  }
+
+  return {
+    hasConversationHistory: Boolean(matchedAt),
+    lastConversationAt: matchedAt,
+  };
+}
+
 function parseJsonSafe<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== "string") return (raw as T) ?? fallback;
   try {
@@ -1190,9 +1321,13 @@ export async function getSavedProspectingSearch(
   if (!row) return null;
 
   const rawItems = parseJsonSafe<ProspectedPlaceView[]>(row.results_json, []);
-  const [leadIndex, queueIndex] = await Promise.all([
+  const [leadIndex, queueIndex, conversationHistoryIndex] = await Promise.all([
     loadExistingTenantLeadIndex(clientId),
     loadQueuedStatusIndex(clientId),
+    loadConversationHistoryIndex(
+      clientId,
+      rawItems.map((item) => item.phone)
+    ),
   ]);
 
   const items: ProspectedPlaceView[] = rawItems.map((item) => {
@@ -1208,6 +1343,7 @@ export async function getSavedProspectingSearch(
       null;
 
     const alreadyImported = Boolean(matchedLead);
+    const history = resolveConversationHistory(conversationHistoryIndex, item.phone);
     const tagsLower = String(matchedLead?.tags || "").toLowerCase();
     const persistedWaStatus =
       item.whatsappStatus ??
@@ -1224,6 +1360,8 @@ export async function getSavedProspectingSearch(
       existingLeadId: matchedLead?.crmClientId ?? null,
       alreadyQueued: Boolean(queuedStatus),
       queuedStatus,
+      hasConversationHistory: history.hasConversationHistory,
+      lastConversationAt: history.lastConversationAt,
       whatsappStatus: persistedWaStatus,
       leadScore: typeof item.leadScore === "number" ? item.leadScore : calculateLeadScore(item),
       matchedTerm: item.matchedTerm || String(row.niche || "").split(",")[0]?.trim() || "",
@@ -1447,6 +1585,8 @@ export async function prepareDirectOutreachFromPlaces(
     whatsapp: string;
     city: string;
     tags: string;
+    hasConversationHistory?: boolean;
+    lastConversationAt?: string | null;
   }>;
   importedCount: number;
   reusedCount: number;
@@ -1597,8 +1737,25 @@ export async function prepareDirectOutreachFromPlaces(
     }
   }
 
+  const conversationHistoryIndex = await loadConversationHistoryIndex(
+    clientId,
+    preparedLeads.map((l) => l.whatsapp || l.phone)
+  );
+
+  const enrichedLeads = preparedLeads.map((lead) => {
+    const history = resolveConversationHistory(
+      conversationHistoryIndex,
+      lead.whatsapp || lead.phone
+    );
+    return {
+      ...lead,
+      hasConversationHistory: history.hasConversationHistory,
+      lastConversationAt: history.lastConversationAt,
+    };
+  });
+
   return {
-    leads: preparedLeads,
+    leads: enrichedLeads,
     importedCount,
     reusedCount,
     validationWarning,

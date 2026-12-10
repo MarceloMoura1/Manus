@@ -65,6 +65,17 @@ interface ProspectingPageProps {
   onClientNavigate?: (intent: CrmWhatsAppIntent) => void;
 }
 
+function formatConversationHistoryDate(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
 const BRAZILIAN_STATES = [
   { uf: "", label: "Todos os estados" },
   { uf: "AC", label: "AC - Acre" },
@@ -2169,6 +2180,19 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                             <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
                               <Send className="h-3 w-3" />
                               {item.queuedStatus === "sent" ? "Já Abordado" : "Na Fila"}
+                            </span>
+                          )}
+                          {item.hasConversationHistory && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+                              title={
+                                item.lastConversationAt
+                                  ? `Esta empresa já possui histórico de conversa no WhatsApp (última interação em ${formatConversationHistoryDate(item.lastConversationAt)})`
+                                  : "Esta empresa já possui histórico de conversa no WhatsApp"
+                              }
+                            >
+                              <History className="h-3 w-3" />
+                              Histórico de conversa com a empresa
                             </span>
                           )}
                           {item.whatsappStatus === "active" && (

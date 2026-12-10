@@ -170,6 +170,8 @@ export interface ProspectedPlaceView {
   existingLeadId?: string | null;
   alreadyQueued?: boolean;
   queuedStatus?: string | null;
+  hasConversationHistory?: boolean;
+  lastConversationAt?: string | null;
   matchedTerm: string;
   leadScore: number;
   whatsappStatus?: "unknown" | "active" | "inactive";

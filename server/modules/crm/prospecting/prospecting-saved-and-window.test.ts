@@ -11,6 +11,7 @@ import {
   enqueueOutreachCampaign,
   getSavedProspectingSearch,
   listSavedProspectingSearches,
+  loadConversationHistoryIndex,
 } from "./service";
 
 const mockQuery = vi.fn();
@@ -305,5 +306,114 @@ describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mens
 
     expect(insertedRows[1][3]).toBe("lead-2");
     expect(insertedRows[1][6]).toBe("Olá Mercado Beta, mensagem padrão para supermercado.");
+  });
+
+  it("identifica hasConversationHistory e lastConversationAt mesmo quando o lead foi excluído do CRM, preservando alreadyQueued e isolamento por tenant", async () => {
+    const historyQueries: Array<{ sql: string; params: any[] }> = [];
+
+    mockQuery.mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("FROM megadesk_crm_prospecting_searches") && sql.includes("LIMIT 1")) {
+        return [
+          [
+            {
+              id: "ps-hist-1",
+              niche: "Eventos",
+              searched_terms_json: JSON.stringify(["Eventos"]),
+              city: "Curitiba",
+              state: "PR",
+              results_json: JSON.stringify([
+                {
+                  placeId: "cid-deleted-lead",
+                  name: "Empresa Ex-Lead",
+                  category: "Eventos",
+                  phone: "5541999993333",
+                  formattedPhone: "(41) 99999-3333",
+                  isProbableMobile: true,
+                  website: "",
+                  address: "Rua A, 100 - Curitiba",
+                  rating: 4.5,
+                  userRatingCount: 15,
+                  googleMapsUri: "",
+                  alreadyInCrm: false,
+                  matchedTerm: "Eventos",
+                  leadScore: 80,
+                },
+                {
+                  placeId: "cid-no-history",
+                  name: "Empresa Nova",
+                  category: "Eventos",
+                  phone: "5541999994444",
+                  formattedPhone: "(41) 99999-4444",
+                  isProbableMobile: true,
+                  website: "",
+                  address: "Rua B, 200 - Curitiba",
+                  rating: 4.2,
+                  userRatingCount: 10,
+                  googleMapsUri: "",
+                  alreadyInCrm: false,
+                  matchedTerm: "Eventos",
+                  leadScore: 80,
+                },
+              ]),
+              results_count: 2,
+              credits_used: 1,
+              created_at: "2026-12-10T10:00:00.000Z",
+              updated_at: "2026-12-10T10:00:00.000Z",
+            },
+          ],
+        ];
+      }
+      if (sql.includes("FROM megadesk_crm_clients")) {
+        // Lead foi excluído do CRM — nenhum registro retornado
+        return [[]];
+      }
+      if (sql.includes("FROM megadesk_crm_prospecting_queue")) {
+        // Não está na fila de prospecção
+        return [[]];
+      }
+      if (sql.includes("FROM megadesk_domain_conversations")) {
+        historyQueries.push({ sql, params: params ?? [] });
+        // Telefone gravado na conversa antiga sem DDI 55 e sem 9º dígito
+        const tenantParam = params?.[0];
+        if (tenantParam === "tenant-alpha") {
+          return [
+            [
+              {
+                phone_raw: "4199993333",
+                last_at: new Date("2026-11-20T14:30:00.000Z"),
+              },
+            ],
+          ];
+        }
+        return [[]];
+      }
+      return [[]];
+    });
+
+    const detail = await getSavedProspectingSearch("tenant-alpha", "ps-hist-1");
+    expect(detail).not.toBeNull();
+    expect(detail?.items).toHaveLength(2);
+
+    const exLead = detail!.items[0];
+    expect(exLead.alreadyInCrm).toBe(false);
+    expect(exLead.alreadyQueued).toBe(false);
+    expect(exLead.queuedStatus).toBeNull();
+    expect(exLead.hasConversationHistory).toBe(true);
+    expect(exLead.lastConversationAt).toBe("2026-11-20T14:30:00.000Z");
+
+    const nova = detail!.items[1];
+    expect(nova.alreadyInCrm).toBe(false);
+    expect(nova.alreadyQueued).toBe(false);
+    expect(nova.hasConversationHistory).toBe(false);
+    expect(nova.lastConversationAt).toBeNull();
+
+    // Verifica que a query de histórico filtrou estritamente por client_id nos dois ramos do UNION ALL
+    expect(historyQueries).toHaveLength(1);
+    const clientIdOccurrences = historyQueries[0].params.filter((p) => p === "tenant-alpha");
+    expect(clientIdOccurrences).toHaveLength(2);
+
+    // Verifica isolamento multi-tenant: outro tenant não enxerga histórico de tenant-alpha
+    const otherTenantIndex = await loadConversationHistoryIndex("tenant-beta", ["5541999993333"]);
+    expect(otherTenantIndex.size).toBe(0);
   });
 });

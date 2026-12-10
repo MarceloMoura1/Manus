@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  History,
   Loader2,
   MessageSquare,
   RotateCcw,
@@ -37,6 +38,19 @@ export interface OutreachLeadCandidate {
   address?: string | null;
   observations?: string | null;
   tags?: string | null;
+  hasConversationHistory?: boolean;
+  lastConversationAt?: string | null;
+}
+
+function formatHistoryDate(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
 }
 
 function resolveCandidateCity(lead: OutreachLeadCandidate): string {
@@ -347,6 +361,7 @@ export function ProspectingOutreachModal({
   const unknownLeads = classifiedLeads.filter((l) => l.waState === "unknown");
   const inactiveLeads = classifiedLeads.filter((l) => l.waState === "inactive");
   const eligibleForEnqueue = classifiedLeads.filter((l) => l.waState !== "inactive");
+  const leadsWithHistory = classifiedLeads.filter((l) => Boolean(l.hasConversationHistory));
 
   const previewLead =
     classifiedLeads.find((l) => l.crmClientId === selectedPreviewId) ||
@@ -434,6 +449,17 @@ export function ProspectingOutreachModal({
     if (editingLeadId === crmClientId) setEditingLeadId(null);
     if (selectedPreviewId === crmClientId) {
       const next = classifiedLeads.find((l) => l.crmClientId !== crmClientId);
+      setSelectedPreviewId(next?.crmClientId ?? null);
+    }
+  };
+
+  const handleRemoveLeadsWithHistory = () => {
+    const historyIds = new Set(leadsWithHistory.map((l) => l.crmClientId));
+    if (historyIds.size === 0) return;
+    setRemovedLeadIds((prev) => Array.from(new Set([...prev, ...historyIds])));
+    if (editingLeadId && historyIds.has(editingLeadId)) setEditingLeadId(null);
+    if (selectedPreviewId && historyIds.has(selectedPreviewId)) {
+      const next = classifiedLeads.find((l) => !historyIds.has(l.crmClientId));
       setSelectedPreviewId(next?.crmClientId ?? null);
     }
   };
@@ -531,6 +557,29 @@ export function ProspectingOutreachModal({
             </div>
           </DialogHeader>
 
+          {leadsWithHistory.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-50/80 dark:bg-amber-950/30 px-6 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+              <div className="flex items-center gap-2 min-w-0">
+                <History className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  {leadsWithHistory.length === 1
+                    ? "1 contato selecionado já possui histórico de conversa anterior no WhatsApp."
+                    : `${leadsWithHistory.length} contatos selecionados já possuem histórico de conversa anterior no WhatsApp.`}{" "}
+                  Você pode prosseguir normalmente ou removê-los desta abordagem.
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleRemoveLeadsWithHistory}
+                className="h-7 shrink-0 rounded-lg border-amber-400/60 dark:border-amber-700 bg-white/80 dark:bg-amber-950/50 px-2.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60"
+              >
+                Remover contatos com histórico
+              </Button>
+            </div>
+          )}
+
           {/* Grid Horizontal em 3 Blocos Bem Proporcionados */}
           <div className="grid grid-cols-1 lg:grid-cols-12">
             {/* COLUNA 1 — Destinatários (lg:col-span-3) */}
@@ -598,6 +647,18 @@ export function ProspectingOutreachModal({
                               {lead.hasCustomMessage && (
                                 <span className="rounded-full bg-indigo-100 dark:bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
                                   Custom
+                                </span>
+                              )}
+                              {lead.hasConversationHistory && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.2 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                                  title={
+                                    lead.lastConversationAt
+                                      ? `Histórico de conversa no WhatsApp (última interação em ${formatHistoryDate(lead.lastConversationAt)})`
+                                      : "Histórico de conversa no WhatsApp"
+                                  }
+                                >
+                                  <History className="h-2.5 w-2.5" /> Histórico
                                 </span>
                               )}
                             </div>
