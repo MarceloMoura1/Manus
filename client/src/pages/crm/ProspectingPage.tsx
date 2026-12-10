@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { useQueryClient } from "@tanstack/react-query";
+import { getActiveTenantClientId } from "@/lib/tenant-session";
 import { useCrmLiveSync } from "@/hooks/useCrmLiveSync";
 import { toast } from "sonner";
 import type { CrmWhatsAppIntent } from "../../../../shared/crm";
@@ -105,6 +107,9 @@ const QUICK_NICHES = [
 
 export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPageProps) {
   const utils = trpc.useUtils();
+  const queryClient = useQueryClient();
+  const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000, retry: false });
+  const activeClientId = getActiveTenantClientId(meQuery.data);
   const [activeTab, setActiveTab] = useState<"search" | "queue" | "ai_profile">("search");
   const [queueTab, setQueueTab] = useState<ProspectingQueueTab | undefined>(undefined);
   const [queueSearch, setQueueSearch] = useState("");
@@ -119,17 +124,20 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [hydratedSearchId, setHydratedSearchId] = useState<string | null>(null);
 
   const statusQuery = trpc.crm.prospecting.status.useQuery(undefined, {
+    enabled: Boolean(activeClientId),
     staleTime: 60_000,
     retry: false,
   });
 
   const quotaStatusQuery = trpc.crm.prospecting.quotaStatus.useQuery(undefined, {
+    enabled: Boolean(activeClientId),
     staleTime: 30_000,
     retry: false,
   });
 
   const aiProfileQuery = trpc.crm.prospecting.getAiProfile.useQuery(undefined, {
-    staleTime: 60_000,
+    enabled: Boolean(activeClientId),
+    staleTime: 0,
     retry: false,
   });
 
@@ -138,19 +146,38 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [aiToneAndRules, setAiToneAndRules] = useState("");
   const [aiQualification, setAiQualification] = useState("");
   const [aiHandoffMessage, setAiHandoffMessage] = useState("");
-  const [aiProfileHydrated, setAiProfileHydrated] = useState(false);
+  const [aiProfileHydratedForClient, setAiProfileHydratedForClient] = useState<string | null>(null);
+
+  // Isolamento rigoroso em memória ao trocar de tenant na mesma aba/navegador
+  useEffect(() => {
+    setResults([]);
+    setSearchMeta(null);
+    setHasSearched(false);
+    setActiveSearchId(null);
+    setHydratedSearchId(null);
+    setSelectedPlaceIds([]);
+    setAiProfileHydratedForClient(null);
+    setAiPresentation("");
+    setAiObjective("");
+    setAiToneAndRules("");
+    setAiQualification("");
+    setAiHandoffMessage("");
+    if (activeClientId) {
+      void queryClient.invalidateQueries({ queryKey: [["crm", "prospecting"]] });
+    }
+  }, [activeClientId, queryClient]);
 
   useEffect(() => {
     const profile = aiProfileQuery.data;
-    if (profile && !aiProfileHydrated) {
+    if (profile && activeClientId && aiProfileHydratedForClient !== activeClientId) {
       setAiPresentation(profile.companyPresentation);
       setAiObjective(profile.outreachObjective);
       setAiToneAndRules(profile.toneAndRules);
       setAiQualification(profile.qualificationCriteria);
       setAiHandoffMessage(profile.handoffMessage || "");
-      setAiProfileHydrated(true);
+      setAiProfileHydratedForClient(activeClientId);
     }
-  }, [aiProfileQuery.data, aiProfileHydrated]);
+  }, [aiProfileQuery.data, activeClientId, aiProfileHydratedForClient]);
 
   const saveAiProfileMutation = trpc.crm.prospecting.saveAiProfile.useMutation({
     onSuccess: (saved) => {
@@ -159,6 +186,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setAiToneAndRules(saved.toneAndRules);
       setAiQualification(saved.qualificationCriteria);
       setAiHandoffMessage(saved.handoffMessage || "");
+      if (activeClientId) setAiProfileHydratedForClient(activeClientId);
       void utils.crm.prospecting.getAiProfile.invalidate();
       toast.success("Instruções da IA Comercial salvas com sucesso!");
     },
@@ -168,14 +196,16 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   });
 
   const savedSearchesQuery = trpc.crm.prospecting.listSavedSearches.useQuery(undefined, {
-    staleTime: 30_000,
+    enabled: Boolean(activeClientId),
+    staleTime: 0,
     retry: false,
   });
 
   const activeSavedSearchQuery = trpc.crm.prospecting.getSavedSearch.useQuery(
     activeSearchId ? { searchId: activeSearchId } : undefined,
     {
-      staleTime: 15_000,
+      enabled: Boolean(activeClientId),
+      staleTime: 0,
       retry: false,
     }
   );
@@ -187,6 +217,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   });
 
   const queueStatusQuery = trpc.crm.prospecting.queueStatus.useQuery(undefined, {
+    enabled: Boolean(activeClientId),
     refetchInterval: activeTab === "queue" ? 8_000 : 30_000,
     refetchIntervalInBackground: false,
     retry: false,
@@ -200,7 +231,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       pageSize: queuePageSize,
     },
     {
-      enabled: activeTab === "queue",
+      enabled: Boolean(activeClientId) && activeTab === "queue",
       refetchInterval: activeTab === "queue" ? 8_000 : false,
       refetchIntervalInBackground: false,
       retry: false,
@@ -209,7 +240,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
 
   const importedLeadsQuery = trpc.crm.leads.list.useQuery(
     { page: 1, pageSize: 50, origin: "prospeccao_google" },
-    { enabled: activeTab === "queue" || outreachModalOpen, staleTime: 15_000 }
+    { enabled: Boolean(activeClientId) && (activeTab === "queue" || outreachModalOpen), staleTime: 15_000 }
   );
 
   // Filtros de busca

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
 import { Home } from "./pages/Home";
@@ -59,6 +59,50 @@ function isWhatsAppBaileysRoute() {
   return pathname === "/whatsapp" || pathname.startsWith("/whatsapp/");
 }
 
+function TenantQueryCacheGuard() {
+  const queryClient = useQueryClient();
+  const meQuery = trpc.auth.me.useQuery(undefined, {
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const previousIdentityRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const user: any = meQuery.data;
+    const currentIdentity = user
+      ? `${String(user.activeClientId || user.clientId || "")}:${String(user.id || user.openId || user.email || "")}`
+      : "";
+
+    if (
+      previousIdentityRef.current !== null &&
+      previousIdentityRef.current !== currentIdentity
+    ) {
+      queryClient.removeQueries({
+        predicate: (query) => {
+          const firstKey = Array.isArray(query.queryKey) ? query.queryKey[0] : null;
+          if (Array.isArray(firstKey) && firstKey[0] === "auth" && firstKey[1] === "me") {
+            return false;
+          }
+          return true;
+        },
+      });
+    }
+    previousIdentityRef.current = currentIdentity;
+  }, [meQuery.data, queryClient]);
+
+  useEffect(() => {
+    const handleSessionInvalidated = () => {
+      previousIdentityRef.current = "";
+      queryClient.clear();
+    };
+    window.addEventListener("megadesk-session-invalidated", handleSessionInvalidated);
+    return () =>
+      window.removeEventListener("megadesk-session-invalidated", handleSessionInvalidated);
+  }, [queryClient]);
+
+  return null;
+}
+
 export default function App() {
   const [queryClient] = useState(
     () =>
@@ -115,6 +159,7 @@ export default function App() {
     <ThemeProvider>
       <trpc.Provider client={trpcClient} queryClient={queryClient}>
         <QueryClientProvider client={queryClient}>
+          <TenantQueryCacheGuard />
           {!isAdminRoute() && <Toaster richColors position="top-right" />}
           <ErrorBoundary>
             {publicRoute ? (

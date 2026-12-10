@@ -1123,9 +1123,21 @@ function parseJsonSafe<T>(raw: unknown, fallback: T): T {
   }
 }
 
+export function assertValidProspectingTenantId(clientId: string | null | undefined): string {
+  const clean = String(clientId || "").trim();
+  if (!clean) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Tenant inválido ou não identificado para Prospecção B2B.",
+    });
+  }
+  return clean;
+}
+
 export async function listSavedProspectingSearches(
   clientId: string
 ): Promise<SavedProspectingSearchSummary[]> {
+  const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
   const [rows] = (await pool.query(
     `SELECT id, niche, searched_terms_json, city, state, results_count, credits_used, created_at, updated_at
@@ -1133,7 +1145,7 @@ export async function listSavedProspectingSearches(
      WHERE client_id = ?
      ORDER BY created_at DESC
      LIMIT 20`,
-    [clientId]
+    [tenantId]
   )) as any[];
 
   return (rows || []).map((row: any) => ({
@@ -1155,6 +1167,7 @@ export async function getSavedProspectingSearch(
   clientId: string,
   searchId?: string
 ): Promise<SavedProspectingSearchDetail | null> {
+  const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
   const [rows] = searchId
     ? ((await pool.query(
@@ -1162,7 +1175,7 @@ export async function getSavedProspectingSearch(
          FROM megadesk_crm_prospecting_searches
          WHERE client_id = ? AND id = ?
          LIMIT 1`,
-        [clientId, searchId]
+        [tenantId, searchId]
       )) as any[])
     : ((await pool.query(
         `SELECT id, niche, searched_terms_json, city, state, results_json, results_count, credits_used, created_at, updated_at
@@ -1170,7 +1183,7 @@ export async function getSavedProspectingSearch(
          WHERE client_id = ?
          ORDER BY created_at DESC
          LIMIT 1`,
-        [clientId]
+        [tenantId]
       )) as any[]);
 
   const row = rows?.[0];
@@ -1237,11 +1250,12 @@ export async function deleteSavedProspectingSearch(
   clientId: string,
   searchId: string
 ): Promise<{ deleted: boolean }> {
+  const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
   const [result] = (await pool.query(
     `DELETE FROM megadesk_crm_prospecting_searches
      WHERE client_id = ? AND id = ?`,
-    [clientId, searchId]
+    [tenantId, searchId]
   )) as any[];
   return { deleted: Number(result?.affectedRows ?? 0) > 0 };
 }
@@ -1351,6 +1365,7 @@ export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
 export async function getProspectingAiProfile(
   clientId: string
 ): Promise<ProspectingAiProfileView> {
+  const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
   const [rows] = (await pool.query(
     `SELECT
@@ -1363,7 +1378,7 @@ export async function getProspectingAiProfile(
      FROM megadesk_crm_prospecting_ai_profiles
      WHERE client_id = ?
      LIMIT 1`,
-    [clientId]
+    [tenantId]
   )) as any[];
 
   const row = rows?.[0];
@@ -1391,6 +1406,7 @@ export async function saveProspectingAiProfile(
   clientId: string,
   input: ProspectingAiProfileInput
 ): Promise<ProspectingAiProfileView> {
+  const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
   const id = `paip-${randomUUID()}`;
   const cleanHandoff = (input.handoffMessage || "").trim();
@@ -1407,7 +1423,7 @@ export async function saveProspectingAiProfile(
        updated_at = NOW()`,
     [
       id,
-      clientId,
+      tenantId,
       input.companyPresentation.trim(),
       input.outreachObjective.trim(),
       input.toneAndRules.trim(),
@@ -1416,7 +1432,7 @@ export async function saveProspectingAiProfile(
     ]
   );
 
-  return getProspectingAiProfile(clientId);
+  return getProspectingAiProfile(tenantId);
 }
 
 export async function prepareDirectOutreachFromPlaces(

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { io } from "socket.io-client";
 import { navigateToPlatform } from "@/lib/platformRouting";
 import { trpc } from "@/lib/trpc";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "@/contexts/ThemeContext";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { ModuleTopbar } from "@/components/ModuleTopbar";
@@ -6526,6 +6527,7 @@ export function AuthenticatedShell({
   }, [canStartConversation, navigateToRoute, whatsappConnected]);
 
   const logoutMutation = trpc.megadesk.logout.useMutation();
+  const queryClient = useQueryClient();
 
   // Persistir página ativa no localStorage. A URL é alterada apenas por navegação explícita.
   useEffect(() => {
@@ -6676,6 +6678,7 @@ export function AuthenticatedShell({
       // ignore
     }
     clearSession();
+    queryClient.clear();
     localStorage.removeItem(MEGADESK_SESSION_KEY);
     localStorage.removeItem(MEGADESK_ACTIVE_PAGE_KEY);
     localStorage.removeItem("megadesk-session-token");
@@ -7489,6 +7492,7 @@ export function Shell({
   onSessionUpdate,
 }: ShellProps = {}) {
   const [session, setSession] = useState<MegaDeskSession | null>(() => propSession ?? loadSession());
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (propSession !== undefined) {
@@ -7504,6 +7508,7 @@ export function Shell({
 
   const handleLogout = () => {
     clearSession();
+    queryClient.clear();
     localStorage.removeItem(MEGADESK_SESSION_KEY);
     localStorage.removeItem(MEGADESK_ACTIVE_PAGE_KEY);
     localStorage.removeItem("megadesk-session-token");
