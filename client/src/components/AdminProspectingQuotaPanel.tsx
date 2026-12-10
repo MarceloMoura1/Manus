@@ -106,20 +106,20 @@ export function AdminProspectingQuotaPanel({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-slate-100">
       {/* Cabeçalho */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-cyan-400" />
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Cota & Histórico de Prospecção B2B
+            <h3 className="text-base font-bold text-white">
+              Cota &amp; Histórico de Prospecção B2B
             </h3>
-            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
+            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-300">
               Serper.dev / Google Maps
             </span>
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-xs text-slate-400">
             Controle a franquia mensal individual de créditos de busca B2B e audite todas as pesquisas executadas por este cliente.
           </p>
         </div>
@@ -128,7 +128,7 @@ export function AdminProspectingQuotaPanel({
           type="button"
           onClick={() => void refetch()}
           disabled={isFetching}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-white"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin text-cyan-400" : ""}`} />
           Atualizar
@@ -137,16 +137,16 @@ export function AdminProspectingQuotaPanel({
 
       {/* BLOCO A — Configuração & Calculadora de Cota Mensal */}
       <div className="grid gap-4 lg:grid-cols-12">
-        <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-white/[.02] lg:col-span-7">
+        <div className="space-y-4 rounded-2xl border border-slate-800/90 bg-[#0b1220]/90 p-5 shadow-sm lg:col-span-7">
           <div className="flex items-center gap-2">
-            <Coins className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
-            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <Coins className="h-4 w-4 text-emerald-400" />
+            <h4 className="text-sm font-semibold text-white">
               Configuração da Cota Mensal
             </h4>
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label className="block text-xs font-semibold text-slate-300">
               Créditos Mensais Liberados (Prospecção B2B)
             </label>
             <div className="flex flex-wrap items-center gap-3">
@@ -160,7 +160,7 @@ export function AdminProspectingQuotaPanel({
                   setLimitInput(e.target.value);
                   setDirty(true);
                 }}
-                className="w-40 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold tabular-nums text-slate-900 focus:border-cyan-500 focus:outline-none dark:border-white/15 dark:bg-slate-900 dark:text-white"
+                className="w-40 rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2 text-sm font-semibold tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
               />
               <button
                 type="button"
@@ -176,7 +176,7 @@ export function AdminProspectingQuotaPanel({
 
           {/* Atalhos rápidos em pílula */}
           <div className="space-y-1.5">
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <span className="text-[11px] font-medium text-slate-400">
               Atalhos rápidos:
             </span>
             <div className="flex flex-wrap gap-1.5">
@@ -193,9 +193,9 @@ export function AdminProspectingQuotaPanel({
                     className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
                       isSelected
                         ? preset.value === 0
-                          ? "border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                          : "border-cyan-500 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300"
-                        : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-white/10 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:border-white/25 dark:hover:text-white"
+                          ? "border-rose-500/80 bg-rose-500/20 text-rose-300"
+                          : "border-cyan-500/80 bg-cyan-500/20 text-cyan-200"
+                        : "border-slate-700/80 bg-slate-950/70 text-slate-300 hover:border-slate-500 hover:bg-slate-800 hover:text-white"
                     }`}
                   >
                     {preset.label}
@@ -207,22 +207,22 @@ export function AdminProspectingQuotaPanel({
         </div>
 
         {/* Card Calculadora em Tempo Real */}
-        <div className="flex flex-col justify-between rounded-2xl border border-cyan-200/80 bg-cyan-50/50 p-5 shadow-sm dark:border-cyan-500/20 dark:bg-cyan-500/5 lg:col-span-5">
+        <div className="flex flex-col justify-between rounded-2xl border border-cyan-500/25 bg-[#0b1628]/90 p-5 shadow-sm lg:col-span-5">
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <Calculator className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />
-              <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+              <Calculator className="h-4 w-4 text-cyan-400" />
+              <h4 className="text-sm font-semibold text-white">
                 Calculadora em Tempo Real
               </h4>
             </div>
             {parsedLimit === 0 ? (
-              <p className="text-xs leading-relaxed text-rose-700 dark:text-rose-300">
+              <p className="text-xs leading-relaxed text-rose-300">
                 <strong>Prospecção bloqueada:</strong> este cliente não poderá executar novas pesquisas B2B até que créditos mensais sejam liberados.
               </p>
             ) : (
-              <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="text-xs leading-relaxed text-slate-300">
                 Equivale a até{" "}
-                <strong className="text-sm font-bold tabular-nums text-cyan-700 dark:text-cyan-300">
+                <strong className="text-sm font-bold tabular-nums text-cyan-300">
                   {estimatedCompaniesForInput.toLocaleString("pt-BR")} empresas prospectadas/mês
                 </strong>{" "}
                 (considerando 20 empresas por crédito Serper.dev).
@@ -230,16 +230,16 @@ export function AdminProspectingQuotaPanel({
             )}
           </div>
 
-          <div className="mt-4 rounded-xl border border-cyan-200/70 bg-white/80 p-3 text-[11px] text-slate-600 dark:border-white/10 dark:bg-slate-900/70 dark:text-slate-300">
+          <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-[11px] text-slate-300">
             <div className="flex items-center justify-between">
               <span>Fatia do pacote base ({ADMIN_REFERENCE_BUDGET_CREDITS.toLocaleString("pt-BR")} créd.):</span>
-              <span className="font-bold tabular-nums text-slate-900 dark:text-white">
+              <span className="font-bold tabular-nums text-white">
                 {adminBudgetPct}%
               </span>
             </div>
-            <div className="mt-1 flex items-center justify-between text-slate-500 dark:text-slate-400">
+            <div className="mt-1 flex items-center justify-between text-slate-400">
               <span>Histórico acumulado (all-time):</span>
-              <span className="font-semibold tabular-nums">
+              <span className="font-semibold tabular-nums text-slate-200">
                 {totalCreditsAllTime.toLocaleString("pt-BR")} crédito(s)
               </span>
             </div>
@@ -248,21 +248,21 @@ export function AdminProspectingQuotaPanel({
       </div>
 
       {/* BLOCO B — Resumo de Consumo do Mês Atual (4 mini-KPIs + barra de progresso) */}
-      <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-white/[.02]">
+      <div className="space-y-4 rounded-2xl border border-slate-800/90 bg-[#0b1220]/90 p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <TrendingUp className="h-4 w-4 text-blue-500 dark:text-blue-400" />
-            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <TrendingUp className="h-4 w-4 text-blue-400" />
+            <h4 className="text-sm font-semibold text-white">
               Consumo no Mês Atual
             </h4>
           </div>
           <span
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums ${
               monthlyLimit <= 0 || percentUsed >= 100
-                ? "bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                ? "bg-rose-500/15 text-rose-300"
                 : percentUsed >= 80
-                  ? "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
-                  : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                  ? "bg-amber-500/15 text-amber-300"
+                  : "bg-emerald-500/15 text-emerald-300"
             }`}
           >
             {monthlyLimit <= 0 ? "Bloqueado (0 créd.)" : `${percentUsed}% utilizado`}
@@ -270,51 +270,51 @@ export function AdminProspectingQuotaPanel({
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-slate-900/60">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+            <div className="text-[11px] font-medium text-slate-400">
               Liberado no Mês
             </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+            <div className="mt-1 text-xl font-bold tabular-nums text-white">
               {monthlyLimit.toLocaleString("pt-BR")}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="mt-0.5 text-[11px] text-slate-400">
               créditos configurados
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-slate-900/60">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+            <div className="text-[11px] font-medium text-slate-400">
               Consumido no Mês
             </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+            <div className="mt-1 text-xl font-bold tabular-nums text-white">
               {usedThisMonth.toLocaleString("pt-BR")}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="mt-0.5 text-[11px] text-slate-400">
               {searchesCountThisMonth.toLocaleString("pt-BR")}{" "}
               {searchesCountThisMonth === 1 ? "busca realizada" : "buscas realizadas"}
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-slate-900/60">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+            <div className="text-[11px] font-medium text-slate-400">
               Saldo Restante
             </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+            <div className="mt-1 text-xl font-bold tabular-nums text-emerald-400">
               {remainingThisMonth.toLocaleString("pt-BR")}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="mt-0.5 text-[11px] text-slate-400">
               até {estimatedCompaniesRemaining.toLocaleString("pt-BR")} empresas
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-slate-900/60">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+            <div className="text-[11px] font-medium text-slate-400">
               Empresas Encontradas no Mês
             </div>
-            <div className="mt-1 text-xl font-bold tabular-nums text-blue-600 dark:text-blue-400">
+            <div className="mt-1 text-xl font-bold tabular-nums text-cyan-400">
               {companiesFoundThisMonth.toLocaleString("pt-BR")}
             </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="mt-0.5 text-[11px] text-slate-400">
               resultados retornados
             </div>
           </div>
@@ -322,15 +322,15 @@ export function AdminProspectingQuotaPanel({
 
         {/* Barra de progresso visual */}
         <div className="space-y-1.5">
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
             <div
               className={`h-full rounded-full transition-all duration-300 ${progressBarColor}`}
               style={{ width: `${percentUsed}%` }}
             />
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>0 créditos</span>
-            <span className="tabular-nums font-medium">
+            <span className="tabular-nums font-medium text-slate-300">
               {usedThisMonth.toLocaleString("pt-BR")} / {monthlyLimit.toLocaleString("pt-BR")} créditos
             </span>
           </div>
@@ -338,33 +338,33 @@ export function AdminProspectingQuotaPanel({
       </div>
 
       {/* BLOCO C — Histórico Auditável de Pesquisas do Cliente */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm dark:border-white/10 dark:bg-white/[.02]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 px-5 py-4 dark:border-white/10">
+      <div className="overflow-hidden rounded-2xl border border-slate-800/90 bg-[#0b1220]/90 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
-            <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <History className="h-4 w-4 text-indigo-400" />
+            <h4 className="text-sm font-semibold text-white">
               Histórico Auditável de Pesquisas
             </h4>
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+          <span className="text-xs text-slate-400 tabular-nums">
             {data?.totalLogs ?? 0} {(data?.totalLogs ?? 0) === 1 ? "registro" : "registros"}
           </span>
         </div>
 
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 p-10 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-center gap-2 p-10 text-xs text-slate-400">
             <RefreshCw className="h-4 w-4 animate-spin text-cyan-400" />
             Carregando histórico de pesquisas...
           </div>
         ) : !data?.logs || data.logs.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-800/90 text-slate-400">
               <Search className="h-5 w-5" />
             </div>
-            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+            <p className="text-sm font-semibold text-slate-200">
               Nenhuma pesquisa B2B realizada ainda
             </p>
-            <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+            <p className="max-w-md text-xs text-slate-400">
               Assim que algum operador deste cliente utilizar o buscador de Prospecção B2B, cada consulta aparecerá auditada aqui com data, nicho, região e créditos debitados.
             </p>
           </div>
@@ -372,7 +372,7 @@ export function AdminProspectingQuotaPanel({
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-400">
+                <thead className="border-b border-slate-800 bg-slate-950/70 text-slate-400">
                   <tr>
                     <th className="px-4 py-3 font-semibold">Data/Hora</th>
                     <th className="px-4 py-3 font-semibold">Usuário</th>
@@ -382,34 +382,34 @@ export function AdminProspectingQuotaPanel({
                     <th className="px-4 py-3 text-right font-semibold">Créditos Gastos</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-white/5">
+                <tbody className="divide-y divide-slate-800/70">
                   {data.logs.map((log) => (
                     <tr
                       key={log.id}
-                      className="transition-colors hover:bg-slate-50/70 dark:hover:bg-white/[.03]"
+                      className="transition-colors hover:bg-white/[.03]"
                     >
-                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-600 dark:text-slate-300">
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-slate-300">
                         {formatDateTime(log.createdAt)}
                       </td>
-                      <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">
+                      <td className="px-4 py-3 font-medium text-slate-200">
                         {log.userName || log.userId || "Operador"}
                       </td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
+                      <td className="px-4 py-3 font-semibold text-white">
                         {log.niche}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-300">
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-300">
                         {log.city && log.state
                           ? `${log.city} / ${log.state}`
                           : log.city || log.state || "Brasil"}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-slate-800 dark:text-slate-200">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-slate-200">
                         <span className="inline-flex items-center gap-1">
                           <Building2 className="h-3 w-3 text-slate-400" />
                           {log.resultsCount}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-right">
-                        <span className="inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold tabular-nums text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                        <span className="inline-flex items-center rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold tabular-nums text-rose-300">
                           -{log.creditsUsed} {log.creditsUsed === 1 ? "crédito" : "créditos"}
                         </span>
                       </td>
@@ -421,7 +421,7 @@ export function AdminProspectingQuotaPanel({
 
             {/* Paginação */}
             {data.totalPages > 1 && (
-              <div className="flex items-center justify-between border-t border-slate-200/80 px-5 py-3 text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">
+              <div className="flex items-center justify-between border-t border-slate-800 px-5 py-3 text-xs text-slate-400">
                 <span className="tabular-nums">
                   Página {data.page} de {data.totalPages}
                 </span>
@@ -430,7 +430,7 @@ export function AdminProspectingQuotaPanel({
                     type="button"
                     disabled={page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 disabled:opacity-40 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     Anterior
@@ -439,7 +439,7 @@ export function AdminProspectingQuotaPanel({
                     type="button"
                     disabled={page >= data.totalPages}
                     onClick={() => setPage((p) => Math.min(data.totalPages, p + 1))}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 disabled:opacity-40 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-40"
                   >
                     Próxima
                     <ChevronRight className="h-3.5 w-3.5" />

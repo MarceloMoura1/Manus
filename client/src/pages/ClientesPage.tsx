@@ -552,41 +552,60 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
   }
 
   const isLoading = createMutation.isPending || updateMutation.isPending;
+  const fieldInputClass =
+    "w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#161f33] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto mx-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 dark:bg-black/70 backdrop-blur-sm">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto mx-4"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-200">
+        <div className="flex items-center justify-between p-6 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-xl flex items-center justify-center">
-              <Building2 className="w-5 h-5 text-blue-600" />
+            <div className="w-10 h-10 bg-blue-100 dark:bg-blue-500/15 rounded-xl flex items-center justify-center">
+              <Building2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
             </div>
             <div>
-              <h2 id={titleId} className="text-lg font-bold text-slate-900">
+              <h2 id={titleId} className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 {editData ? "Editar Cliente" : "Cadastrar Novo Cliente"}
               </h2>
-              <p className="text-sm text-slate-500">Preencha os dados do cliente</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400">Preencha os dados do cliente</p>
             </div>
           </div>
-          <button type="button" aria-label="Fechar cadastro de cliente" onClick={onClose} className="p-2 hover:bg-slate-100 rounded-lg transition-colors">
-            <X className="w-5 h-5 text-slate-500" />
+          <button
+            type="button"
+            aria-label="Fechar cadastro de cliente"
+            onClick={onClose}
+            className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-slate-500 dark:text-slate-400" />
           </button>
         </div>
 
         <form noValidate onSubmit={handleSubmit} className="p-6 space-y-6">
           {submitError && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300"
+            >
               <p>{submitError}</p>
               {duplicateClient && (
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                   {onUseExisting && (
-                    <button type="button" onClick={() => void onUseExisting(duplicateClient)} className="min-h-9 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white">
+                    <button type="button" onClick={() => void onUseExisting(duplicateClient)} className="min-h-9 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700">
                       Vincular cadastro existente
                     </button>
                   )}
                   {onViewExisting && (
-                    <button type="button" onClick={() => onViewExisting(duplicateClient)} className="min-h-9 rounded-lg border border-red-200 bg-white px-3 text-xs font-semibold text-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => onViewExisting(duplicateClient)}
+                      className="min-h-9 rounded-lg border border-red-200 dark:border-red-500/40 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
                       Visualizar perfil
                     </button>
                   )}
@@ -596,61 +615,77 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
           )}
           {/* Dados Básicos */}
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-4 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-slate-400" /> Dados Básicos
+            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-4 flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-slate-400 dark:text-slate-500" /> Dados Básicos
             </h3>
             <fieldset className="mb-4">
-              <legend className="mb-2 text-sm font-medium text-slate-700">Tipo de cliente *</legend>
+              <legend className="mb-2 text-sm font-medium text-slate-700 dark:text-slate-300">Tipo de cliente *</legend>
               <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Tipo de cliente">
                 {(["person", "company"] as const).map(type => (
-                  <button key={type} type="button" role="radio" aria-checked={form.customerType === type} onClick={() => selectCustomerType(type)} className={cn("rounded-lg border px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500", form.customerType === type ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-700")}>
+                  <button
+                    key={type}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.customerType === type}
+                    onClick={() => selectCustomerType(type)}
+                    className={cn(
+                      "rounded-lg border px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
+                      form.customerType === type
+                        ? "border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-500 dark:bg-blue-500/15 dark:text-blue-300"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:bg-slate-800"
+                    )}
+                  >
                     {type === "person" ? "Pessoa" : "Empresa"}
                   </button>
                 ))}
               </div>
               {fieldErrors.customerType && (
-                <p id="customer-type-error" className="mt-1 text-xs text-red-600">
+                <p id="customer-type-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
                   {fieldErrors.customerType}
                 </p>
               )}
-              {legacySuggestion && !form.customerType && <p className="mt-2 text-sm text-amber-700">Sugestão pelo documento: {legacySuggestion === "person" ? "Pessoa" : "Empresa"}. Confirme uma opção para salvar.</p>}
+              {legacySuggestion && !form.customerType && (
+                <p className="mt-2 text-sm text-amber-700 dark:text-amber-300">
+                  Sugestão pelo documento: {legacySuggestion === "person" ? "Pessoa" : "Empresa"}. Confirme uma opção para salvar.
+                </p>
+              )}
             </fieldset>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-sm font-medium text-slate-700 mb-1">{form.customerType === "person" ? "Nome completo" : "Nome da empresa"} *</label>
-                <input aria-label={form.customerType === "person" ? "Nome completo" : "Nome da empresa"} aria-invalid={!!fieldErrors.companyName} aria-describedby={fieldErrors.companyName ? "company-name-error" : undefined} autoComplete={form.customerType === "person" ? "name" : "organization"} type="text" value={form.companyName} onChange={e => setField("companyName", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{form.customerType === "person" ? "Nome completo" : "Nome da empresa"} *</label>
+                <input aria-label={form.customerType === "person" ? "Nome completo" : "Nome da empresa"} aria-invalid={!!fieldErrors.companyName} aria-describedby={fieldErrors.companyName ? "company-name-error" : undefined} autoComplete={form.customerType === "person" ? "name" : "organization"} type="text" value={form.companyName} onChange={e => setField("companyName", e.target.value)} className={fieldInputClass} />
                 {fieldErrors.companyName && (
-                  <p id="company-name-error" className="mt-1 text-xs text-red-600">
+                  <p id="company-name-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
                     {fieldErrors.companyName}
                   </p>
                 )}
               </div>
               {form.customerType === "company" && (
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Nome do Responsável</label>
-                  <input aria-label="Nome do Responsável" type="text" value={form.responsibleName} onChange={e => setField("responsibleName", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Nome do Responsável</label>
+                  <input aria-label="Nome do Responsável" type="text" value={form.responsibleName} onChange={e => setField("responsibleName", e.target.value)} className={fieldInputClass} />
                 </div>
               )}
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">{form.customerType === "person" ? "CPF" : "CNPJ"} (opcional)</label>
-                <input aria-label={form.customerType === "person" ? "CPF" : "CNPJ"} aria-invalid={!!fieldErrors.cpfCnpj} aria-describedby={fieldErrors.cpfCnpj ? "document-error" : undefined} inputMode="numeric" type="text" value={form.cpfCnpj} onChange={e => setField("cpfCnpj", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{form.customerType === "person" ? "CPF" : "CNPJ"} (opcional)</label>
+                <input aria-label={form.customerType === "person" ? "CPF" : "CNPJ"} aria-invalid={!!fieldErrors.cpfCnpj} aria-describedby={fieldErrors.cpfCnpj ? "document-error" : undefined} inputMode="numeric" type="text" value={form.cpfCnpj} onChange={e => setField("cpfCnpj", e.target.value)} className={fieldInputClass} />
                 {fieldErrors.cpfCnpj && (
-                  <p id="document-error" className="mt-1 text-xs text-red-600">
+                  <p id="document-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
                     {fieldErrors.cpfCnpj}
                   </p>
                 )}
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Telefone principal (opcional)</label>
-                <input aria-label="Telefone principal" aria-invalid={!!fieldErrors.phone} aria-describedby={fieldErrors.phone ? "phone-error" : undefined} autoComplete="tel" inputMode="tel" type="text" value={form.phone} onChange={e => setField("phone", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Telefone principal (opcional)</label>
+                <input aria-label="Telefone principal" aria-invalid={!!fieldErrors.phone} aria-describedby={fieldErrors.phone ? "phone-error" : undefined} autoComplete="tel" inputMode="tel" type="text" value={form.phone} onChange={e => setField("phone", e.target.value)} className={fieldInputClass} />
                 {fieldErrors.phone && (
-                  <p id="phone-error" className="mt-1 text-xs text-red-600">
+                  <p id="phone-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
                     {fieldErrors.phone}
                   </p>
                 )}
               </div>
               <div className="sm:col-span-2 space-y-2">
-                <label className="flex items-center gap-2 text-sm text-slate-700">
+                <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
                   <input
                     type="checkbox"
                     checked={sameWhatsapp}
@@ -658,20 +693,21 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
                       setSameWhatsapp(e.target.checked);
                       if (e.target.checked) setShowOtherWhatsapp(false);
                     }}
+                    className="rounded border-slate-300 dark:border-slate-600 bg-white dark:bg-[#161f33] text-blue-600 focus:ring-blue-500"
                   />{" "}
                   Este número também é WhatsApp
                 </label>
                 {!sameWhatsapp && !showOtherWhatsapp && (
-                  <button type="button" className="text-sm font-medium text-blue-600" onClick={() => setShowOtherWhatsapp(true)}>
+                  <button type="button" className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline" onClick={() => setShowOtherWhatsapp(true)}>
                     Adicionar outro número de WhatsApp
                   </button>
                 )}
                 {!sameWhatsapp && showOtherWhatsapp && (
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-1">Número do WhatsApp (opcional)</label>
-                    <input aria-label="Número do WhatsApp" aria-invalid={!!fieldErrors.whatsapp} aria-describedby={fieldErrors.whatsapp ? "whatsapp-error" : undefined} autoComplete="tel" inputMode="tel" value={form.whatsapp} onChange={e => setField("whatsapp", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Número do WhatsApp (opcional)</label>
+                    <input aria-label="Número do WhatsApp" aria-invalid={!!fieldErrors.whatsapp} aria-describedby={fieldErrors.whatsapp ? "whatsapp-error" : undefined} autoComplete="tel" inputMode="tel" value={form.whatsapp} onChange={e => setField("whatsapp", e.target.value)} className={fieldInputClass} />
                     {fieldErrors.whatsapp && (
-                      <p id="whatsapp-error" className="mt-1 text-xs text-red-600">
+                      <p id="whatsapp-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
                         {fieldErrors.whatsapp}
                       </p>
                     )}
@@ -679,30 +715,30 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
                 )}
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-sm font-medium text-slate-700 mb-1">E-mail</label>
-                <input aria-label="E-mail" aria-invalid={!!fieldErrors.email} aria-describedby={fieldErrors.email ? "email-error" : undefined} type="email" value={form.email} onChange={e => setField("email", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" autoComplete="email" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">E-mail</label>
+                <input aria-label="E-mail" aria-invalid={!!fieldErrors.email} aria-describedby={fieldErrors.email ? "email-error" : undefined} type="email" value={form.email} onChange={e => setField("email", e.target.value)} className={fieldInputClass} autoComplete="email" />
                 {fieldErrors.email && (
-                  <p id="email-error" className="mt-1 text-xs text-red-600">
+                  <p id="email-error" className="mt-1 text-xs text-red-600 dark:text-red-400">
                     {fieldErrors.email}
                   </p>
                 )}
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-sm font-medium text-slate-700 mb-1">Endereço</label>
-                <input aria-label="Endereço" type="text" value={form.address} onChange={e => setField("address", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" autoComplete="street-address" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Endereço</label>
+                <input aria-label="Endereço" type="text" value={form.address} onChange={e => setField("address", e.target.value)} className={fieldInputClass} autoComplete="street-address" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Cidade</label>
-                <input aria-label="Cidade" type="text" value={form.city} onChange={e => setField("city", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" autoComplete="address-level2" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Cidade</label>
+                <input aria-label="Cidade" type="text" value={form.city} onChange={e => setField("city", e.target.value)} className={fieldInputClass} autoComplete="address-level2" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">Estado</label>
-                  <input aria-label="Estado" type="text" value={form.state} onChange={e => setField("state", e.target.value.toUpperCase().slice(0, 2))} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" autoComplete="address-level1" maxLength={2} />
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Estado</label>
+                  <input aria-label="Estado" type="text" value={form.state} onChange={e => setField("state", e.target.value.toUpperCase().slice(0, 2))} className={fieldInputClass} autoComplete="address-level1" maxLength={2} />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-1">CEP</label>
-                  <input aria-label="CEP" type="text" value={form.cep} onChange={e => setField("cep", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" autoComplete="postal-code" />
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">CEP</label>
+                  <input aria-label="CEP" type="text" value={form.cep} onChange={e => setField("cep", e.target.value)} className={fieldInputClass} autoComplete="postal-code" />
                 </div>
               </div>
             </div>
@@ -710,13 +746,13 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
 
           {/* Informações Comerciais */}
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-4 flex items-center gap-2">
-              <Briefcase className="w-4 h-4 text-slate-400" /> Informações Comerciais
+            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-4 flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-slate-400 dark:text-slate-500" /> Informações Comerciais
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Status</label>
-                <select aria-label="Status" value={form.status} onChange={e => setField("status", e.target.value as CrmClientFormData["status"])} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm bg-white">
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
+                <select aria-label="Status" value={form.status} onChange={e => setField("status", e.target.value as CrmClientFormData["status"])} className={fieldInputClass}>
                   <option value="lead">Lead</option>
                   <option value="ativo">Ativo</option>
                   <option value="inativo">Inativo</option>
@@ -725,8 +761,8 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Origem</label>
-                <select aria-label="Origem" value={form.origin} onChange={e => setField("origin", e.target.value as CrmClientFormData["origin"])} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm bg-white">
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Origem</label>
+                <select aria-label="Origem" value={form.origin} onChange={e => setField("origin", e.target.value as CrmClientFormData["origin"])} className={fieldInputClass}>
                   <option value="whatsapp">WhatsApp</option>
                   <option value="instagram">Instagram</option>
                   <option value="facebook">Facebook</option>
@@ -736,12 +772,12 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-sm font-medium text-slate-700 mb-1">Responsável Interno</label>
-                <input aria-label="Responsável Interno" type="text" value={form.internalResponsible} onChange={e => setField("internalResponsible", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Responsável Interno</label>
+                <input aria-label="Responsável Interno" type="text" value={form.internalResponsible} onChange={e => setField("internalResponsible", e.target.value)} className={fieldInputClass} />
               </div>
               <div className="sm:col-span-2">
-                <label className="block text-sm font-medium text-slate-700 mb-1">Tags</label>
-                <input aria-label="Tags" type="text" value={form.tags} onChange={e => setField("tags", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Tags</label>
+                <input aria-label="Tags" type="text" value={form.tags} onChange={e => setField("tags", e.target.value)} className={fieldInputClass} />
               </div>
             </div>
           </section>
@@ -749,56 +785,64 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
           {/* Contatos Adicionais */}
           <section>
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-                <Phone className="w-4 h-4 text-slate-400" /> Contatos Adicionais
+              <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-2">
+                <Phone className="w-4 h-4 text-slate-400 dark:text-slate-500" /> Contatos Adicionais
               </h3>
-              <button type="button" onClick={addContact} className="px-3 py-1 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors text-sm font-medium flex items-center gap-1">
+              <button
+                type="button"
+                onClick={addContact}
+                className="px-3 py-1 bg-blue-50 dark:bg-blue-500/15 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-500/25 transition-colors text-sm font-medium flex items-center gap-1"
+              >
                 <Plus className="w-4 h-4" /> Adicionar
               </button>
             </div>
             {form.contacts.length > 0 ? (
               <div className="space-y-4">
                 {form.contacts.map((contact, idx) => (
-                  <div key={idx} className="p-4 border border-slate-200 rounded-lg bg-slate-50">
+                  <div key={idx} className="p-4 border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50 dark:bg-slate-900/60">
                     <div className="flex items-start justify-between mb-3">
-                      <span className="text-sm font-medium text-slate-600">{contact.name ? `${contact.name}${contact.role ? ` (${contact.role})` : ""}` : `Contato ${idx + 1}`}</span>
-                      <button type="button" onClick={() => removeContact(idx)} className="p-1 text-red-400 hover:bg-red-50 rounded transition-colors" title="Remover contato">
+                      <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{contact.name ? `${contact.name}${contact.role ? ` (${contact.role})` : ""}` : `Contato ${idx + 1}`}</span>
+                      <button type="button" onClick={() => removeContact(idx)} className="p-1 text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded transition-colors" title="Remover contato">
                         <X className="w-4 h-4" />
                       </button>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">Telefone</label>
-                        <input aria-label={`Telefone do contato ${idx + 1}`} type="text" value={contact.phone} onChange={e => updateContact(idx, "phone", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Telefone</label>
+                        <input aria-label={`Telefone do contato ${idx + 1}`} type="text" value={contact.phone} onChange={e => updateContact(idx, "phone", e.target.value)} className={fieldInputClass} />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-600 mb-1">WhatsApp</label>
-                        <input aria-label={`WhatsApp do contato ${idx + 1}`} type="text" value={contact.whatsapp} onChange={e => updateContact(idx, "whatsapp", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">WhatsApp</label>
+                        <input aria-label={`WhatsApp do contato ${idx + 1}`} type="text" value={contact.whatsapp} onChange={e => updateContact(idx, "whatsapp", e.target.value)} className={fieldInputClass} />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="block text-xs font-medium text-slate-600 mb-1">Descrição (opcional)</label>
-                        <input aria-label={`Descrição do contato ${idx + 1}`} type="text" value={contact.description || ""} onChange={e => updateContact(idx, "description", e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm" />
+                        <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Descrição (opcional)</label>
+                        <input aria-label={`Descrição do contato ${idx + 1}`} type="text" value={contact.description || ""} onChange={e => updateContact(idx, "description", e.target.value)} className={fieldInputClass} />
                       </div>
                     </div>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-sm text-slate-500 text-center py-4">Nenhum contato adicional. Clique em "+ Adicionar" para adicionar um novo contato.</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400 text-center py-4">Nenhum contato adicional. Clique em "+ Adicionar" para adicionar um novo contato.</p>
             )}
           </section>
 
           {/* Observações */}
           <section>
-            <h3 className="text-sm font-semibold text-slate-700 uppercase tracking-wider mb-4 flex items-center gap-2">
-              <FileText className="w-4 h-4 text-slate-400" /> Observações Internas
+            <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-4 flex items-center gap-2">
+              <FileText className="w-4 h-4 text-slate-400 dark:text-slate-500" /> Observações Internas
             </h3>
-            <textarea aria-label="Observações Internas" value={form.observations} onChange={e => setField("observations", e.target.value)} rows={4} className="w-full px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm resize-none" />
+            <textarea aria-label="Observações Internas" value={form.observations} onChange={e => setField("observations", e.target.value)} rows={4} className={cn(fieldInputClass, "resize-none")} />
           </section>
 
           {/* Botões */}
           <div className="flex gap-3 pt-2">
-            <button type="button" onClick={onClose} className="flex-1 px-4 py-2.5 bg-slate-100 text-slate-700 rounded-xl hover:bg-slate-200 transition-colors font-medium text-sm">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors font-medium text-sm"
+            >
               Cancelar
             </button>
             <button type="submit" disabled={isLoading} className="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors font-medium text-sm disabled:opacity-60 flex items-center justify-center gap-2">
