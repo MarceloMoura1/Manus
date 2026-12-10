@@ -12,6 +12,7 @@ import {
   getSavedProspectingSearch,
   listSavedProspectingSearches,
   loadConversationHistoryIndex,
+  updateProspectingQueueItem,
 } from "./service";
 
 const mockQuery = vi.fn();
@@ -415,5 +416,85 @@ describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mens
     // Verifica isolamento multi-tenant: outro tenant não enxerga histórico de tenant-alpha
     const otherTenantIndex = await loadConversationHistoryIndex("tenant-beta", ["5541999993333"]);
     expect(otherTenantIndex.size).toBe(0);
+  });
+
+  it("permite editar scheduledFor e message de item pendente da fila respeitando client_id", async () => {
+    const executedSql: Array<{ sql: string; params: any[] }> = [];
+
+    mockExecute.mockImplementation(async (sql: string, params?: any[]) => {
+      executedSql.push({ sql, params: params ?? [] });
+      if (sql.includes("SELECT id, status, message_text")) {
+        expect(params).toEqual(["tenant-alpha", "queue-item-1"]);
+        return [
+          [
+            {
+              id: "queue-item-1",
+              status: "pending",
+              messageText: "Mensagem antiga",
+              windowStart: "08:30",
+              windowEnd: "18:30",
+            },
+          ],
+          [],
+        ];
+      }
+      if (sql.includes("UPDATE megadesk_crm_prospecting_queue")) {
+        return [{ affectedRows: 1 }, []];
+      }
+      return [[], []];
+    });
+
+    const res = await updateProspectingQueueItem("tenant-alpha", {
+      id: "queue-item-1",
+      scheduledFor: "2026-12-10T18:05:00.000Z", // 15:05 Brasília
+      message: "Olá! Mensagem personalizada atualizada.",
+    });
+
+    expect(res.id).toBe("queue-item-1");
+    expect(res.scheduledFor).toBe("2026-12-10 18:05:00");
+    expect(res.messageText).toBe("Olá! Mensagem personalizada atualizada.");
+    expect(res.status).toBe("pending");
+
+    const updateCall = executedSql.find((c) => c.sql.includes("UPDATE megadesk_crm_prospecting_queue"));
+    expect(updateCall).toBeDefined();
+    expect(updateCall!.params[0]).toBe("2026-12-10 18:05:00");
+    expect(updateCall!.params[1]).toBe("Olá! Mensagem personalizada atualizada.");
+    expect(updateCall!.params[4]).toBe("tenant-alpha");
+    expect(updateCall!.params[5]).toBe("queue-item-1");
+  });
+
+  it("rejeita edição de item da fila pertencente a outro client_id ou já enviado (sent)", async () => {
+    // 1. Item pertence a outro tenant -> SELECT filtrado por client_id retorna vazio -> NOT_FOUND
+    mockExecute.mockResolvedValueOnce([[], []]);
+
+    await expect(
+      updateProspectingQueueItem("tenant-beta", {
+        id: "queue-item-1",
+        scheduledFor: "2026-12-10T18:05:00.000Z",
+        message: "Tentativa indevida",
+      })
+    ).rejects.toThrow("Item da fila não encontrado.");
+
+    // 2. Item já enviado (status = 'sent') -> BAD_REQUEST
+    mockExecute.mockResolvedValueOnce([
+      [
+        {
+          id: "queue-item-sent",
+          status: "sent",
+          messageText: "Já enviada",
+          windowStart: "08:30",
+          windowEnd: "18:30",
+        },
+      ],
+      [],
+    ]);
+
+    await expect(
+      updateProspectingQueueItem("tenant-alpha", {
+        id: "queue-item-sent",
+        scheduledFor: "2026-12-10T18:05:00.000Z",
+        message: "Tentativa após envio",
+      })
+    ).rejects.toThrow("Não é possível editar um disparo que já foi enviado");
   });
 });

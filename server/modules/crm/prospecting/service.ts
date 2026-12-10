@@ -10,6 +10,7 @@ import {
   interpolateOutreachTemplate,
   isWithinBusinessWindow,
   makeBrasiliaDate,
+  parseWindowMinutes,
   resolveConnectedEvolutionInstance,
   toMysqlTimestamp,
 } from "./prospecting-queue-worker";
@@ -30,6 +31,7 @@ import type {
   ProspectedPlaceView,
   SavedProspectingSearchDetail,
   SavedProspectingSearchSummary,
+  UpdateQueueItemInput,
   ValidateWhatsappInput,
   WebsiteFilter,
 } from "./contracts";
@@ -2593,6 +2595,131 @@ export async function cancelProspectingQueueItem(
   )) as [{ affectedRows?: number }, unknown];
 
   return { cancelled: Number(result?.affectedRows ?? 0) > 0 };
+}
+
+function formatMinutesAsHhmm(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, totalMinutes));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+export async function updateProspectingQueueItem(
+  clientId: string,
+  input: UpdateQueueItemInput
+): Promise<{
+  id: string;
+  scheduledFor: string;
+  messageText: string;
+  windowStart: string;
+  windowEnd: string;
+  status: string;
+}> {
+  const tenantId = assertValidProspectingTenantId(clientId);
+  const parsedDate = new Date(input.scheduledFor);
+  if (Number.isNaN(parsedDate.getTime())) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Data/hora de agendamento inválida.",
+    });
+  }
+
+  const trimmedMessage =
+    input.message !== undefined ? input.message.trim() : undefined;
+  if (trimmedMessage !== undefined && trimmedMessage.length === 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "A mensagem de abordagem não pode ficar vazia.",
+    });
+  }
+
+  const pool = getPool();
+  const [rows] = (await pool.execute(
+    `SELECT id, status, message_text AS messageText,
+            window_start AS windowStart, window_end AS windowEnd
+     FROM megadesk_crm_prospecting_queue
+     WHERE client_id = ? AND id = ?
+     LIMIT 1`,
+    [tenantId, input.id]
+  )) as [
+    Array<{
+      id: string;
+      status: string;
+      messageText: string | null;
+      windowStart: string | null;
+      windowEnd: string | null;
+    }>,
+    unknown,
+  ];
+
+  const existing = rows?.[0];
+  if (!existing) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Item da fila não encontrado.",
+    });
+  }
+
+  const editableStatuses = new Set(["pending", "scheduled", "queued"]);
+  if (!editableStatuses.has(String(existing.status || "").toLowerCase())) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Não é possível editar um disparo que já foi enviado, está em processamento ou foi cancelado.",
+    });
+  }
+
+  const scheduledForMysql = toMysqlTimestamp(parsedDate);
+  const nextMessage = trimmedMessage ?? String(existing.messageText || "");
+
+  // Se o operador agendou explicitamente fora da janela atual do item, amplia a janela desse item
+  // para que o worker não adie novamente para o próximo dia útil.
+  const currentStartStr = existing.windowStart || "08:30";
+  const currentEndStr = existing.windowEnd || "18:30";
+  const startMin = parseWindowMinutes(currentStartStr, 8 * 60 + 30);
+  const endMin = parseWindowMinutes(currentEndStr, 18 * 60 + 30);
+  const brParts = getBrasiliaParts(parsedDate);
+  const chosenMin = brParts.hour * 60 + brParts.minute;
+  const nextWindowStart =
+    chosenMin < startMin ? formatMinutesAsHhmm(chosenMin) : currentStartStr;
+  const nextWindowEnd =
+    chosenMin > endMin
+      ? formatMinutesAsHhmm(Math.min(23 * 60 + 59, chosenMin + 30))
+      : currentEndStr;
+
+  const [updateResult] = (await pool.execute(
+    `UPDATE megadesk_crm_prospecting_queue
+     SET scheduled_for = ?,
+         message_text = ?,
+         window_start = ?,
+         window_end = ?,
+         error_message = NULL
+     WHERE client_id = ? AND id = ? AND status IN ('pending', 'scheduled', 'queued')`,
+    [
+      scheduledForMysql,
+      nextMessage,
+      nextWindowStart,
+      nextWindowEnd,
+      tenantId,
+      input.id,
+    ]
+  )) as [{ affectedRows?: number }, unknown];
+
+  if (Number(updateResult?.affectedRows ?? 0) === 0) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "Este disparo não está mais disponível para edição.",
+    });
+  }
+
+  return {
+    id: existing.id,
+    scheduledFor: scheduledForMysql,
+    messageText: nextMessage,
+    windowStart: nextWindowStart,
+    windowEnd: nextWindowEnd,
+    status: existing.status,
+  };
 }
 
 export async function retryFailedProspectingQueueItem(

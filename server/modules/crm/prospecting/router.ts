@@ -12,6 +12,7 @@ import {
   prospectingSearchInputSchema,
   queueItemIdInputSchema,
   suggestSynonymsInputSchema,
+  updateQueueItemInputSchema,
   validateWhatsappInputSchema,
 } from "./contracts";
 import * as service from "./service";
@@ -117,6 +118,13 @@ export const prospectingRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
       return service.cancelProspectingQueueItem(tenantId, input.queueId);
+    }),
+
+  updateQueueItem: megadeskProcedure
+    .input(updateQueueItemInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.updateProspectingQueueItem(tenantId, input);
     }),
 
   cancelPendingQueue: megadeskProcedure.mutation(async ({ ctx }) => {

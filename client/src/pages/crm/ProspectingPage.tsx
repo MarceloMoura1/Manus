@@ -23,6 +23,7 @@ import {
   MapPin,
   MessageSquare,
   PauseCircle,
+  Pencil,
   Phone,
   Plus,
   RotateCcw,
@@ -45,6 +46,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -74,6 +76,23 @@ function formatConversationHistoryDate(iso?: string | null): string {
     month: "2-digit",
     year: "numeric",
   });
+}
+
+function toDatetimeLocalValue(raw?: string | Date | null): string {
+  if (!raw) return "";
+  const date =
+    raw instanceof Date
+      ? raw
+      : new Date(
+          typeof raw === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw.trim())
+            ? `${raw.trim().replace(" ", "T")}Z`
+            : raw
+        );
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+    date.getHours()
+  )}:${pad(date.getMinutes())}`;
 }
 
 const BRAZILIAN_STATES = [
@@ -127,6 +146,9 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [queuePage, setQueuePage] = useState(1);
   const [queuePageSize, setQueuePageSize] = useState<15 | 25 | 50>(25);
   const [previewQueueItem, setPreviewQueueItem] = useState<ProspectingQueueItemView | null>(null);
+  const [editingQueueItem, setEditingQueueItem] = useState<ProspectingQueueItemView | null>(null);
+  const [editScheduledFor, setEditScheduledFor] = useState("");
+  const [editMessageText, setEditMessageText] = useState("");
   const [outreachModalOpen, setOutreachModalOpen] = useState(false);
   const [directOutreachLeads, setDirectOutreachLeads] = useState<OutreachLeadCandidate[] | null>(null);
   const [preparingPlaceId, setPreparingPlaceId] = useState<string | null>(null);
@@ -450,6 +472,52 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       toast.error(err.message || "Erro ao cancelar disparo.");
     },
   });
+
+  const updateQueueItemMutation = trpc.crm.prospecting.updateQueueItem.useMutation({
+    onSuccess: () => {
+      invalidateQueueQueries();
+      setEditingQueueItem(null);
+      toast.success("Agendamento e mensagem atualizados com sucesso.");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Erro ao atualizar item da fila.");
+    },
+  });
+
+  const handleOpenEditQueueItem = (item: ProspectingQueueItemView) => {
+    setEditingQueueItem(item);
+    setEditScheduledFor(toDatetimeLocalValue(item.scheduledFor));
+    setEditMessageText(item.messageText || "");
+  };
+
+  const handlePullQueueItemToNow = () => {
+    const inTwoMinutes = new Date(Date.now() + 2 * 60 * 1000);
+    setEditScheduledFor(toDatetimeLocalValue(inTwoMinutes));
+  };
+
+  const handleSaveEditQueueItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingQueueItem) return;
+    if (!editScheduledFor) {
+      toast.error("Informe a data e hora do disparo.");
+      return;
+    }
+    const parsed = new Date(editScheduledFor);
+    if (Number.isNaN(parsed.getTime())) {
+      toast.error("Data e hora inválidas.");
+      return;
+    }
+    const trimmedMsg = editMessageText.trim();
+    if (!trimmedMsg) {
+      toast.error("A mensagem de abordagem não pode ficar vazia.");
+      return;
+    }
+    updateQueueItemMutation.mutate({
+      id: editingQueueItem.id,
+      scheduledFor: parsed.toISOString(),
+      message: trimmedMsg,
+    });
+  };
 
   const retryFailedItemMutation = trpc.crm.prospecting.retryFailedQueueItem.useMutation({
     onSuccess: () => {
@@ -1425,17 +1493,31 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                               <td className="px-4 py-3 align-middle text-right whitespace-nowrap">
                                 <div className="inline-flex items-center justify-end gap-1.5">
                                   {item.effectiveStatus === "pending" && (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={cancelQueueItemMutation.isPending}
-                                      onClick={() => cancelQueueItemMutation.mutate({ queueId: item.id })}
-                                      className="h-7 gap-1 border-amber-200 px-2 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-400 dark:hover:bg-amber-950/50"
-                                    >
-                                      <Ban className="h-3 w-3" />
-                                      Cancelar
-                                    </Button>
+                                    <>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        title="Editar agendamento e mensagem"
+                                        disabled={updateQueueItemMutation.isPending}
+                                        onClick={() => handleOpenEditQueueItem(item)}
+                                        className="h-7 gap-1 border-blue-200 px-2 text-[11px] font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:text-blue-300 dark:hover:bg-blue-950/50"
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                        Editar
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={cancelQueueItemMutation.isPending}
+                                        onClick={() => cancelQueueItemMutation.mutate({ queueId: item.id })}
+                                        className="h-7 gap-1 border-amber-200 px-2 text-[11px] font-semibold text-amber-700 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-400 dark:hover:bg-amber-950/50"
+                                      >
+                                        <Ban className="h-3 w-3" />
+                                        Cancelar
+                                      </Button>
+                                    </>
                                   )}
 
                                   {(item.effectiveStatus === "sent" ||
@@ -1599,6 +1681,108 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3.5 text-xs whitespace-pre-wrap text-slate-800 dark:text-slate-200">
                     {previewQueueItem?.messageText}
                   </div>
+                </DialogContent>
+              </Dialog>
+
+              {/* Modal de edição de agendamento e mensagem do item pendente da fila */}
+              <Dialog
+                open={Boolean(editingQueueItem)}
+                onOpenChange={(open) => {
+                  if (!open && !updateQueueItemMutation.isPending) {
+                    setEditingQueueItem(null);
+                  }
+                }}
+              >
+                <DialogContent className="sm:max-w-xl bg-white dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100">
+                  <form onSubmit={handleSaveEditQueueItem} className="space-y-4">
+                    <DialogHeader>
+                      <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-400">
+                          <Pencil className="h-4 w-4" />
+                        </span>
+                        Editar Disparo Agendado
+                      </DialogTitle>
+                      <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+                        {editingQueueItem?.companyName}
+                        {editingQueueItem?.phone
+                          ? ` • ${formatBrPhone(editingQueueItem.phone)}`
+                          : ""}
+                      </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="space-y-3.5">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="queue-edit-scheduled-for"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          Data e Hora do Disparo
+                        </label>
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                          <input
+                            id="queue-edit-scheduled-for"
+                            type="datetime-local"
+                            value={editScheduledFor}
+                            onChange={(e) => setEditScheduledFor(e.target.value)}
+                            required
+                            className="h-9 flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-medium text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={handlePullQueueItemToNow}
+                            className="h-9 shrink-0 gap-1.5 rounded-xl border-emerald-300 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/40 px-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            Puxar para agora (próximos 2 min)
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="queue-edit-message"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          Mensagem de Abordagem
+                        </label>
+                        <textarea
+                          id="queue-edit-message"
+                          rows={6}
+                          value={editMessageText}
+                          onChange={(e) => setEditMessageText(e.target.value)}
+                          placeholder="Digite a mensagem que será enviada para esta empresa..."
+                          required
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-xs leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                        />
+                      </div>
+                    </div>
+
+                    <DialogFooter className="gap-2 sm:gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={updateQueueItemMutation.isPending}
+                        onClick={() => setEditingQueueItem(null)}
+                        className="rounded-xl border-slate-200 dark:border-slate-700 text-xs"
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        type="submit"
+                        disabled={updateQueueItemMutation.isPending}
+                        className="gap-1.5 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-500"
+                      >
+                        {updateQueueItemMutation.isPending ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" />
+                        )}
+                        Salvar alterações
+                      </Button>
+                    </DialogFooter>
+                  </form>
                 </DialogContent>
               </Dialog>
             </div>

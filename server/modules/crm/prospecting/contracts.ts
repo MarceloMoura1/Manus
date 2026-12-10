@@ -238,6 +238,14 @@ export const queueItemIdInputSchema = z.object({
   queueId: z.string().trim().min(1).max(80),
 });
 
+export const updateQueueItemInputSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  scheduledFor: z.string().trim().min(1).max(64),
+  message: z.string().trim().min(1, "A mensagem não pode ficar vazia.").max(4000).optional(),
+});
+
+export type UpdateQueueItemInput = z.infer<typeof updateQueueItemInputSchema>;
+
 export const clearFinishedQueueInputSchema = z.object({
   scope: z.enum(["failed_and_cancelled", "all_finished"]),
 });
