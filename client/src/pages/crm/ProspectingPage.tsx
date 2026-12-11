@@ -1,7 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { useQueryClient } from "@tanstack/react-query";
 import { getActiveTenantClientId } from "@/lib/tenant-session";
+import {
+  fetchCitiesByUf,
+  filterCitiesByQuery,
+  getCachedOrFallbackCitiesByUf,
+  resolveCityForStateChange,
+} from "@/lib/brazil-cities";
 import { useCrmLiveSync } from "@/hooks/useCrmLiveSync";
 import { toast } from "sonner";
 import type { CrmWhatsAppIntent } from "../../../../shared/crm";
@@ -11,6 +17,7 @@ import {
   Bot,
   Building2,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -284,6 +291,10 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [synonymSource, setSynonymSource] = useState<"dictionary" | "ai" | null>(null);
   const [stateUf, setStateUf] = useState("PR");
   const [city, setCity] = useState("Curitiba");
+  const [ufCities, setUfCities] = useState<string[]>(() => getCachedOrFallbackCitiesByUf("PR"));
+  const [loadingCities, setLoadingCities] = useState(false);
+  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
+  const cityDropdownRef = useRef<HTMLDivElement>(null);
   const [limit, setLimit] = useState<number>(40);
   const [maxCreditsPerSearch, setMaxCreditsPerSearch] = useState<number>(15);
   const [websiteFilter, setWebsiteFilter] = useState<WebsiteFilter>("all");
@@ -751,6 +762,65 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       niche: base,
       city: city.trim() || undefined,
     });
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!stateUf) {
+      setUfCities([]);
+      setLoadingCities(false);
+      return;
+    }
+
+    const immediate = getCachedOrFallbackCitiesByUf(stateUf);
+    setUfCities(immediate);
+    setLoadingCities(true);
+
+    void fetchCitiesByUf(stateUf)
+      .then((loaded) => {
+        if (!cancelled) {
+          setUfCities(loaded);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingCities(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [stateUf]);
+
+  useEffect(() => {
+    if (!cityDropdownOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        cityDropdownRef.current &&
+        !cityDropdownRef.current.contains(event.target as Node)
+      ) {
+        setCityDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [cityDropdownOpen]);
+
+  const filteredUfCities = useMemo(
+    () => filterCitiesByQuery(ufCities, city, 80),
+    [ufCities, city]
+  );
+
+  const handleStateUfChange = (nextUf: string) => {
+    setStateUf(nextUf);
+    setCityDropdownOpen(false);
+    if (!nextUf) {
+      return;
+    }
+    const nextFallbackCities = getCachedOrFallbackCitiesByUf(nextUf);
+    const matched = resolveCityForStateChange(city, nextFallbackCities);
+    setCity(matched);
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -1938,12 +2008,16 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
         {/* Grid de filtros regionais e critérios */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div className="space-y-1.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+            <label
+              htmlFor="prospecting-state-select"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300"
+            >
               Estado (UF)
             </label>
             <select
+              id="prospecting-state-select"
               value={stateUf}
-              onChange={(e) => setStateUf(e.target.value)}
+              onChange={(e) => handleStateUfChange(e.target.value)}
               className={inputClass}
             >
               {BRAZILIAN_STATES.map((st) => (
@@ -1954,17 +2028,125 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
             </select>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+          <div className="space-y-1.5 relative" ref={cityDropdownRef}>
+            <label
+              htmlFor="prospecting-city-combobox"
+              className="block text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300"
+            >
               Cidade
             </label>
-            <input
-              type="text"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              placeholder="Ex.: Curitiba"
-              className={inputClass}
-            />
+            <div className="relative">
+              <input
+                id="prospecting-city-combobox"
+                type="text"
+                role="combobox"
+                aria-expanded={cityDropdownOpen}
+                aria-autocomplete="list"
+                aria-controls="prospecting-city-listbox"
+                value={city}
+                onFocus={() => setCityDropdownOpen(true)}
+                onChange={(e) => {
+                  setCity(e.target.value);
+                  setCityDropdownOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setCityDropdownOpen(false);
+                  } else if (e.key === "ArrowDown" && !cityDropdownOpen) {
+                    setCityDropdownOpen(true);
+                  }
+                }}
+                placeholder={
+                  stateUf
+                    ? `Filtrar ou digitar cidade (${stateUf})...`
+                    : "Digite o nome da cidade..."
+                }
+                autoComplete="off"
+                className={`${inputClass} pr-14`}
+              />
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {loadingCities && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+                )}
+                {city && (
+                  <button
+                    type="button"
+                    aria-label="Limpar cidade"
+                    onClick={() => {
+                      setCity("");
+                      setCityDropdownOpen(true);
+                    }}
+                    className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Abrir lista de cidades"
+                  onClick={() => setCityDropdownOpen((prev) => !prev)}
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${
+                      cityDropdownOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {cityDropdownOpen && (
+              <div
+                id="prospecting-city-listbox"
+                role="listbox"
+                aria-label="Cidades disponíveis"
+                className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] shadow-xl"
+              >
+                {!stateUf ? (
+                  <div className="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+                    Selecione um Estado (UF) para listar os municípios ou digite a cidade livremente.
+                  </div>
+                ) : filteredUfCities.length === 0 ? (
+                  <div className="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+                    Nenhuma cidade encontrada para &quot;{city}&quot; em {stateUf}. Você pode manter o texto digitado.
+                  </div>
+                ) : (
+                  <>
+                    <div className="sticky top-0 border-b border-slate-100 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-900/95 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Municípios de {stateUf} ({ufCities.length})
+                    </div>
+                    {filteredUfCities.map((cityName) => {
+                      const isCurrent =
+                        cityName.toLowerCase() === city.trim().toLowerCase();
+                      return (
+                        <button
+                          key={cityName}
+                          type="button"
+                          role="option"
+                          aria-selected={isCurrent}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setCity(cityName);
+                            setCityDropdownOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition cursor-pointer ${
+                            isCurrent
+                              ? "bg-blue-50 dark:bg-blue-950/60 font-semibold text-blue-700 dark:text-blue-300"
+                              : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                          }`}
+                        >
+                          <span className="truncate">{cityName}</span>
+                          {isCurrent && (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">
