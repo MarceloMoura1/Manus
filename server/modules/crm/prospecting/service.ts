@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { getPool } from "../../../db";
 import { evoCheckWhatsappNumbers } from "../../../evolution/client";
-import { contactPhoneStorageDigitsVariants } from "../../../../shared/contact-phone";
+import {
+  contactPhoneStorageDigitsVariants,
+  formatContactPhone,
+  normalizeContactPhone,
+  sameContactPhone,
+} from "../../../../shared/contact-phone";
 import * as leadsRepo from "../leads/repository";
 import {
   computeStaggeredScheduleDates,
@@ -1071,8 +1076,56 @@ interface ExistingTenantLeadRef {
   companyName: string;
   phone: string;
   whatsapp: string;
+  secondaryPhone?: string | null;
   city: string;
   tags: string;
+}
+
+function extractSecondaryPhoneFromContacts(
+  contactsJson: unknown,
+  primaryPhone?: string | null
+): string | null {
+  if (!contactsJson) return null;
+  try {
+    const parsed =
+      typeof contactsJson === "string" ? JSON.parse(contactsJson) : contactsJson;
+    if (!Array.isArray(parsed)) return null;
+    for (const contact of parsed) {
+      const raw = contact?.whatsapp || contact?.phone;
+      if (!raw) continue;
+      const norm = normalizeContactPhone(String(raw));
+      if (norm.status !== "valid" || !norm.value) continue;
+      if (primaryPhone && sameContactPhone(primaryPhone, norm.value)) continue;
+      return norm.value;
+    }
+  } catch {
+    // ignore invalid json
+  }
+  return null;
+}
+
+function buildSecondaryContactEntry(
+  rawSecondaryPhone: string | null | undefined,
+  primaryPhone?: string | null
+): {
+  name: string;
+  role: string;
+  phone: string;
+  whatsapp: string;
+  email: string;
+  description: string;
+} | null {
+  const norm = normalizeContactPhone(rawSecondaryPhone);
+  if (norm.status !== "valid" || !norm.value) return null;
+  if (primaryPhone && sameContactPhone(primaryPhone, norm.value)) return null;
+  return {
+    name: "Telefone Secundário",
+    role: "Contato secundário",
+    phone: norm.value,
+    whatsapp: norm.value,
+    email: "",
+    description: "Segundo telefone cadastrado na conta",
+  };
 }
 
 async function loadExistingTenantLeadIndex(clientId: string): Promise<{
@@ -1098,11 +1151,16 @@ async function loadExistingTenantLeadIndex(clientId: string): Promise<{
   };
 
   for (const row of rows || []) {
+    const primaryPhone = String(row.phone || "");
     const ref: ExistingTenantLeadRef = {
       crmClientId: String(row.crm_client_id || ""),
       companyName: String(row.company_name || ""),
-      phone: String(row.phone || ""),
+      phone: primaryPhone,
       whatsapp: String(row.whatsapp || ""),
+      secondaryPhone: extractSecondaryPhoneFromContacts(
+        row.contacts_json,
+        primaryPhone || String(row.whatsapp || "")
+      ),
       city: String(row.city || ""),
       tags: String(row.tags || ""),
     };
@@ -1428,29 +1486,62 @@ export async function getSavedProspectingSearch(
   if (!row) return null;
 
   const rawItems = parseJsonSafe<ProspectedPlaceView[]>(row.results_json, []);
-  const [leadIndex, queueIndex, conversationHistoryIndex] = await Promise.all([
+  const [leadIndex, queueIndex] = await Promise.all([
     loadExistingTenantLeadIndex(clientId),
     loadQueuedStatusIndex(clientId),
-    loadConversationHistoryIndex(
-      clientId,
-      rawItems.map((item) => item.phone)
-    ),
   ]);
 
-  const items: ProspectedPlaceView[] = rawItems.map((item) => {
+  const allPhonesForHistory: Array<string | null | undefined> = [];
+  for (const item of rawItems) {
+    allPhonesForHistory.push(item.phone, item.secondaryPhone);
     const suffix8 = item.phone ? item.phone.replace(/\D/g, "").slice(-8) : "";
     const normName = normalizeDedupText(item.name);
     const matchedLead =
       (suffix8 ? leadIndex.bySuffix8.get(suffix8) : undefined) ??
       (normName ? leadIndex.byNormName.get(normName) : undefined);
+    if (matchedLead?.secondaryPhone) {
+      allPhonesForHistory.push(matchedLead.secondaryPhone);
+    }
+  }
+  const conversationHistoryIndex = await loadConversationHistoryIndex(
+    clientId,
+    allPhonesForHistory
+  );
+
+  const items: ProspectedPlaceView[] = rawItems.map((item) => {
+    const suffix8 = item.phone ? item.phone.replace(/\D/g, "").slice(-8) : "";
+    const secDigits = item.secondaryPhone ? item.secondaryPhone.replace(/\D/g, "") : "";
+    const secSuffix8 = secDigits.length >= 8 ? secDigits.slice(-8) : "";
+    const normName = normalizeDedupText(item.name);
+    const matchedLead =
+      (suffix8 ? leadIndex.bySuffix8.get(suffix8) : undefined) ??
+      (secSuffix8 ? leadIndex.bySuffix8.get(secSuffix8) : undefined) ??
+      (normName ? leadIndex.byNormName.get(normName) : undefined);
+
+    const resolvedSecondaryPhone =
+      item.secondaryPhone || matchedLead?.secondaryPhone || null;
+    const resolvedSecSuffix8 = resolvedSecondaryPhone
+      ? resolvedSecondaryPhone.replace(/\D/g, "").slice(-8)
+      : "";
 
     const queuedStatus =
       (matchedLead?.crmClientId ? queueIndex.byLeadId.get(matchedLead.crmClientId) : undefined) ??
       (suffix8 ? queueIndex.bySuffix8.get(suffix8) : undefined) ??
+      (resolvedSecSuffix8 ? queueIndex.bySuffix8.get(resolvedSecSuffix8) : undefined) ??
       null;
 
     const alreadyImported = Boolean(matchedLead);
-    const history = resolveConversationHistory(conversationHistoryIndex, item.phone);
+    const primaryHistory = resolveConversationHistory(conversationHistoryIndex, item.phone);
+    const secondaryHistory = resolveConversationHistory(
+      conversationHistoryIndex,
+      resolvedSecondaryPhone
+    );
+    const hasConversationHistory =
+      primaryHistory.hasConversationHistory || secondaryHistory.hasConversationHistory;
+    const lastConversationAt = pickLatestIso(
+      primaryHistory.lastConversationAt,
+      secondaryHistory.lastConversationAt
+    );
     const tagsLower = String(matchedLead?.tags || "").toLowerCase();
     const persistedWaStatus =
       item.whatsappStatus ??
@@ -1462,13 +1553,17 @@ export async function getSavedProspectingSearch(
 
     return {
       ...item,
+      secondaryPhone: resolvedSecondaryPhone,
+      secondaryFormattedPhone: resolvedSecondaryPhone
+        ? formatContactPhone(resolvedSecondaryPhone)
+        : null,
       alreadyInCrm: alreadyImported,
       alreadyImported,
       existingLeadId: matchedLead?.crmClientId ?? null,
       alreadyQueued: Boolean(queuedStatus),
       queuedStatus,
-      hasConversationHistory: history.hasConversationHistory,
-      lastConversationAt: history.lastConversationAt,
+      hasConversationHistory,
+      lastConversationAt,
       whatsappStatus: persistedWaStatus,
       leadScore: typeof item.leadScore === "number" ? item.leadScore : calculateLeadScore(item),
       matchedTerm: item.matchedTerm || String(row.niche || "").split(",")[0]?.trim() || "",
@@ -1695,6 +1790,7 @@ export async function prepareDirectOutreachFromPlaces(
     companyName: string;
     phone: string;
     whatsapp: string;
+    secondaryPhone?: string | null;
     city: string;
     tags: string;
     hasConversationHistory?: boolean;
@@ -1713,6 +1809,7 @@ export async function prepareDirectOutreachFromPlaces(
     companyName: string;
     phone: string;
     whatsapp: string;
+    secondaryPhone?: string | null;
     city: string;
     tags: string;
   }> = [];
@@ -1722,6 +1819,13 @@ export async function prepareDirectOutreachFromPlaces(
 
   for (const item of input.items) {
     const phoneInfo = normalizeBrazilianPhone(item.phone);
+    const secondaryContact = buildSecondaryContactEntry(
+      item.secondaryPhone,
+      phoneInfo.normalized
+    );
+    const secondarySuffix8 = secondaryContact
+      ? secondaryContact.phone.replace(/\D/g, "").slice(-8)
+      : "";
     const normName = normalizeDedupText(item.name);
     const resolvedLocation = extractCityAndStateFromAddress(
       item.address,
@@ -1730,6 +1834,7 @@ export async function prepareDirectOutreachFromPlaces(
     );
     const existing =
       (phoneInfo.suffix8 ? leadIndex.bySuffix8.get(phoneInfo.suffix8) : undefined) ??
+      (secondarySuffix8 ? leadIndex.bySuffix8.get(secondarySuffix8) : undefined) ??
       (normName ? leadIndex.byNormName.get(normName) : undefined);
 
     if (existing && existing.crmClientId) {
@@ -1744,6 +1849,37 @@ export async function prepareDirectOutreachFromPlaces(
           )
           .catch(() => {});
       }
+      // Se um segundo telefone foi informado e ainda não estava na conta, vincula em contacts_json sem duplicar
+      if (
+        secondaryContact &&
+        (!existing.secondaryPhone ||
+          !sameContactPhone(existing.secondaryPhone, secondaryContact.phone))
+      ) {
+        await leadsRepo
+          .createLead(
+            clientId,
+            {
+              companyName: existing.companyName || item.name.trim(),
+              customerType: "company",
+              responsibleName: "",
+              cpfCnpj: "",
+              phone: existing.phone || phoneInfo.normalized,
+              whatsapp: existing.whatsapp || phoneInfo.normalized,
+              email: "",
+              origin: "prospeccao_google",
+              internalResponsible: "",
+              tags: "",
+              observations: "",
+              address: "",
+              city: existing.city || resolvedLocation.city,
+              state: resolvedLocation.state,
+              contacts: [secondaryContact],
+            },
+            actor
+          )
+          .catch(() => {});
+        existing.secondaryPhone = secondaryContact.phone;
+      }
       if (!seenLeadIds.has(existing.crmClientId)) {
         seenLeadIds.add(existing.crmClientId);
         reusedCount++;
@@ -1752,6 +1888,7 @@ export async function prepareDirectOutreachFromPlaces(
           companyName: existing.companyName || item.name.trim(),
           phone: existing.phone || phoneInfo.normalized,
           whatsapp: existing.whatsapp || phoneInfo.normalized,
+          secondaryPhone: existing.secondaryPhone ?? secondaryContact?.phone ?? null,
           city: existing.city || resolvedLocation.city,
           tags: existing.tags || `origem:prospeccao_google, ${nicheTag}`,
         });
@@ -1788,7 +1925,7 @@ export async function prepareDirectOutreachFromPlaces(
         address: item.address?.trim() || "",
         city: resolvedLocation.city,
         state: resolvedLocation.state,
-        contacts: [],
+        contacts: secondaryContact ? [secondaryContact] : [],
       },
       actor
     );
@@ -1804,10 +1941,12 @@ export async function prepareDirectOutreachFromPlaces(
         companyName: item.name.trim(),
         phone: phoneInfo.normalized,
         whatsapp: phoneInfo.normalized,
+        secondaryPhone: secondaryContact?.phone ?? null,
         city: resolvedLocation.city,
         tags,
       };
       if (phoneInfo.suffix8) leadIndex.bySuffix8.set(phoneInfo.suffix8, ref);
+      if (secondarySuffix8) leadIndex.bySuffix8.set(secondarySuffix8, ref);
       if (normName) leadIndex.byNormName.set(normName, ref);
       preparedLeads.push(ref);
     }
@@ -1851,18 +1990,26 @@ export async function prepareDirectOutreachFromPlaces(
 
   const conversationHistoryIndex = await loadConversationHistoryIndex(
     clientId,
-    preparedLeads.map((l) => l.whatsapp || l.phone)
+    preparedLeads.flatMap((l) => [l.whatsapp || l.phone, l.secondaryPhone])
   );
 
   const enrichedLeads = preparedLeads.map((lead) => {
-    const history = resolveConversationHistory(
+    const primaryHistory = resolveConversationHistory(
       conversationHistoryIndex,
       lead.whatsapp || lead.phone
     );
+    const secondaryHistory = resolveConversationHistory(
+      conversationHistoryIndex,
+      lead.secondaryPhone
+    );
     return {
       ...lead,
-      hasConversationHistory: history.hasConversationHistory,
-      lastConversationAt: history.lastConversationAt,
+      hasConversationHistory:
+        primaryHistory.hasConversationHistory || secondaryHistory.hasConversationHistory,
+      lastConversationAt: pickLatestIso(
+        primaryHistory.lastConversationAt,
+        secondaryHistory.lastConversationAt
+      ),
     };
   });
 
@@ -1889,13 +2036,23 @@ export async function importProspectedLeads(
 
   for (const item of input.items) {
     const phoneInfo = normalizeBrazilianPhone(item.phone);
+    const secondaryContact = buildSecondaryContactEntry(
+      item.secondaryPhone,
+      phoneInfo.normalized
+    );
+    const secondarySuffix8 = secondaryContact
+      ? secondaryContact.phone.replace(/\D/g, "").slice(-8)
+      : "";
     const resolvedLocation = extractCityAndStateFromAddress(
       item.address,
       item.city || input.city,
       item.state || input.state
     );
 
-    if (phoneInfo.suffix8 && existingSuffixes.has(phoneInfo.suffix8)) {
+    if (
+      (phoneInfo.suffix8 && existingSuffixes.has(phoneInfo.suffix8)) ||
+      (secondarySuffix8 && existingSuffixes.has(secondarySuffix8))
+    ) {
       skippedDuplicatesCount++;
       continue;
     }
@@ -1928,7 +2085,7 @@ export async function importProspectedLeads(
         address: item.address?.trim() || "",
         city: resolvedLocation.city,
         state: resolvedLocation.state,
-        contacts: [],
+        contacts: secondaryContact ? [secondaryContact] : [],
       },
       actor
     );
@@ -2120,8 +2277,26 @@ export async function enqueueOutreachCampaign(
     });
   }
 
-  // Leads que ainda não foram validados como ativo/inativo passam por validação automática
+  const selectedPhonesMap = input.selectedPhonesByLeadId ?? {};
+  const resolveTargetPhoneForLead = (lead: {
+    crmClientId: string;
+    whatsapp: string;
+    phone: string | null;
+  }): { raw: string; isOverride: boolean } => {
+    const override = selectedPhonesMap[lead.crmClientId]?.trim();
+    if (override) {
+      const norm = normalizeContactPhone(override);
+      if (norm.status === "valid" && norm.value) {
+        return { raw: norm.value, isOverride: true };
+      }
+    }
+    return { raw: lead.whatsapp || lead.phone || "", isOverride: false };
+  };
+
+  // Leads que ainda não foram validados como ativo/inativo (ou que tiveram segundo telefone selecionado) passam por validação automática
   const leadsNeedingValidation = leadRows.filter((l) => {
+    const target = resolveTargetPhoneForLead(l);
+    if (target.isOverride) return true;
     const t = String(l.tags || "").toLowerCase();
     return !t.includes("whatsapp:ativo") && !t.includes("whatsapp:inativo");
   });
@@ -2129,13 +2304,14 @@ export async function enqueueOutreachCampaign(
   const autoValidatedMap = new Map<string, { hasWhatsapp: boolean; canonicalPhone: string }>();
   if (leadsNeedingValidation.length > 0) {
     const phonesToValidate = leadsNeedingValidation
-      .map((l) => normalizeBrazilianPhone(l.whatsapp || l.phone).normalized)
+      .map((l) => normalizeBrazilianPhone(resolveTargetPhoneForLead(l).raw).normalized)
       .filter((p) => p.length >= 10);
 
     if (phonesToValidate.length > 0) {
       const checkMap = await evoCheckWhatsappNumbers(instanceName, phonesToValidate);
       for (const lead of leadsNeedingValidation) {
-        const info = normalizeBrazilianPhone(lead.whatsapp || lead.phone);
+        const target = resolveTargetPhoneForLead(lead);
+        const info = normalizeBrazilianPhone(target.raw);
         const checked = info.normalized ? checkMap[info.normalized] : undefined;
         const hasWa = Boolean(checked?.hasWhatsapp);
         const canonical = checked?.canonicalPhone || info.normalized;
@@ -2143,13 +2319,15 @@ export async function enqueueOutreachCampaign(
           hasWhatsapp: hasWa,
           canonicalPhone: canonical,
         });
-        const nextTags = mergeWhatsappStatusTag(lead.tags, hasWa);
-        await pool.execute(
-          `UPDATE megadesk_crm_clients
-           SET tags = ?, whatsapp = ?, updated_at = NOW()
-           WHERE client_id = ? AND crm_client_id = ?`,
-          [nextTags, hasWa ? canonical : lead.whatsapp, clientId, lead.crmClientId]
-        );
+        if (!target.isOverride) {
+          const nextTags = mergeWhatsappStatusTag(lead.tags, hasWa);
+          await pool.execute(
+            `UPDATE megadesk_crm_clients
+             SET tags = ?, whatsapp = ?, updated_at = NOW()
+             WHERE client_id = ? AND crm_client_id = ?`,
+            [nextTags, hasWa ? canonical : lead.whatsapp, clientId, lead.crmClientId]
+          );
+        }
       }
     }
   }
@@ -2179,16 +2357,19 @@ export async function enqueueOutreachCampaign(
   let skippedCount = 0;
 
   for (const lead of leadRows) {
+    const target = resolveTargetPhoneForLead(lead);
     const tagsLower = String(lead.tags || "").toLowerCase();
     const autoCheck = autoValidatedMap.get(lead.crmClientId);
-    const hasWhatsapp = tagsLower.includes("whatsapp:ativo")
-      ? true
-      : tagsLower.includes("whatsapp:inativo")
-        ? false
-        : Boolean(autoCheck?.hasWhatsapp);
+    const hasWhatsapp = target.isOverride
+      ? Boolean(autoCheck?.hasWhatsapp)
+      : tagsLower.includes("whatsapp:ativo")
+        ? true
+        : tagsLower.includes("whatsapp:inativo")
+          ? false
+          : Boolean(autoCheck?.hasWhatsapp);
 
     const phoneInfo = normalizeBrazilianPhone(
-      autoCheck?.canonicalPhone || lead.whatsapp || lead.phone
+      autoCheck?.canonicalPhone || target.raw
     );
     const canonicalPhone = phoneInfo.normalized;
 

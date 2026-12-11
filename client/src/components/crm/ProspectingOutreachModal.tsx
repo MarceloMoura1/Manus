@@ -34,6 +34,7 @@ export interface OutreachLeadCandidate {
   companyName: string;
   phone?: string | null;
   whatsapp?: string | null;
+  secondaryPhone?: string | null;
   city?: string | null;
   address?: string | null;
   observations?: string | null;
@@ -273,6 +274,7 @@ export function ProspectingOutreachModal({
   const [selectedPreviewId, setSelectedPreviewId] = useState<string | null>(null);
   const [editingLeadId, setEditingLeadId] = useState<string | null>(null);
   const [customMessagesByLeadId, setCustomMessagesByLeadId] = useState<Record<string, string>>({});
+  const [selectedPhonesByLeadId, setSelectedPhonesByLeadId] = useState<Record<string, string>>({});
   const [localStatusByLead, setLocalStatusByLead] = useState<
     Record<string, "active" | "inactive">
   >({});
@@ -282,6 +284,7 @@ export function ProspectingOutreachModal({
     if (open) {
       setRemovedLeadIds([]);
       setEditingLeadId(null);
+      setSelectedPhonesByLeadId({});
       setSelectedPreviewId(leads[0]?.crmClientId ?? null);
     }
   }, [open, leads]);
@@ -290,7 +293,7 @@ export function ProspectingOutreachModal({
     onSuccess: (data) => {
       const nextMap: Record<string, "active" | "inactive"> = { ...localStatusByLead };
       for (const lead of leads) {
-        const raw = lead.whatsapp || lead.phone || "";
+        const raw = selectedPhonesByLeadId[lead.crmClientId] || lead.whatsapp || lead.phone || lead.secondaryPhone || "";
         const digits = raw.replace(/\D/g, "");
         const with55 =
           (digits.length === 10 || digits.length === 11) && !digits.startsWith("55")
@@ -342,20 +345,36 @@ export function ProspectingOutreachModal({
     return leads
       .filter((l) => !removedSet.has(l.crmClientId))
       .map((lead) => {
+        const primaryPhone = String(lead.whatsapp || lead.phone || "").trim();
+        const secondaryPhone = String(lead.secondaryPhone || "").trim();
+        const primaryDigits = primaryPhone.replace(/\D/g, "");
+        const secondaryDigits = secondaryPhone.replace(/\D/g, "");
+        const hasDistinctSecondary = Boolean(
+          secondaryDigits.length >= 8 && secondaryDigits !== primaryDigits
+        );
+        const chosenPhone = selectedPhonesByLeadId[lead.crmClientId] || primaryPhone || secondaryPhone;
+        const usingSecondaryPhone = Boolean(
+          hasDistinctSecondary && selectedPhonesByLeadId[lead.crmClientId] === secondaryPhone
+        );
         const override = localStatusByLead[lead.crmClientId] as
           | "active"
           | "inactive"
           | undefined;
         const state: "active" | "inactive" | "unknown" =
-          override ?? getWhatsappTagState(lead.tags);
+          override ?? (usingSecondaryPhone ? "unknown" : getWhatsappTagState(lead.tags));
         return {
           ...lead,
+          primaryPhone,
+          secondaryPhone,
+          hasDistinctSecondary,
+          activePhone: chosenPhone,
+          usingSecondaryPhone,
           waState: state,
           nicheLabel: extractNiche(lead.tags),
           hasCustomMessage: Boolean(customMessagesByLeadId[lead.crmClientId]?.trim()),
         };
       });
-  }, [leads, removedLeadIds, localStatusByLead, customMessagesByLeadId]);
+  }, [leads, removedLeadIds, localStatusByLead, customMessagesByLeadId, selectedPhonesByLeadId]);
 
   const activeLeads = classifiedLeads.filter((l) => l.waState === "active");
   const unknownLeads = classifiedLeads.filter((l) => l.waState === "unknown");
@@ -466,7 +485,7 @@ export function ProspectingOutreachModal({
 
   const handleValidatePending = () => {
     const phones = unknownLeads
-      .map((l) => l.whatsapp || l.phone || "")
+      .map((l) => l.activePhone || "")
       .filter((p) => p.replace(/\D/g, "").length >= 8);
     if (phones.length === 0) {
       toast.info("Todos os leads da lista já possuem status de WhatsApp verificado.");
@@ -502,6 +521,14 @@ export function ProspectingOutreachModal({
       }
     }
 
+    const cleanedSelectedPhones: Record<string, string> = {};
+    for (const [leadId, chosenPhone] of Object.entries(selectedPhonesByLeadId)) {
+      const trimmed = chosenPhone.trim();
+      if (eligibleIdSet.has(leadId) && trimmed.length >= 8) {
+        cleanedSelectedPhones[leadId] = trimmed;
+      }
+    }
+
     enqueueMutation.mutate({
       leadIds: eligibleForEnqueue.map((l) => l.crmClientId),
       messageTemplate: template.trim(),
@@ -511,6 +538,7 @@ export function ProspectingOutreachModal({
       windowEnd,
       cadenceMode,
       customMessagesByLeadId: cleanedCustom,
+      selectedPhonesByLeadId: cleanedSelectedPhones,
     });
   };
 
@@ -626,8 +654,60 @@ export function ProspectingOutreachModal({
                               {lead.companyName}
                             </p>
                             <p className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                              {formatDisplayPhone(lead.whatsapp || lead.phone)}
+                              {formatDisplayPhone(lead.activePhone)}
                             </p>
+                            {lead.hasDistinctSecondary && (
+                              <div
+                                className="inline-flex items-center gap-1 pt-0.5"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedPhonesByLeadId((prev) => {
+                                      const next = { ...prev };
+                                      delete next[lead.crmClientId];
+                                      return next;
+                                    });
+                                    setLocalStatusByLead((prev) => {
+                                      const next = { ...prev };
+                                      delete next[lead.crmClientId];
+                                      return next;
+                                    });
+                                  }}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                    !lead.usingSecondaryPhone
+                                      ? "bg-blue-600 text-white"
+                                      : "bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700"
+                                  }`}
+                                  title={`Usar 1º telefone: ${formatDisplayPhone(lead.primaryPhone)}`}
+                                >
+                                  1º Tel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedPhonesByLeadId((prev) => ({
+                                      ...prev,
+                                      [lead.crmClientId]: lead.secondaryPhone,
+                                    }));
+                                    setLocalStatusByLead((prev) => {
+                                      const next = { ...prev };
+                                      delete next[lead.crmClientId];
+                                      return next;
+                                    });
+                                  }}
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                    lead.usingSecondaryPhone
+                                      ? "bg-indigo-600 text-white"
+                                      : "bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700"
+                                  }`}
+                                  title={`Usar 2º telefone: ${formatDisplayPhone(lead.secondaryPhone)}`}
+                                >
+                                  2º Tel
+                                </button>
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-1 pt-0.5">
                               {lead.waState === "active" && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/70 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">

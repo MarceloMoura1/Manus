@@ -11,6 +11,7 @@ import {
 import { useCrmLiveSync } from "@/hooks/useCrmLiveSync";
 import { toast } from "sonner";
 import type { CrmWhatsAppIntent } from "../../../../shared/crm";
+import { formatContactPhone } from "../../../../shared/contact-phone";
 import {
   AlertTriangle,
   Ban,
@@ -203,6 +204,9 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
     setAiToneAndRules("");
     setAiQualification("");
     setAiHandoffMessage("");
+    setSecondaryPhonesByPlaceId({});
+    setEditingSecondaryPlaceId(null);
+    setSecondaryPhoneDraft("");
     if (activeClientId) {
       void queryClient.invalidateQueries({ queryKey: [["crm", "prospecting"]] });
     }
@@ -311,6 +315,9 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [hasSearched, setHasSearched] = useState(false);
   const [configWarning, setConfigWarning] = useState<string | null>(null);
   const [selectedPlaceIds, setSelectedPlaceIds] = useState<string[]>([]);
+  const [secondaryPhonesByPlaceId, setSecondaryPhonesByPlaceId] = useState<Record<string, string>>({});
+  const [editingSecondaryPlaceId, setEditingSecondaryPlaceId] = useState<string | null>(null);
+  const [secondaryPhoneDraft, setSecondaryPhoneDraft] = useState("");
   const [lastImportedCount, setLastImportedCount] = useState<number>(0);
 
   const suggestSynonymsMutation = trpc.crm.prospecting.suggestSynonyms.useMutation({
@@ -354,6 +361,9 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
         setHydratedSearchId(data.searchId);
       }
       setSelectedPlaceIds([]);
+      setSecondaryPhonesByPlaceId({});
+      setEditingSecondaryPlaceId(null);
+      setSecondaryPhoneDraft("");
       setLastImportedCount(0);
       void utils.crm.prospecting.quotaStatus.invalidate();
       void utils.crm.prospecting.listSavedSearches.invalidate();
@@ -437,7 +447,14 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
     onSuccess: (data) => {
       setResults((prev) =>
         prev.map((item) => {
-          const found = item.phone ? data.results[item.phone] : undefined;
+          const secondaryRaw = (secondaryPhonesByPlaceId[item.placeId] ?? item.secondaryPhone ?? "").trim();
+          const primaryFound = item.phone ? data.results[item.phone] : undefined;
+          const secondaryFound = secondaryRaw ? data.results[secondaryRaw] : undefined;
+          const found =
+            (primaryFound?.hasWhatsapp ? primaryFound : undefined) ??
+            (secondaryFound?.hasWhatsapp ? secondaryFound : undefined) ??
+            primaryFound ??
+            secondaryFound;
           if (!found) return item;
           return {
             ...item,
@@ -695,19 +712,23 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
     return cleanFallback;
   };
 
-  const mapPlaceToPayload = (item: ProspectedPlaceView) => ({
-    placeId: item.placeId,
-    name: item.name,
-    phone: item.phone,
-    website: item.website,
-    address: item.address,
-    city: extractPlaceCity(item.address, city),
-    state: stateUf,
-    category: item.category,
-    rating: item.rating,
-    userRatingCount: item.userRatingCount,
-    googleMapsUri: item.googleMapsUri,
-  });
+  const mapPlaceToPayload = (item: ProspectedPlaceView) => {
+    const rawSecondary = (secondaryPhonesByPlaceId[item.placeId] ?? item.secondaryPhone ?? "").trim();
+    return {
+      placeId: item.placeId,
+      name: item.name,
+      phone: item.phone,
+      secondaryPhone: rawSecondary,
+      website: item.website,
+      address: item.address,
+      city: extractPlaceCity(item.address, city),
+      state: stateUf,
+      category: item.category,
+      rating: item.rating,
+      userRatingCount: item.userRatingCount,
+      googleMapsUri: item.googleMapsUri,
+    };
+  };
 
   const handleDirectOutreachSingle = (item: ProspectedPlaceView) => {
     setPreparingPlaceId(item.placeId);
@@ -2393,13 +2414,19 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                   variant="outline"
                   disabled={validateWhatsappMutation.isPending}
                   onClick={() => {
-                    const targetPhones = (
-                      selectedPlaceIds.length > 0
-                        ? results.filter((r) => selectedPlaceIds.includes(r.placeId))
-                        : displayedResults
-                    )
-                      .map((r) => r.phone)
-                      .filter(Boolean);
+                    const targetPhones = Array.from(
+                      new Set(
+                        (selectedPlaceIds.length > 0
+                          ? results.filter((r) => selectedPlaceIds.includes(r.placeId))
+                          : displayedResults
+                        )
+                          .flatMap((r) => [
+                            r.phone,
+                            (secondaryPhonesByPlaceId[r.placeId] ?? r.secondaryPhone ?? "").trim(),
+                          ])
+                          .filter(Boolean)
+                      )
+                    );
                     if (targetPhones.length === 0) {
                       toast.info("Nenhuma empresa com telefone para validar.");
                       return;
@@ -2638,6 +2665,124 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                               Sem telefone no Google
                             </span>
                           )}
+
+                          {(() => {
+                            const effectiveSecondary = (
+                              secondaryPhonesByPlaceId[item.placeId] ??
+                              item.secondaryPhone ??
+                              ""
+                            ).trim();
+                            const formattedSecondary = effectiveSecondary
+                              ? formatContactPhone(effectiveSecondary) || effectiveSecondary
+                              : "";
+                            const isEditingSecondary = editingSecondaryPlaceId === item.placeId;
+
+                            if (isEditingSecondary) {
+                              const commitSecondary = () => {
+                                const cleaned = secondaryPhoneDraft.trim();
+                                setSecondaryPhonesByPlaceId((prev) => ({
+                                  ...prev,
+                                  [item.placeId]: cleaned,
+                                }));
+                                setEditingSecondaryPlaceId(null);
+                                setSecondaryPhoneDraft("");
+                              };
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-900 px-1.5 py-0.5"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <input
+                                    type="text"
+                                    value={secondaryPhoneDraft}
+                                    onChange={(e) => setSecondaryPhoneDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        commitSecondary();
+                                      } else if (e.key === "Escape") {
+                                        setEditingSecondaryPlaceId(null);
+                                        setSecondaryPhoneDraft("");
+                                      }
+                                    }}
+                                    placeholder="(41) 99999-9999"
+                                    autoFocus
+                                    className="w-32 bg-transparent text-[11px] font-mono text-slate-800 dark:text-slate-100 outline-none placeholder:text-slate-400"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={commitSecondary}
+                                    title="Salvar 2º telefone"
+                                    className="rounded p-0.5 text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/60"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingSecondaryPlaceId(null);
+                                      setSecondaryPhoneDraft("");
+                                    }}
+                                    title="Cancelar"
+                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </span>
+                              );
+                            }
+
+                            if (formattedSecondary) {
+                              return (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/80 dark:bg-indigo-950/40 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                                  <Phone className="h-3 w-3 shrink-0" />
+                                  <span>2º tel: {formattedSecondary}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingSecondaryPlaceId(item.placeId);
+                                      setSecondaryPhoneDraft(effectiveSecondary);
+                                    }}
+                                    title="Editar 2º telefone"
+                                    className="rounded p-0.5 text-indigo-500 hover:bg-indigo-100 dark:hover:bg-indigo-900/60"
+                                  >
+                                    <Pencil className="h-2.5 w-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSecondaryPhonesByPlaceId((prev) => ({
+                                        ...prev,
+                                        [item.placeId]: "",
+                                      }));
+                                    }}
+                                    title="Remover 2º telefone"
+                                    className="rounded p-0.5 text-indigo-400 hover:bg-indigo-100 hover:text-rose-500 dark:hover:bg-indigo-900/60"
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                </span>
+                              );
+                            }
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingSecondaryPlaceId(item.placeId);
+                                  setSecondaryPhoneDraft("");
+                                }}
+                                title="Adicionar 2º telefone para esta empresa"
+                                className="inline-flex items-center gap-1 rounded-md border border-dashed border-slate-300 dark:border-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400 hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition"
+                              >
+                                <Plus className="h-2.5 w-2.5" />
+                                2º tel
+                              </button>
+                            );
+                          })()}
 
                           {item.website ? (
                             <a

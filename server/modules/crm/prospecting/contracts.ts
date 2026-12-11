@@ -40,6 +40,7 @@ export const prospectingImportItemSchema = z.object({
   placeId: z.string().trim().min(1).max(200),
   name: z.string().trim().min(1).max(255),
   phone: z.string().trim().max(40).optional().default(""),
+  secondaryPhone: z.string().trim().max(40).optional().default(""),
   website: z.string().trim().max(500).optional().default(""),
   address: z.string().trim().max(500).optional().default(""),
   city: z.string().trim().max(120).optional().default(""),
@@ -113,6 +114,10 @@ export const enqueueOutreachInputSchema = z
       )
       .optional()
       .default({}),
+    selectedPhonesByLeadId: z
+      .record(z.string(), z.string().trim().min(8).max(40))
+      .optional()
+      .default({}),
   })
   .refine((v) => v.maxDelaySeconds >= v.minDelaySeconds, {
     message: "O intervalo máximo deve ser maior ou igual ao mínimo.",
@@ -176,6 +181,8 @@ export interface ProspectedPlaceView {
   category: string;
   phone: string;
   formattedPhone: string;
+  secondaryPhone?: string | null;
+  secondaryFormattedPhone?: string | null;
   isProbableMobile: boolean;
   website: string;
   address: string;
