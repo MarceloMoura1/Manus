@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, ChevronDown, Copy, Link2, Pencil, Search, UserPlus, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Link2, Loader2, Pencil, Search, Target, UserPlus, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { ConversationMedia } from "@/components/ConversationMedia";
@@ -58,7 +58,7 @@ function QueryState({ loading, error, empty, emptyText, children }: React.PropsW
 }
 
 function ReadonlyQuote({ replyTo }: { replyTo: ConversationReplyPreview }) {
-  return <div data-testid="history-message-quote" className="mb-2 rounded-lg border-l-2 border-current bg-black/5 px-2.5 py-2 text-xs opacity-90">
+  return <div data-testid="history-message-quote" className="mb-2 rounded-lg border-l-2 border-current bg-slate-900/10 px-2.5 py-2 text-xs opacity-90 dark:bg-black/25 group-data-[theme=dark]:bg-black/25">
     <span className="block truncate font-bold">{replyAuthor(replyTo)}</span>
     <span className="block truncate">{replyPreview(replyTo)}</span>
   </div>;
@@ -96,6 +96,7 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
   const updateContact = trpc.conversations.updateContact.useMutation();
   const linkCrm = trpc.conversations.linkCrm.useMutation();
   const claimConversation = trpc.conversations.claim.useMutation();
+  const classifyLead = trpc.crm.opportunities.classifyFromConversation.useMutation();
   const candidates = trpc.conversations.companyCandidates.useQuery({ search: normalizedCrmSearch, limit: 10, offset: crmOffset }, { enabled: open && linking && crmSearchIsReady });
   const phoneCandidates = trpc.conversations.phoneCandidates.useQuery({ phone: conversation.phone ?? "" }, { enabled: open && !conversation.crmClientId && !!conversation.phone });
   const historyDetail = trpc.conversations.historyDetail.useQuery({ contactId: conversation.contactId ?? "", conversationId: historyId ?? "" }, { enabled: !!historyId && !!conversation.contactId });
@@ -113,6 +114,41 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
     ...historyComposition.indeterminateHistory.filter(item => item.kind === "message"),
   ];
   const toggle = (id: string) => setSections(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; });
+  const handleClassifyLead = async () => {
+    if (classifyLead.isPending) return;
+    try {
+      const res = await classifyLead.mutateAsync({
+        conversationId: conversation.id,
+        crmClientId: conversation.crmClientId ?? null,
+        contactName: conversation.name ?? null,
+        companyName: conversation.companyName ?? conversation.companyText ?? null,
+        phone: conversation.phone ?? null,
+      });
+      if (res.crmClientId && res.crmClientId !== conversation.crmClientId) {
+        onCrmLinked({
+          crmClientId: res.crmClientId,
+          companyName: res.opportunity.companyName ?? conversation.companyName ?? conversation.name ?? null,
+        });
+      }
+      await Promise.all([
+        utils.crm.opportunities.list.invalidate(),
+        utils.crm.leads.list.invalidate(),
+        utils.conversations.list.invalidate(),
+      ]);
+      onToast(
+        res.alreadyExisted
+          ? "Oportunidade já registrada no Funil de Vendas."
+          : "Lead classificado e enviado ao Funil de Vendas!",
+        "success"
+      );
+      navigate("crm-pipeline", {
+        crmClientId: res.crmClientId,
+        opportunityId: res.opportunity.publicId,
+      });
+    } catch (error: any) {
+      onToast(error?.message || "Não foi possível classificar o lead no Funil de Vendas.", "error");
+    }
+  };
   const status = conversation.status === "bot" ? "BOT/Aguardando" : conversation.status === "closed" ? "Encerrada" : "Aberta";
   const navigate = (route: string, detail: Record<string, unknown> = {}) => onNavigate(route, { conversationId: conversation.id, contactId: conversation.contactId, crmClientId: conversation.crmClientId, companyName: conversation.companyName, contactName: conversation.name, phone: conversation.phone, ...detail });
 
@@ -272,6 +308,18 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
         {!conversation.crmClientId && <p className="text-xs">Vincule o contato a uma empresa para abrir chamados pelo CRM.</p>}<div className="grid grid-cols-2 gap-2"><button type="button" disabled={!conversation.crmClientId} onClick={() => navigate("tickets", { mode: "create" })} className="min-h-10 rounded-lg bg-blue-600 px-2 text-xs font-semibold text-white disabled:opacity-50">Abrir chamado</button><button type="button" onClick={() => navigate("tickets")} className="min-h-10 rounded-lg border border-slate-200 px-2 text-xs font-semibold text-slate-700 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-200">Visualizar chamados</button></div>
         <QueryState loading={tickets.isLoading} error={tickets.isError} empty={!tickets.data?.length} emptyText="Nenhum chamado vinculado."><ul className="space-y-2">{tickets.data?.map((ticket: any) => <li key={ticket.id}><button type="button" onClick={() => navigate("tickets", { ticketId: ticket.id })} className="w-full rounded-lg border border-slate-200 p-2 text-left hover:bg-slate-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:hover:bg-slate-800"><strong className="block text-xs text-slate-800 group-data-[theme=dark]:text-slate-100">CH-{ticket.number} · {ticket.title}</strong><span className="text-xs">{ticket.status}</span></button></li>)}</ul></QueryState>
       </Section>
+      <div className="rounded-xl border border-slate-200 bg-white p-3 group-data-[theme=dark]:border-slate-800 group-data-[theme=dark]:bg-slate-900">
+        <button
+          type="button"
+          data-testid="classify-lead-shortcut"
+          disabled={classifyLead.isPending}
+          onClick={() => void handleClassifyLead()}
+          className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+        >
+          {classifyLead.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Target className="h-4 w-4" aria-hidden="true" />}
+          {classifyLead.isPending ? "Classificando..." : "Classificar lead"}
+        </button>
+      </div>
       <Section id="history" title="Histórico de conversas" open={sections.has("history")} onToggle={() => toggle("history")}>
         <QueryState loading={history.isLoading} error={history.isError} empty={!history.data?.items.length} emptyText="Nenhum atendimento anterior."><ol className="space-y-2">{history.data?.items.map((item: any) => <li key={item.id}><button type="button" onClick={() => setHistoryId(item.id)} className="w-full rounded-lg border border-slate-200 p-3 text-left hover:bg-slate-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:hover:bg-slate-800"><strong className="block text-xs">{item.publicCode}</strong><span className="text-xs">{dateTime(item.startedAt)} · {item.status}</span></button></li>)}</ol>{history.data?.hasMore && <button type="button" onClick={openHistoryBrowser} className="min-h-9 text-xs font-semibold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-data-[theme=dark]:text-blue-300">Ver todos os atendimentos</button>}</QueryState>
       </Section>

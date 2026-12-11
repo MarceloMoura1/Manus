@@ -295,3 +295,15 @@ export type OpportunityHistoryView = {
   notes: string | null;
   createdAt: string;
 };
+
+export const classifyFromConversationInput = z
+  .object({
+    conversationId: z.string().trim().min(1).max(120),
+    crmClientId: z.string().trim().max(80).nullish(),
+    contactName: z.string().trim().max(180).nullish(),
+    companyName: z.string().trim().max(180).nullish(),
+    phone: z.string().trim().max(40).nullish(),
+  })
+  .strict();
+
+export type ClassifyFromConversationInput = z.infer<typeof classifyFromConversationInput>;

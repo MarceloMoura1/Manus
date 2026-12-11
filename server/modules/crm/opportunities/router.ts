@@ -12,6 +12,7 @@ import {
   activityUpdateInput,
   activityDeleteInput,
   activityListInput,
+  classifyFromConversationInput,
 } from "./contracts";
 import * as service from "./service";
 import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
@@ -175,6 +176,21 @@ export const opportunitiesRouter = router({
         stageId: null,
         action: "deleted",
       });
+      return res;
+    }),
+
+  classifyFromConversation: megadeskProcedure
+    .input(classifyFromConversationInput)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmOpportunityAccess(ctx);
+      const actor = actorName(ctx);
+      const res = await service.classifyFromConversation(tenantId, input, actor);
+      emitPipelineUpdatedSafe(tenantId, {
+        opportunityId: res.opportunity.publicId,
+        stageId: res.opportunity.stagePublicId,
+        action: res.alreadyExisted ? "viewed" : "created",
+      });
+      emitLeadsUpdatedSafe(tenantId, res.crmClientId, "classified");
       return res;
     }),
 
