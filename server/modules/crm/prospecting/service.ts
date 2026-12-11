@@ -15,6 +15,7 @@ import {
   toMysqlTimestamp,
 } from "./prospecting-queue-worker";
 import type {
+  ConversationHistoryFilter,
   EnqueueOutreachInput,
   ListQueueInput,
   PrepareDirectOutreachInput,
@@ -975,6 +976,11 @@ export async function searchBusinesses(
     };
   });
 
+  const visibleItems = filterPlacesByConversationHistory(
+    items,
+    input.conversationHistoryFilter
+  );
+
   const searchedTerms = terms.length > 0 ? terms : [primaryTerm];
   const nicheSummary = searchedTerms.join(", ").slice(0, 255);
 
@@ -1017,13 +1023,13 @@ export async function searchBusinesses(
     provider,
     searchId,
     query,
-    items,
-    total: items.length,
+    items: visibleItems,
+    total: visibleItems.length,
     meta: {
       creditsUsed,
       searchedTerms,
       stopReason,
-      uniqueFound: items.length,
+      uniqueFound: visibleItems.length,
     },
   };
 }
@@ -1247,6 +1253,18 @@ export function resolveConversationHistory(
   };
 }
 
+export function filterPlacesByConversationHistory<
+  T extends { hasConversationHistory?: boolean },
+>(items: T[], filter: ConversationHistoryFilter = "all"): T[] {
+  if (filter === "without_history") {
+    return items.filter((item) => !item.hasConversationHistory);
+  }
+  if (filter === "with_history") {
+    return items.filter((item) => Boolean(item.hasConversationHistory));
+  }
+  return items;
+}
+
 function parseJsonSafe<T>(raw: unknown, fallback: T): T {
   if (typeof raw !== "string") return (raw as T) ?? fallback;
   try {
@@ -1298,7 +1316,8 @@ export async function listSavedProspectingSearches(
 
 export async function getSavedProspectingSearch(
   clientId: string,
-  searchId?: string
+  searchId?: string,
+  conversationHistoryFilter: ConversationHistoryFilter = "all"
 ): Promise<SavedProspectingSearchDetail | null> {
   const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
@@ -1370,19 +1389,24 @@ export async function getSavedProspectingSearch(
     };
   });
 
+  const visibleItems = filterPlacesByConversationHistory(
+    items,
+    conversationHistoryFilter
+  );
+
   return {
     id: String(row.id),
     niche: String(row.niche || ""),
     searchedTerms: parseJsonSafe<string[]>(row.searched_terms_json, []),
     city: String(row.city || ""),
     state: String(row.state || ""),
-    resultsCount: items.length,
+    resultsCount: visibleItems.length,
     creditsUsed: Number(row.credits_used ?? 0) || 0,
     createdAt:
       row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at || ""),
     updatedAt:
       row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at || ""),
-    items,
+    items: visibleItems,
   };
 }
 

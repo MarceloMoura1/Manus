@@ -3,6 +3,14 @@ import { z } from "zod";
 export const websiteFilterValues = ["all", "with_website", "without_website"] as const;
 export type WebsiteFilter = (typeof websiteFilterValues)[number];
 
+export const conversationHistoryFilterValues = [
+  "all",
+  "without_history",
+  "with_history",
+] as const;
+export type ConversationHistoryFilter =
+  (typeof conversationHistoryFilterValues)[number];
+
 export const prospectingSearchInputSchema = z.object({
   niche: z.string().trim().min(2, "Informe o nicho ou tipo de empresa.").max(160),
   extraTerms: z.array(z.string().trim().min(2).max(100)).max(6).optional().default([]),
@@ -12,6 +20,10 @@ export const prospectingSearchInputSchema = z.object({
   maxCreditsPerSearch: z.number().int().min(1).max(60).optional(),
   websiteFilter: z.enum(websiteFilterValues).default("all"),
   onlyWithPhone: z.boolean().default(false),
+  conversationHistoryFilter: z
+    .enum(conversationHistoryFilterValues)
+    .optional()
+    .default("all"),
 });
 
 export type ProspectingSearchInput = z.infer<typeof prospectingSearchInputSchema>;
@@ -115,6 +127,10 @@ export type EnqueueOutreachInput = z.infer<typeof enqueueOutreachInputSchema>;
 export const getSavedSearchInputSchema = z
   .object({
     searchId: z.string().trim().min(1).max(80).optional(),
+    conversationHistoryFilter: z
+      .enum(conversationHistoryFilterValues)
+      .optional()
+      .default("all"),
   })
   .optional();
 

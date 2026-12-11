@@ -55,6 +55,7 @@ import {
   type OutreachLeadCandidate,
 } from "@/components/crm/ProspectingOutreachModal";
 import type {
+  ConversationHistoryFilter,
   ProspectedPlaceView,
   ProspectingQueueItemView,
   ProspectingQueueTab,
@@ -293,6 +294,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [searchMeta, setSearchMeta] = useState<ProspectingSearchMeta | null>(null);
   const [localSearch, setLocalSearch] = useState("");
   const [localQuickFilter, setLocalQuickFilter] = useState<"all" | "with_phone" | "without_website" | "rating_4_plus">("all");
+  const [conversationHistoryFilter, setConversationHistoryFilter] = useState<ConversationHistoryFilter>("all");
   const [lastQuery, setLastQuery] = useState<string>("");
   const [hasSearched, setHasSearched] = useState(false);
   const [configWarning, setConfigWarning] = useState<string | null>(null);
@@ -323,6 +325,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setSearchMeta(data.meta ?? null);
       setLocalSearch("");
       setLocalQuickFilter("all");
+      setConversationHistoryFilter("all");
       if (!data.configured) {
         setConfigWarning(
           data.configurationMessage ||
@@ -618,12 +621,16 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
     const withPhone = results.filter((r) => Boolean(r.phone)).length;
     const withoutWebsite = results.filter((r) => !r.website || !r.website.trim()).length;
     const rating4Plus = results.filter((r) => typeof r.rating === "number" && r.rating >= 4.0).length;
-    return { total: results.length, withPhone, withoutWebsite, rating4Plus };
+    const withoutHistory = results.filter((r) => !r.hasConversationHistory).length;
+    const withHistory = results.filter((r) => Boolean(r.hasConversationHistory)).length;
+    return { total: results.length, withPhone, withoutWebsite, rating4Plus, withoutHistory, withHistory };
   }, [results]);
 
   const displayedResults = useMemo(() => {
     const q = localSearch.trim().toLowerCase();
     return results.filter((item) => {
+      if (conversationHistoryFilter === "without_history" && item.hasConversationHistory) return false;
+      if (conversationHistoryFilter === "with_history" && !item.hasConversationHistory) return false;
       if (localQuickFilter === "with_phone" && !item.phone) return false;
       if (localQuickFilter === "without_website" && item.website && item.website.trim()) return false;
       if (localQuickFilter === "rating_4_plus" && !(typeof item.rating === "number" && item.rating >= 4.0)) return false;
@@ -633,7 +640,15 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       }
       return true;
     });
-  }, [results, localSearch, localQuickFilter]);
+  }, [results, localSearch, localQuickFilter, conversationHistoryFilter]);
+
+  useEffect(() => {
+    const visibleSet = new Set(displayedResults.map((item) => item.placeId));
+    setSelectedPlaceIds((prev) => {
+      const next = prev.filter((id) => visibleSet.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [displayedResults]);
 
   const selectableItems = useMemo(
     () => displayedResults.filter((item) => !item.alreadyQueued),
@@ -642,13 +657,13 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
 
   const selectedNewForImportCount = useMemo(
     () =>
-      results.filter(
+      displayedResults.filter(
         (item) =>
           selectedPlaceIds.includes(item.placeId) &&
           !item.alreadyInCrm &&
           !item.alreadyImported
       ).length,
-    [results, selectedPlaceIds]
+    [displayedResults, selectedPlaceIds]
   );
 
   const extractPlaceCity = (address?: string | null, fallbackCity?: string): string => {
@@ -694,7 +709,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   };
 
   const handleDirectOutreachBatch = () => {
-    const itemsToPrepare = results.filter((item) =>
+    const itemsToPrepare = displayedResults.filter((item) =>
       selectedPlaceIds.includes(item.placeId)
     );
     if (itemsToPrepare.length === 0) return;
@@ -770,7 +785,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   };
 
   const handleImportSelected = () => {
-    const itemsToImport = results.filter(
+    const itemsToImport = displayedResults.filter(
       (item) => selectedPlaceIds.includes(item.placeId) && !item.alreadyInCrm
     );
     if (itemsToImport.length === 0) return;
@@ -2251,35 +2266,64 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
 
           {/* Barra de Filtros Instantâneos Locais (zero créditos) */}
           {results.length > 0 && (
-            <div className="flex flex-col gap-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] px-5 py-3 md:flex-row md:items-center md:justify-between">
-              <div className="relative flex-1 max-w-md">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={localSearch}
-                  onChange={(e) => setLocalSearch(e.target.value)}
-                  placeholder={`Filtrar nos ${results.length} resultados por nome, bairro ou endereço...`}
-                  className="h-8 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
-                />
+            <div className="flex flex-col gap-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] px-5 py-3">
+              <div className="flex flex-col gap-2.5 md:flex-row md:items-center md:justify-between">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={localSearch}
+                    onChange={(e) => setLocalSearch(e.target.value)}
+                    placeholder={`Filtrar nos ${results.length} resultados por nome, bairro ou endereço...`}
+                    className="h-8 w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-8 pr-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: "all", label: `Todos (${localFilterCounts.total})` },
+                      { key: "with_phone", label: `Com WhatsApp/Tel (${localFilterCounts.withPhone})` },
+                      { key: "without_website", label: `Sem Site (${localFilterCounts.withoutWebsite})` },
+                      { key: "rating_4_plus", label: `Nota 4.0+ (${localFilterCounts.rating4Plus})` },
+                    ] as const
+                  ).map((pill) => (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      onClick={() => setLocalQuickFilter(pill.key)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer tabular-nums ${
+                        localQuickFilter === pill.key
+                          ? "border-blue-500 bg-blue-600 text-white"
+                          : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600"
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                  <History className="h-3 w-3 text-amber-500" />
+                  Histórico de conversas:
+                </span>
                 {(
                   [
                     { key: "all", label: `Todos (${localFilterCounts.total})` },
-                    { key: "with_phone", label: `Com WhatsApp/Tel (${localFilterCounts.withPhone})` },
-                    { key: "without_website", label: `Sem Site (${localFilterCounts.withoutWebsite})` },
-                    { key: "rating_4_plus", label: `Nota 4.0+ (${localFilterCounts.rating4Plus})` },
+                    { key: "without_history", label: `Sem histórico de conversa (${localFilterCounts.withoutHistory})` },
+                    { key: "with_history", label: `Com histórico de conversa (${localFilterCounts.withHistory})` },
                   ] as const
                 ).map((pill) => (
                   <button
                     key={pill.key}
                     type="button"
-                    onClick={() => setLocalQuickFilter(pill.key)}
+                    onClick={() => setConversationHistoryFilter(pill.key)}
                     className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer tabular-nums ${
-                      localQuickFilter === pill.key
-                        ? "border-blue-500 bg-blue-600 text-white"
-                        : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600"
+                      conversationHistoryFilter === pill.key
+                        ? "border-amber-500 bg-amber-500 text-white"
+                        : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-amber-400 dark:hover:border-amber-600"
                     }`}
                   >
                     {pill.label}

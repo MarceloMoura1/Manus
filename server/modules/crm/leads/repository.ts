@@ -99,6 +99,7 @@ export type ExistingCrmClientMatch = {
   whatsapp: string | null;
   email: string | null;
   status: string;
+  lifecycle_state?: string | null;
   origin: string | null;
   internal_responsible: string | null;
   tags: string | null;
@@ -120,7 +121,8 @@ export async function findExistingLeadOrClient(
     email?: string | null;
     contacts?: LeadContactItem[];
   },
-  executor: { execute: (sql: string, params?: unknown[]) => Promise<unknown> } = getPool()
+  executor: { execute: (sql: string, params?: unknown[]) => Promise<unknown> } = getPool(),
+  options?: { includeArchived?: boolean }
 ): Promise<ExistingCrmClientMatch | null> {
   const conditions: string[] = [];
   const params: unknown[] = [clientId];
@@ -195,14 +197,16 @@ export async function findExistingLeadOrClient(
 
   if (conditions.length === 0) return null;
 
+  const includeArchived = options?.includeArchived ?? false;
   const sql = `
     SELECT crm_client_id, client_id, customer_type, company_name, responsible_name,
-           cpf_cnpj, phone, whatsapp, email, status, origin, internal_responsible,
+           cpf_cnpj, phone, whatsapp, email, status, lifecycle_state, origin, internal_responsible,
            tags, observations, address, city, state, contacts_json, created_at, updated_at
     FROM megadesk_crm_clients
-    WHERE client_id = ? AND lifecycle_state = 'active'
+    WHERE client_id = ?${includeArchived ? "" : " AND lifecycle_state = 'active'"}
       AND (${conditions.join(" OR ")})
-    ORDER BY updated_at DESC, created_at DESC
+    ORDER BY CASE WHEN lifecycle_state = 'active' THEN 0 WHEN lifecycle_state = 'inactive' THEN 1 ELSE 2 END,
+             updated_at DESC, created_at DESC
     LIMIT 1
   `;
 
@@ -455,7 +459,7 @@ export async function createLead(
   try {
     await connection.beginTransaction();
 
-    // 1. Checagem de existência prévia para deduplicação (upsert / reúso)
+    // 1. Checagem de existência prévia para deduplicação (upsert / reúso, incluindo arquivados para evitar ER_DUP_ENTRY)
     const existing = await findExistingLeadOrClient(
       clientId,
       {
@@ -465,7 +469,8 @@ export async function createLead(
         email: normalizedEmail,
         contacts: input.contacts,
       },
-      connection
+      connection,
+      { includeArchived: true }
     );
 
     if (existing) {
@@ -581,9 +586,21 @@ export async function createLead(
         }
       }
 
-      // Se cadastro anterior estava inativo ou cancelado, reativa como lead
+      // Se cadastro anterior estava arquivado, inativo ou cancelado, reativa como lead ativo
       let finalStatus = existing.status;
-      if (existing.status === "inativo" || existing.status === "cancelado") {
+      if (existing.lifecycle_state && existing.lifecycle_state !== "active") {
+        updates.push(
+          "lifecycle_state = 'active'",
+          "archived_at = NULL",
+          "pre_archive_state = NULL",
+          "lifecycle_changed_at = NOW()"
+        );
+      }
+      if (
+        existing.status === "inativo" ||
+        existing.status === "cancelado" ||
+        (existing.lifecycle_state && existing.lifecycle_state !== "active" && existing.status !== "ativo")
+      ) {
         updates.push("status = 'lead'");
         finalStatus = "lead";
       }

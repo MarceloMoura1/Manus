@@ -408,4 +408,58 @@ describe("MegaDesk CRM — Deduplicação e Sincronização de Leads (megadesk_c
       [clientId]
     );
   });
+
+  it("reativa registro arquivado em megadesk_crm_clients ao recriar lead com mesmo telefone, evitando ER_DUP_ENTRY", async () => {
+    const archivedRow = {
+      crm_client_id: "crm-archived-lead-1",
+      client_id: clientId,
+      customer_type: "company",
+      company_name: "Empresa Arquivada LTDA",
+      responsible_name: "",
+      cpf_cnpj: null,
+      phone: "5541991112222",
+      whatsapp: "5541991112222",
+      email: null,
+      status: "inativo",
+      lifecycle_state: "archived",
+      origin: "outro",
+      internal_responsible: "",
+      tags: "",
+      observations: "",
+      contacts_json: "",
+      created_at: new Date(),
+      updated_at: new Date(),
+    };
+
+    mockConnection.execute
+      .mockResolvedValueOnce([[archivedRow]])
+      .mockResolvedValueOnce([{ affectedRows: 1 }]);
+
+    vi.mocked(dbCrm.addCrmTimeline).mockResolvedValue(undefined as any);
+
+    const result = await repo.createLead(
+      clientId,
+      {
+        companyName: "Empresa Arquivada LTDA",
+        customerType: "company",
+        phone: "41991112222",
+        origin: "whatsapp",
+      },
+      actor
+    );
+
+    expect(result.crmClientId).toBe("crm-archived-lead-1");
+    expect(result.status).toBe("lead");
+
+    const selectCall = mockConnection.execute.mock.calls[0];
+    expect(String(selectCall[0])).not.toContain("AND lifecycle_state = 'active'");
+
+    const updateCall = mockConnection.execute.mock.calls.find(
+      (c: any[]) => typeof c[0] === "string" && c[0].includes("UPDATE megadesk_crm_clients SET")
+    );
+    expect(updateCall).toBeDefined();
+    expect(String(updateCall![0])).toContain("lifecycle_state = 'active'");
+    expect(String(updateCall![0])).toContain("archived_at = NULL");
+    expect(String(updateCall![0])).toContain("status = 'lead'");
+  });
 });

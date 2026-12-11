@@ -62,7 +62,11 @@ export const prospectingRouter = router({
     .input(getSavedSearchInputSchema)
     .query(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
-      return service.getSavedProspectingSearch(tenantId, input?.searchId);
+      return service.getSavedProspectingSearch(
+        tenantId,
+        input?.searchId,
+        input?.conversationHistoryFilter
+      );
     }),
 
   deleteSavedSearch: megadeskProcedure

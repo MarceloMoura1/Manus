@@ -320,8 +320,9 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
       duplicate.lifecycleState === "inactive" ||
       duplicate.status === "inativo" ||
       duplicate.status === "cancelado";
+    const targetStatus = input.status ?? "ativo";
     const shouldPromoteLead =
-      !shouldReactivate && input.status === "ativo" && duplicate.status === "lead";
+      !shouldReactivate && targetStatus !== "lead" && duplicate.status === "lead";
 
     const updateData: Record<string, unknown> = {
       updatedAt: sql`NOW()`,
@@ -334,7 +335,7 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
       updateData.lifecycleChangedAt = sql`NOW()`;
       updateData.companyName = input.companyName;
       if (input.customerType) updateData.customerType = input.customerType;
-      updateData.status = input.status ?? "ativo";
+      updateData.status = targetStatus;
       if (input.responsibleName !== undefined && input.responsibleName.trim()) {
         updateData.responsibleName = input.responsibleName.trim();
       }
@@ -354,8 +355,11 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
         updateData.contactsJson = JSON.stringify(input.contacts);
       }
     } else if (shouldPromoteLead) {
-      updateData.status = "ativo";
+      updateData.status = targetStatus;
       updateData.lifecycleState = "active";
+      updateData.archivedAt = null;
+      updateData.preArchiveState = null;
+      updateData.lifecycleChangedAt = sql`NOW()`;
       if (input.companyName?.trim()) updateData.companyName = input.companyName.trim();
       if (input.customerType) updateData.customerType = input.customerType;
       if (input.responsibleName?.trim()) updateData.responsibleName = input.responsibleName.trim();

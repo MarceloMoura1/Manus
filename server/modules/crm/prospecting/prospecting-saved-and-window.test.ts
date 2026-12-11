@@ -497,4 +497,88 @@ describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mens
       })
     ).rejects.toThrow("Não é possível editar um disparo que já foi enviado");
   });
+
+  it("filtra pesquisa salva por histórico de conversa ('without_history' e 'with_history') preservando isolamento por tenant", async () => {
+    mockQuery.mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("FROM megadesk_crm_prospecting_searches") && sql.includes("LIMIT 1")) {
+        expect(params?.[0]).toBe("tenant-alpha");
+        return [
+          [
+            {
+              id: "ps-filter-1",
+              niche: "Eventos",
+              searched_terms_json: JSON.stringify(["Eventos"]),
+              city: "Curitiba",
+              state: "PR",
+              results_json: JSON.stringify([
+                {
+                  placeId: "cid-com-hist",
+                  name: "Empresa Já Conversada",
+                  category: "Eventos",
+                  phone: "5541999993333",
+                  formattedPhone: "(41) 99999-3333",
+                  isProbableMobile: true,
+                  website: "",
+                  address: "Rua A, 100",
+                  rating: 4.5,
+                  userRatingCount: 12,
+                  googleMapsUri: "",
+                  alreadyInCrm: false,
+                  matchedTerm: "Eventos",
+                  leadScore: 80,
+                },
+                {
+                  placeId: "cid-sem-hist",
+                  name: "Empresa Inédita",
+                  category: "Eventos",
+                  phone: "5541999994444",
+                  formattedPhone: "(41) 99999-4444",
+                  isProbableMobile: true,
+                  website: "",
+                  address: "Rua B, 200",
+                  rating: 4.2,
+                  userRatingCount: 10,
+                  googleMapsUri: "",
+                  alreadyInCrm: false,
+                  matchedTerm: "Eventos",
+                  leadScore: 80,
+                },
+              ]),
+              results_count: 2,
+              credits_used: 1,
+              created_at: "2026-12-10T10:00:00.000Z",
+              updated_at: "2026-12-10T10:00:00.000Z",
+            },
+          ],
+        ];
+      }
+      if (sql.includes("FROM megadesk_domain_conversations")) {
+        return [
+          [
+            {
+              phone_raw: "4199993333",
+              last_at: new Date("2026-12-01T12:00:00.000Z"),
+            },
+          ],
+        ];
+      }
+      return [[]];
+    });
+
+    const withoutHistory = await getSavedProspectingSearch(
+      "tenant-alpha",
+      "ps-filter-1",
+      "without_history"
+    );
+    expect(withoutHistory?.items.map((i) => i.placeId)).toEqual(["cid-sem-hist"]);
+    expect(withoutHistory?.resultsCount).toBe(1);
+
+    const withHistory = await getSavedProspectingSearch(
+      "tenant-alpha",
+      "ps-filter-1",
+      "with_history"
+    );
+    expect(withHistory?.items.map((i) => i.placeId)).toEqual(["cid-com-hist"]);
+    expect(withHistory?.resultsCount).toBe(1);
+  });
 });

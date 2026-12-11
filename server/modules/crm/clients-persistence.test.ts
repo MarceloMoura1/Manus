@@ -260,4 +260,46 @@ describe("MegaDesk CRM — Persistência, Restauração e Contagem de Clientes (
       all: 12,
     });
   });
+
+  it("promove lead existente para carteira de clientes mesmo quando status informado é 'inadimplente' (não deixa oculto como 'lead')", async () => {
+    const queryMock = vi
+      .fn()
+      .mockResolvedValueOnce([
+        [
+          {
+            crmClientId: "crm-lead-hidden-1",
+            companyName: "Empresa Prospectada",
+            cpfCnpj: null,
+            phone: "5541998887766",
+            whatsapp: "5541998887766",
+            email: null,
+            status: "lead",
+            lifecycleState: "active",
+          },
+        ],
+      ])
+      .mockResolvedValue([{ affectedRows: 1 }, []]);
+
+    const executeMock = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]);
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      query: queryMock,
+      execute: executeMock,
+    } as any);
+
+    const res = await createCrmClient("tenant-jc-boxtruss", {
+      customerType: "company",
+      companyName: "Empresa Prospectada",
+      phone: "41998887766",
+      status: "inadimplente",
+      origin: "outro",
+    });
+
+    expect(res.crmClientId).toBe("crm-lead-hidden-1");
+    expect(res.deduplicated).toBe(false);
+    const [qArg, params] = queryMock.mock.calls[1];
+    const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
+    expect(sqlStr).toContain("update `megadesk_crm_clients` set");
+    expect(params).toContain("inadimplente");
+    expect(params).toContain("active");
+  });
 });
