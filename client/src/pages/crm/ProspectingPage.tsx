@@ -288,6 +288,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [maxCreditsPerSearch, setMaxCreditsPerSearch] = useState<number>(15);
   const [websiteFilter, setWebsiteFilter] = useState<WebsiteFilter>("all");
   const [onlyWithPhone, setOnlyWithPhone] = useState<boolean>(false);
+  const [excludeWithConversationHistory, setExcludeWithConversationHistory] = useState<boolean>(false);
 
   // Resultados, metadados e filtros locais instantâneos (zero créditos)
   const [results, setResults] = useState<ProspectedPlaceView[]>([]);
@@ -767,6 +768,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       maxCreditsPerSearch,
       websiteFilter,
       onlyWithPhone,
+      excludeWithConversationHistory,
     });
   };
 
@@ -2021,15 +2023,35 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
         {/* Rodapé do Card de Filtros */}
         <div className="space-y-2.5 border-t border-slate-200 dark:border-slate-800 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={onlyWithPhone}
-                onChange={(e) => setOnlyWithPhone(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
-              />
-              Apenas empresas com telefone
-            </label>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
+              <label className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyWithPhone}
+                  onChange={(e) => setOnlyWithPhone(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
+                />
+                Apenas empresas com telefone
+              </label>
+
+              <label
+                className="flex items-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                title="Exclui empresas que já possuem histórico de conversa no MegaDesk para trazer empresas novas logo na busca"
+              >
+                <input
+                  type="checkbox"
+                  checked={excludeWithConversationHistory}
+                  onChange={(e) => setExcludeWithConversationHistory(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-amber-500 focus:ring-amber-500"
+                />
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <span>Sem histórico de conversa</span>
+                  <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                    (exclui empresas já conversadas no MegaDesk)
+                  </span>
+                </span>
+              </label>
+            </div>
 
             <Button
               type="submit"
@@ -2302,33 +2324,6 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                     </button>
                   ))}
                 </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
-                  <History className="h-3 w-3 text-amber-500" />
-                  Histórico de conversas:
-                </span>
-                {(
-                  [
-                    { key: "all", label: `Todos (${localFilterCounts.total})` },
-                    { key: "without_history", label: `Sem histórico de conversa (${localFilterCounts.withoutHistory})` },
-                    { key: "with_history", label: `Com histórico de conversa (${localFilterCounts.withHistory})` },
-                  ] as const
-                ).map((pill) => (
-                  <button
-                    key={pill.key}
-                    type="button"
-                    onClick={() => setConversationHistoryFilter(pill.key)}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer tabular-nums ${
-                      conversationHistoryFilter === pill.key
-                        ? "border-amber-500 bg-amber-500 text-white"
-                        : "border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-amber-400 dark:hover:border-amber-600"
-                    }`}
-                  >
-                    {pill.label}
-                  </button>
-                ))}
               </div>
             </div>
           )}

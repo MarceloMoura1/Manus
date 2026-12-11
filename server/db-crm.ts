@@ -427,6 +427,8 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
     return {
       crmClientId: duplicate.crmClientId,
       deduplicated: !shouldReactivate && !shouldPromoteLead,
+      promotedFromLead: shouldPromoteLead,
+      reactivated: shouldReactivate,
     };
   }
 
@@ -453,7 +455,7 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
     observations: input.observations ?? "",
     contactsJson: input.contacts ? JSON.stringify(input.contacts) : "",
   });
-  return { crmClientId, deduplicated: false };
+  return { crmClientId, deduplicated: false, promotedFromLead: false, reactivated: false };
 }
 
 /**

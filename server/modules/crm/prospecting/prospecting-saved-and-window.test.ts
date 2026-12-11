@@ -12,6 +12,7 @@ import {
   getSavedProspectingSearch,
   listSavedProspectingSearches,
   loadConversationHistoryIndex,
+  searchBusinesses,
   updateProspectingQueueItem,
 } from "./service";
 
@@ -580,5 +581,99 @@ describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mens
     );
     expect(withHistory?.items.map((i) => i.placeId)).toEqual(["cid-com-hist"]);
     expect(withHistory?.resultsCount).toBe(1);
+  });
+
+  it("exclui empresas com histórico de conversa DURANTE a busca pré-pesquisa (excludeWithConversationHistory=true) e continua paginando para trazer novas empresas", async () => {
+    const prevSerper = process.env.SERPER_API_KEY;
+    const prevGoogle = process.env.GOOGLE_PLACES_API_KEY;
+    process.env.SERPER_API_KEY = "test-serper-key";
+    delete process.env.GOOGLE_PLACES_API_KEY;
+
+    const historyParams: any[][] = [];
+    mockQuery.mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("monthly_prospecting_limit")) {
+        return [[{ monthly_prospecting_limit: 100 }]];
+      }
+      if (sql.includes("megadesk_crm_prospecting_usage_logs") && sql.includes("SUM")) {
+        return [[{ used_credits: 0 }]];
+      }
+      if (sql.includes("FROM megadesk_domain_conversations")) {
+        historyParams.push(params ?? []);
+        // Empresa 1 (4199993333 sem 55/9º dígito) já tem histórico no tenant-alpha
+        return [
+          [
+            {
+              phone_raw: "4199993333",
+              last_at: new Date("2026-12-01T12:00:00.000Z"),
+            },
+          ],
+        ];
+      }
+      if (sql.includes("FROM megadesk_crm_clients")) {
+        return [[]];
+      }
+      return [{ affectedRows: 1 }];
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          places: [
+            {
+              cid: "cid-old-1",
+              title: "Empresa Já Conversada",
+              phoneNumber: "(41) 99999-3333",
+              address: "Rua A, 10 - Curitiba, PR",
+            },
+            {
+              cid: "cid-new-1",
+              title: "Empresa Nova 1",
+              phoneNumber: "(41) 99888-1111",
+              address: "Rua B, 20 - Curitiba, PR",
+            },
+          ],
+        }),
+      } as any)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          places: [
+            {
+              cid: "cid-new-2",
+              title: "Empresa Nova 2",
+              phoneNumber: "(41) 99888-2222",
+              address: "Rua C, 30 - Curitiba, PR",
+            },
+          ],
+        }),
+      } as any);
+
+    try {
+      const result = await searchBusinesses("tenant-alpha", {
+        niche: "Eventos",
+        extraTerms: [],
+        city: "Curitiba",
+        state: "PR",
+        limit: 2,
+        websiteFilter: "all",
+        onlyWithPhone: true,
+        excludeWithConversationHistory: true,
+        conversationHistoryFilter: "all",
+      });
+
+      // Como Empresa 1 foi pulada na página 1, o motor buscou a página 2 e completou 2 empresas NOVAS
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(result.items.map((i) => i.placeId)).toEqual(["cid-new-1", "cid-new-2"]);
+      expect(result.items.every((i) => !i.hasConversationHistory)).toBe(true);
+      expect(historyParams[0]).toEqual(["tenant-alpha", "tenant-alpha"]);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevSerper === undefined) delete process.env.SERPER_API_KEY;
+      else process.env.SERPER_API_KEY = prevSerper;
+      if (prevGoogle === undefined) delete process.env.GOOGLE_PLACES_API_KEY;
+      else process.env.GOOGLE_PLACES_API_KEY = prevGoogle;
+    }
   });
 });

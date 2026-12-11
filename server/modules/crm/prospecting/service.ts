@@ -507,6 +507,8 @@ async function fetchFromSerper(params: {
   limit: number;
   websiteFilter: WebsiteFilter;
   onlyWithPhone: boolean;
+  excludeWithConversationHistory?: boolean;
+  conversationHistoryIndex?: Map<string, string>;
   effectiveCreditBudget: number;
   remainingThisMonth: number;
   maxCreditsPerSearch?: number;
@@ -533,7 +535,14 @@ async function fetchFromSerper(params: {
     for (const k of getPlaceDedupKeys(item)) {
       seenKeys.add(k);
     }
+    const excludedByHistory = Boolean(
+      params.excludeWithConversationHistory &&
+        params.conversationHistoryIndex &&
+        resolveConversationHistory(params.conversationHistoryIndex, item.phone)
+          .hasConversationHistory
+    );
     if (
+      !excludedByHistory &&
       matchesSearchFilters(item, {
         websiteFilter: params.websiteFilter,
         onlyWithPhone: params.onlyWithPhone,
@@ -920,6 +929,14 @@ export async function searchBusinesses(
     input.maxCreditsPerSearch ?? quota.remainingThisMonth
   );
 
+  const excludeWithHistory = Boolean(
+    input.excludeWithConversationHistory ||
+      input.conversationHistoryFilter === "without_history"
+  );
+  const preloadedHistoryIndex = excludeWithHistory
+    ? await loadAllTenantConversationHistoryIndex(clientId)
+    : undefined;
+
   let rawItems: RawProspectedPlace[] = [];
   let creditsUsed = 1;
   let stopReason: ProspectingStopReason = "completed";
@@ -927,6 +944,13 @@ export async function searchBusinesses(
   if (provider === "google_places") {
     const fetched = await fetchFromGooglePlaces(query, input.limit);
     rawItems = fetched.items.map((item) => ({ ...item, matchedTerm: primaryTerm }));
+    if (excludeWithHistory && preloadedHistoryIndex) {
+      rawItems = rawItems.filter(
+        (item) =>
+          !resolveConversationHistory(preloadedHistoryIndex, item.phone)
+            .hasConversationHistory
+      );
+    }
     creditsUsed = Math.max(1, fetched.apiCallsCount || Math.ceil(rawItems.length / 20));
     stopReason = rawItems.length >= input.limit ? "completed" : "exhausted";
   } else {
@@ -937,6 +961,8 @@ export async function searchBusinesses(
       limit: input.limit,
       websiteFilter: input.websiteFilter,
       onlyWithPhone: input.onlyWithPhone,
+      excludeWithConversationHistory: excludeWithHistory,
+      conversationHistoryIndex: preloadedHistoryIndex,
       effectiveCreditBudget,
       remainingThisMonth: quota.remainingThisMonth,
       maxCreditsPerSearch: input.maxCreditsPerSearch,
@@ -956,10 +982,12 @@ export async function searchBusinesses(
 
   const [existingSuffixes, conversationHistoryIndex] = await Promise.all([
     loadExistingTenantPhoneSuffixes(clientId),
-    loadConversationHistoryIndex(
-      clientId,
-      filtered.map((item) => item.phone)
-    ),
+    preloadedHistoryIndex
+      ? Promise.resolve(preloadedHistoryIndex)
+      : loadConversationHistoryIndex(
+          clientId,
+          filtered.map((item) => item.phone)
+        ),
   ]);
 
   const items: ProspectedPlaceView[] = filtered.map((item) => {
@@ -976,9 +1004,13 @@ export async function searchBusinesses(
     };
   });
 
+  const effectiveHistoryFilter: ConversationHistoryFilter = excludeWithHistory
+    ? "without_history"
+    : input.conversationHistoryFilter;
+
   const visibleItems = filterPlacesByConversationHistory(
     items,
-    input.conversationHistoryFilter
+    effectiveHistoryFilter
   );
 
   const searchedTerms = terms.length > 0 ? terms : [primaryTerm];
@@ -1147,6 +1179,60 @@ function pickLatestIso(a: string | null | undefined, b: string | null | undefine
   if (!a) return b ?? null;
   if (!b) return a;
   return b > a ? b : a;
+}
+
+export async function loadAllTenantConversationHistoryIndex(
+  clientId: string
+): Promise<Map<string, string>> {
+  const tenantId = assertValidProspectingTenantId(clientId);
+  const index = new Map<string, string>();
+
+  try {
+    const pool = getPool();
+    const [rows] = (await pool.query(
+      `SELECT phone_raw, MAX(last_at) AS last_at
+       FROM (
+         SELECT
+           REGEXP_REPLACE(COALESCE(phone, ''), '[^0-9]', '') AS phone_raw,
+           COALESCE(updated_at, created_at) AS last_at
+         FROM megadesk_domain_conversations
+         WHERE client_id = ?
+           AND phone IS NOT NULL
+           AND phone != ''
+         UNION ALL
+         SELECT
+           REGEXP_REPLACE(COALESCE(canonical_phone, ''), '[^0-9]', '') AS phone_raw,
+           COALESCE(updated_at, created_at) AS last_at
+         FROM megadesk_conversation_contacts
+         WHERE client_id = ?
+           AND canonical_phone IS NOT NULL
+           AND canonical_phone != ''
+       ) conv_hist
+       GROUP BY phone_raw`,
+      [tenantId, tenantId]
+    )) as any[];
+
+    for (const row of rows || []) {
+      const digits = String(row.phone_raw || "").replace(/\D/g, "");
+      if (digits.length < 8) continue;
+      const iso = toIsoTimestampOrNull(row.last_at) ?? new Date(0).toISOString();
+
+      const keys = new Set<string>([digits, digits.slice(-8)]);
+      for (const variant of contactPhoneStorageDigitsVariants(digits)) {
+        keys.add(variant);
+        if (variant.length >= 8) keys.add(variant.slice(-8));
+      }
+
+      for (const key of keys) {
+        const merged = pickLatestIso(index.get(key), iso);
+        if (merged) index.set(key, merged);
+      }
+    }
+  } catch {
+    return index;
+  }
+
+  return index;
 }
 
 export async function loadConversationHistoryIndex(

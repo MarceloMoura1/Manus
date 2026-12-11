@@ -526,9 +526,22 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
         await onSaved(editData.crmClientId);
         toast.success("Cliente atualizado com sucesso!");
       } else {
-        const result = await createMutation.mutateAsync({ data });
+        const result = await createMutation.mutateAsync({
+          data: {
+            ...data,
+            status: data.status === "lead" ? "ativo" : data.status,
+          },
+        });
         await onSaved(result.crmClientId);
-        toast.success("Cliente cadastrado com sucesso!");
+        if (result.promotedFromLead) {
+          toast.success("Lead existente promovido e exibido na carteira de Clientes!");
+        } else if (result.reactivated) {
+          toast.success("Cliente reativado e exibido na carteira de Clientes!");
+        } else if (result.deduplicated) {
+          toast.info("Cliente já cadastrado com estes dados — abrindo o cadastro existente.");
+        } else {
+          toast.success("Cliente cadastrado com sucesso!");
+        }
       }
       onClose();
     } catch (error) {
@@ -756,8 +769,8 @@ export function ClientFormModal({ onClose, onSaved, onUseExisting, onViewExistin
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Status</label>
-                <select aria-label="Status" value={form.status} onChange={e => setField("status", e.target.value as CrmClientFormData["status"])} className={fieldInputClass}>
-                  <option value="lead">Lead</option>
+                <select aria-label="Status" value={editData ? form.status : form.status === "lead" ? "ativo" : form.status} onChange={e => setField("status", e.target.value as CrmClientFormData["status"])} className={fieldInputClass}>
+                  {editData?.status === "lead" && <option value="lead">Lead (oculto da carteira)</option>}
                   <option value="ativo">Ativo</option>
                   <option value="inativo">Inativo</option>
                   <option value="cancelado">Cancelado</option>

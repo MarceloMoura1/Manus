@@ -20,6 +20,7 @@ export const prospectingSearchInputSchema = z.object({
   maxCreditsPerSearch: z.number().int().min(1).max(60).optional(),
   websiteFilter: z.enum(websiteFilterValues).default("all"),
   onlyWithPhone: z.boolean().default(false),
+  excludeWithConversationHistory: z.boolean().optional().default(false),
   conversationHistoryFilter: z
     .enum(conversationHistoryFilterValues)
     .optional()

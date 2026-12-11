@@ -240,7 +240,13 @@ export const crmRouter = router({
       const tenantId = requireCrmCustomerCommercialAccess(ctx);
       try {
         const result = await createCrmClient(tenantId, validateCustomerDocument(input.data));
-        return { success: true, crmClientId: result.crmClientId };
+        return {
+          success: true,
+          crmClientId: result.crmClientId,
+          deduplicated: result.deduplicated,
+          promotedFromLead: result.promotedFromLead,
+          reactivated: result.reactivated,
+        };
       } catch (error) { safeCrmWriteError(error); }
     }),
 
