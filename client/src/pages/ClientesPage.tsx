@@ -1793,22 +1793,36 @@ export function ClientesPage({
   const directClient = (directClientQuery.data?.client as unknown as CrmClient | undefined) ?? null;
   const selectedClient = inFilteredList ?? (directClient && directClient.crmClientId === (selectedClientId || initialSelectedId) ? directClient : null);
 
-  // Quando initialSelectedId é passado (ex.: deep-link a partir de uma Proposta),
-  // garante abertura imediata do perfil mesmo se o cliente estiver fora do filtro atual
+  const handledInitialIdRef = useRef<string | null>(null);
+  const adjustedLifecycleForInitialIdRef = useRef<string | null>(null);
+
+  // Quando initialSelectedId é passado (ex.: "Visualizar perfil" no Atendimento ou deep-link de Proposta),
+  // seleciona o cliente apenas uma vez por ID sem travar a barra de busca ou sobrescrever filtros do usuário.
+  useEffect(() => {
+    if (!initialSelectedId) {
+      handledInitialIdRef.current = null;
+      adjustedLifecycleForInitialIdRef.current = null;
+      return;
+    }
+    if (handledInitialIdRef.current === initialSelectedId) return;
+    handledInitialIdRef.current = initialSelectedId;
+    adjustedLifecycleForInitialIdRef.current = null;
+    setSelectedClientId(initialSelectedId);
+    setSearch("");
+    setPage(1);
+  }, [initialSelectedId]);
+
   useEffect(() => {
     if (!initialSelectedId) return;
-    setSelectedClientId(initialSelectedId);
-    if (search.trim()) {
-      setSearch("");
+    if (adjustedLifecycleForInitialIdRef.current === initialSelectedId) return;
+    if (!directClient || directClient.crmClientId !== initialSelectedId) return;
+    adjustedLifecycleForInitialIdRef.current = initialSelectedId;
+    if (directClient.lifecycleState === "archived") {
+      setLifecycleFilter("archived");
+    } else if (directClient.lifecycleState === "inactive") {
+      setLifecycleFilter("inactive");
     }
-    if (directClient && directClient.crmClientId === initialSelectedId) {
-      if (directClient.lifecycleState === "archived" && lifecycleFilter !== "archived") {
-        setLifecycleFilter("archived");
-      } else if (directClient.lifecycleState === "inactive" && lifecycleFilter === "active") {
-        setLifecycleFilter("inactive");
-      }
-    }
-  }, [initialSelectedId, directClient, lifecycleFilter, search]);
+  }, [initialSelectedId, directClient]);
 
   return (
     <div data-testid="clients-page" className="flex h-full min-w-0 flex-col gap-0 overflow-hidden rounded-[24px] border border-slate-200/80 bg-slate-100/70 shadow-sm dark:border-slate-800 dark:bg-slate-950/70 lg:flex-row">

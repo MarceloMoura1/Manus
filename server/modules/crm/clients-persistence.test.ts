@@ -296,10 +296,60 @@ describe("MegaDesk CRM — Persistência, Restauração e Contagem de Clientes (
 
     expect(res.crmClientId).toBe("crm-lead-hidden-1");
     expect(res.deduplicated).toBe(false);
+    expect(res.promotedFromLead).toBe(true);
     const [qArg, params] = queryMock.mock.calls[1];
     const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
     expect(sqlStr).toContain("update `megadesk_crm_clients` set");
     expect(params).toContain("inadimplente");
     expect(params).toContain("active");
+  });
+
+  it("promove lead existente para status 'ativo' ao cadastrar cliente com mesmo WhatsApp na página Clientes sem duplicar", async () => {
+    const queryMock = vi
+      .fn()
+      .mockResolvedValueOnce([
+        [
+          {
+            crmClientId: "crm-lead-jessica-1",
+            companyName: "Jéssica - IM Assessoria de Eventos",
+            cpfCnpj: null,
+            phone: "5541999725911",
+            whatsapp: "5541999725911",
+            email: "imfestasparatodos@gmail.com",
+            status: "lead",
+            lifecycleState: "active",
+          },
+        ],
+      ])
+      .mockResolvedValue([{ affectedRows: 1 }, []]);
+
+    const executeMock = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]);
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      query: queryMock,
+      execute: executeMock,
+    } as any);
+
+    const res = await createCrmClient("cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0", {
+      customerType: "company",
+      companyName: "Jéssica - IM Assessoria de Eventos",
+      responsibleName: "Jéssica",
+      phone: "(41) 99972-5911",
+      email: "imfestasparatodos@gmail.com",
+      status: "ativo",
+      origin: "whatsapp",
+    });
+
+    expect(res.crmClientId).toBe("crm-lead-jessica-1");
+    expect(res.deduplicated).toBe(false);
+    expect(res.promotedFromLead).toBe(true);
+    expect(queryMock).toHaveBeenCalledTimes(2);
+    const [qArg, params] = queryMock.mock.calls[1];
+    const sqlStr = typeof qArg === "string" ? qArg : String(qArg?.sql || "");
+    expect(sqlStr).toContain("update `megadesk_crm_clients` set");
+    expect(sqlStr).not.toContain("insert into");
+    expect(params).toContain("ativo");
+    expect(params).toContain("active");
+    expect(params).toContain("whatsapp");
+    expect(params).toContain("cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0");
   });
 });

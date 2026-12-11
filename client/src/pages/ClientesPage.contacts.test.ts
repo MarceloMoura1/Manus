@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { contactsForForm, type AdditionalContact } from "./ClientesPage";
 
@@ -92,5 +93,13 @@ describe("MegaDesk CRM — Etapa 2B.3: Preservação de Contatos B2B em Clientes
       { name: "", role: "", email: "", phone: "", whatsapp: "", description: "" },
       { name: "", role: "", email: "", phone: "", whatsapp: "", description: "" },
     ]);
+  });
+
+  it("não trava nem limpa a barra de busca ao abrir perfil com initialSelectedId", () => {
+    const src = readFileSync("client/src/pages/ClientesPage.tsx", "utf8");
+    expect(src).toContain("handledInitialIdRef");
+    // O useEffect de initialSelectedId não pode depender de `search` nem `lifecycleFilter`
+    expect(src).not.toMatch(/setSearch\(""\);[\s\S]{0,400}\[initialSelectedId[^\]]*\bsearch\b/);
+    expect(src).toMatch(/if \(handledInitialIdRef\.current === initialSelectedId\) return;/);
   });
 });

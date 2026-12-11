@@ -371,7 +371,13 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
       if (input.city?.trim()) updateData.city = input.city.trim();
       if (input.state?.trim()) updateData.state = input.state.trim();
       if (input.cep?.trim()) updateData.cep = input.cep.trim();
+      if (input.origin) updateData.origin = input.origin;
+      if (input.internalResponsible?.trim()) updateData.internalResponsible = input.internalResponsible.trim();
+      if (input.tags?.trim()) updateData.tags = input.tags.trim();
       if (input.observations?.trim()) updateData.observations = input.observations.trim();
+      if (input.contacts && input.contacts.length > 0) {
+        updateData.contactsJson = JSON.stringify(input.contacts);
+      }
     } else {
       if (!duplicate.phone && normalizedPhone) updateData.phone = normalizedPhone;
       if ((!duplicate.whatsapp || duplicate.whatsapp === "") && normalizedWhatsapp) updateData.whatsapp = normalizedWhatsapp;
