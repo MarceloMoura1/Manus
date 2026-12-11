@@ -45,6 +45,10 @@ import {
 } from "@/lib/attendance-launch-intent";
 import { useUserPersonalization } from "@/hooks/useUserPersonalization";
 import {
+  getConversationDraft,
+  setConversationDraft,
+} from '@/lib/conversationDrafts';
+import {
   conversationFilterStorageKey,
   readConversationFilters,
   writeConversationFilters,
@@ -2129,7 +2133,20 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const handledAttendanceLaunch = React.useRef(0);
   const [crmHandoffState, setCrmHandoffState] = React.useState<'idle' | 'resolving' | 'composer' | 'error'>(() => crmIntent ? 'resolving' : 'idle');
   const [conversations, setConversations] = React.useState<any[]>([]);
-  const [messageInput, setMessageInput] = React.useState('');
+  const [draftsByConversation, setDraftsByConversation] = React.useState<Record<string, string>>({});
+  const messageInput = getConversationDraft(draftsByConversation, selectedConversation);
+  const setMessageInputForConversation = React.useCallback(
+    (conversationId: string | null | undefined, nextValue: string) => {
+      setDraftsByConversation(prev => setConversationDraft(prev, conversationId, nextValue));
+    },
+    [],
+  );
+  const setMessageInput = React.useCallback(
+    (nextValue: string) => {
+      setMessageInputForConversation(selectedConversation, nextValue);
+    },
+    [selectedConversation, setMessageInputForConversation],
+  );
   const [attachment, setAttachment] = React.useState<PreparedOutboundAttachment | null>(null);
   const [isSendingMessage, setIsSendingMessage] = React.useState(false);
   const [optimisticMessages, setOptimisticMessages] = React.useState<any[]>([]);
@@ -2172,7 +2189,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const messageInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => { replyTargetRef.current = replyTarget; }, [replyTarget]);
-  React.useEffect(() => { setReplyTarget(null); setEditTarget(null); }, [selectedConversation]);
+  React.useEffect(() => { setReplyTarget(null); setEditTarget(null); setAttachment(null); }, [selectedConversation]);
 
   React.useEffect(() => {
     if (!attendanceLaunch || attendanceLaunch === handledAttendanceLaunch.current) return;
@@ -2747,6 +2764,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const sendCurrentMessage = React.useCallback(async () => {
     if (!selectedConv || (!messageInput.trim() && !attachment) || isSendingMessage) return;
     if (waConnected === false) { showToast('WhatsApp desconectado. Reconecte em Configurações.', 'error'); return; }
+    const targetConversationId = selectedConv.id;
     const textToSend = messageInput.trim();
     const attachmentToSend = attachment;
     const replyTo = replyTarget;
@@ -2789,7 +2807,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       optimistic: true,
       status: 'sending',
     }]);
-    setMessageInput('');
+    setMessageInputForConversation(targetConversationId, '');
     setAttachment(null);
     setIsSendingMessage(true);
     try {
@@ -2829,7 +2847,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       }
     } catch (error) {
       setOptimisticMessages(previous => previous.filter(message => message.id !== optimisticId));
-      setMessageInput(textToSend);
+      setMessageInputForConversation(targetConversationId, textToSend);
       setAttachment(attachmentToSend);
       if (isDefinitiveOutboundClientFailure(error)) await outboundAttemptLedger.release(stableAttempt);
       else await outboundAttemptLedger.transition(stableAttempt, "uncertain");
@@ -2837,7 +2855,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     } finally {
       setIsSendingMessage(false);
     }
-  }, [attachment, clientId, isSendingMessage, messageInput, refetchMessages, replyTarget, selectedConv, sendAttachmentMutation, sendMessageMutation, sessionData?.userEmail, sessionData?.userName, waConnected]);
+  }, [attachment, clientId, isSendingMessage, messageInput, refetchMessages, replyTarget, selectedConv, sendAttachmentMutation, sendMessageMutation, sessionData?.userEmail, sessionData?.userName, setMessageInputForConversation, waConnected]);
 
   const formatTime = (ts: any) => {
     if (!ts) return '';
@@ -2904,7 +2922,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
         }
       );
       setEditTarget(null);
-      setMessageInput('');
+      setMessageInputForConversation(selectedConv.id, '');
       await refetchMessages();
       void utils.conversations.list.invalidate();
       showToast('Mensagem editada com sucesso!', 'success');
@@ -2913,7 +2931,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     } finally {
       setIsSavingEdit(false);
     }
-  }, [editMessageMutation, editTarget, isSavingEdit, messageInput, refetchMessages, selectedConv, utils.conversations.list, utils.conversations.messages]);
+  }, [editMessageMutation, editTarget, isSavingEdit, messageInput, refetchMessages, selectedConv, setMessageInputForConversation, utils.conversations.list, utils.conversations.messages]);
 
   const jumpToQuotedMessage = React.useCallback((messageId: string) => {
     const element = messageElementRefs.current.get(messageId);
