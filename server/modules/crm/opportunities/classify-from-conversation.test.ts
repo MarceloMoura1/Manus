@@ -152,6 +152,17 @@ describe("classifyFromConversation", () => {
     expect(res.crmClientId).toBe("crm-new-2");
     expect(res.opportunity.publicId).toBe("opp-new-2");
     expect(mockCreateLead).toHaveBeenCalledTimes(1);
+    expect(mockCreateLead).toHaveBeenCalledWith(
+      "tenant-1",
+      expect.objectContaining({
+        companyName: "João",
+        tags: "atendimento, etapa:qualificado",
+      }),
+      "Operador"
+    );
+    // Garante que nunca tenta atualizar coluna inexistente lead_stage em megadesk_crm_clients
+    const executedSqls = mockExecute.mock.calls.map((c) => String(c[0] ?? ""));
+    expect(executedSqls.some((s) => s.includes("lead_stage"))).toBe(false);
     expect(mockCreateOpportunity).toHaveBeenCalledWith(
       "tenant-1",
       expect.objectContaining({

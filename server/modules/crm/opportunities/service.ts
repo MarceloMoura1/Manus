@@ -356,14 +356,6 @@ export async function classifyFromConversation(
       );
       if (existingClientRows?.[0]?.crm_client_id) {
         resolvedCrmClientId = String(existingClientRows[0].crm_client_id);
-        if (existingClientRows[0].status === "lead") {
-          await pool.execute(
-            `UPDATE megadesk_crm_clients
-             SET lead_stage = 'qualificado', updated_at = NOW()
-             WHERE client_id = ? AND crm_client_id = ? AND status = 'lead'`,
-            [clientId, resolvedCrmClientId]
-          );
-        }
       }
     }
 
@@ -377,19 +369,13 @@ export async function classifyFromConversation(
           whatsapp: rawPhone,
           origin: "whatsapp",
           internalResponsible: actor,
-          tags: "atendimento, lead_classificado",
+          tags: "atendimento, etapa:qualificado",
           observations: `Lead classificado manualmente a partir da conversa ${input.conversationId}.`,
           contacts: [],
         }),
         actor
       );
       resolvedCrmClientId = created.crmClientId;
-      await pool.execute(
-        `UPDATE megadesk_crm_clients
-         SET lead_stage = 'qualificado', updated_at = NOW()
-         WHERE client_id = ? AND crm_client_id = ? AND status = 'lead'`,
-        [clientId, resolvedCrmClientId]
-      );
     }
 
     if (conv && String(conv.crm_client_id || "").trim() !== resolvedCrmClientId) {
@@ -459,9 +445,15 @@ export async function classifyFromConversation(
   } catch (error: any) {
     if (error instanceof TRPCError) throw error;
     console.error("[CRM Opportunities] Erro ao classificar lead da conversa:", error);
+    const detail =
+      typeof error?.sqlMessage === "string" && error.sqlMessage.trim()
+        ? error.sqlMessage.trim()
+        : typeof error?.message === "string" && error.message.trim()
+          ? error.message.trim()
+          : "Não foi possível classificar o lead no Funil de Vendas.";
     throw new TRPCError({
       code: "INTERNAL_SERVER_ERROR",
-      message: "Não foi possível classificar o lead no Funil de Vendas.",
+      message: detail,
     });
   }
 }
