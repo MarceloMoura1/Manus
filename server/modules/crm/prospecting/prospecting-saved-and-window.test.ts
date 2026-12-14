@@ -9,8 +9,8 @@ import {
 } from "./prospecting-queue-worker";
 import {
   enqueueOutreachCampaign,
+  filterProspectedPlaces,
   getSavedProspectingSearch,
-  importProspectedLeads,
   listSavedProspectingSearches,
   loadConversationHistoryIndex,
   searchBusinesses,
@@ -31,17 +31,6 @@ const mockGetSession = vi.fn();
 vi.mock("../../../evolution/session-store", () => ({
   getSession: (...args: unknown[]) => mockGetSession(...args),
   instanceNameFor: (clientId: string) => `megadesk-${clientId}`,
-}));
-
-const mockCreateLead = vi.fn();
-vi.mock("../leads/repository", () => ({
-  createLead: (...args: unknown[]) => mockCreateLead(...args),
-}));
-
-const mockEvoCheckWhatsappNumbers = vi.fn();
-vi.mock("../../../evolution/client", () => ({
-  evoCheckWhatsappNumbers: (...args: unknown[]) => mockEvoCheckWhatsappNumbers(...args),
-  sendText: vi.fn(),
 }));
 
 describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mensagem Individual", () => {
@@ -689,196 +678,86 @@ describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mens
     }
   });
 
-  it("reconhece histórico de conversa e retorna secondaryPhone quando o 2º telefone está salvo em contacts_json", async () => {
-    mockQuery.mockImplementation(async (sql: string, params?: any[]) => {
-      if (sql.includes("FROM megadesk_crm_prospecting_searches") && sql.includes("LIMIT 1")) {
-        return [
-          [
-            {
-              id: "ps-sec-1",
-              niche: "Eventos",
-              searched_terms_json: JSON.stringify(["Eventos"]),
-              city: "Curitiba",
-              state: "PR",
-              results_json: JSON.stringify([
-                {
-                  placeId: "cid-two-phones",
-                  name: "Produtora Dois Telefones",
-                  category: "Eventos",
-                  phone: "554133334444",
-                  formattedPhone: "(41) 3333-4444",
-                  isProbableMobile: false,
-                  website: "",
-                  address: "Rua X, 10 - Curitiba",
-                  rating: 4.8,
-                  userRatingCount: 25,
-                  googleMapsUri: "",
-                  alreadyInCrm: false,
-                  matchedTerm: "Eventos",
-                  leadScore: 85,
-                },
-              ]),
-              results_count: 1,
-              credits_used: 1,
-              created_at: "2026-12-11T10:00:00.000Z",
-              updated_at: "2026-12-11T10:00:00.000Z",
-            },
-          ],
-        ];
-      }
-      if (sql.includes("FROM megadesk_crm_clients")) {
-        expect(params).toEqual(["tenant-alpha"]);
-        return [
-          [
-            {
-              crm_client_id: "lead-two-phones",
-              company_name: "Produtora Dois Telefones",
-              phone: "554133334444",
-              whatsapp: "554133334444",
-              contacts_json: JSON.stringify([
-                { name: "Telefone secundário", role: "Secundário", phone: "5541998765432" },
-              ]),
-              tags: "origem:prospeccao_google",
-            },
-          ],
-        ];
-      }
-      if (sql.includes("FROM megadesk_crm_prospecting_queue")) {
-        return [[]];
-      }
-      if (sql.includes("FROM megadesk_domain_conversations")) {
-        // Histórico existe apenas no 2º telefone (sem DDI 55)
-        return [
-          [
-            {
-              phone_raw: "41998765432",
-              last_at: new Date("2026-12-09T18:00:00.000Z"),
-            },
-          ],
-        ];
-      }
-      return [[]];
-    });
-
-    const detail = await getSavedProspectingSearch("tenant-alpha", "ps-sec-1");
-    expect(detail).not.toBeNull();
-    expect(detail!.items).toHaveLength(1);
-    const item = detail!.items[0];
-    expect(item.alreadyInCrm).toBe(true);
-    expect(item.secondaryPhone).toBe("5541998765432");
-    expect(item.secondaryFormattedPhone).toBe("+55 41 99876-5432");
-    expect(item.hasConversationHistory).toBe(true);
-    expect(item.lastConversationAt).toBe("2026-12-09T18:00:00.000Z");
-  });
-
-  it("salva secondaryPhone em contacts_json na importação e evita duplicar conta se o 2º telefone já existir no tenant", async () => {
-    mockQuery.mockImplementation(async (sql: string) => {
-      if (sql.includes("FROM megadesk_crm_clients")) {
-        return [
-          [
-            {
-              crm_client_id: "existing-lead-1",
-              company_name: "Empresa Já Existente",
-              phone: "554130001111",
-              whatsapp: "554130001111",
-              contacts_json: JSON.stringify([{ name: "2º tel", phone: "5541991112222" }]),
-            },
-          ],
-        ];
-      }
-      return [[]];
-    });
-    mockCreateLead.mockResolvedValue({ id: "new-lead-99" });
-
-    const res = await importProspectedLeads("tenant-alpha", {
-      niche: "Eventos",
-      city: "Curitiba",
-      state: "PR",
-      items: [
-        {
-          placeId: "place-new",
-          name: "Nova Produtora Ltda",
-          phone: "554132223333",
-          secondaryPhone: "(41) 99777-8888",
-          website: "",
-          address: "Rua Nova, 50 - Curitiba",
-          city: "Curitiba",
-          state: "PR",
-          category: "Eventos",
-          rating: 4.9,
-          userRatingCount: 12,
-          googleMapsUri: "",
-        },
-        {
-          placeId: "place-dup-via-secondary",
-          name: "Outro Nome Mesmo 2º Tel",
-          phone: "554139990000",
-          secondaryPhone: "41991112222",
-          website: "",
-          address: "Rua X, 99 - Curitiba",
-          city: "Curitiba",
-          state: "PR",
-          category: "Eventos",
-          rating: 4.1,
-          userRatingCount: 4,
-          googleMapsUri: "",
-        },
+  it("aplica filtro estrito onlyWithPhone e preserva telefone principal sem campos de 2º telefone", () => {
+    const filtered = filterProspectedPlaces(
+      [
+        { placeId: "1", name: "Válida", website: "", phone: "5541999991111" },
+        { placeId: "2", name: "Curto", website: "", phone: "12345" },
+        { placeId: "3", name: "Vazio", website: "", phone: "" },
       ],
-    });
+      { websiteFilter: "all", onlyWithPhone: true }
+    );
 
-    expect(res.importedCount).toBe(1);
-    expect(res.skippedDuplicatesCount).toBe(1);
-    expect(mockCreateLead).toHaveBeenCalledTimes(1);
-    const createdPayload = mockCreateLead.mock.calls[0][1];
-    expect(createdPayload.phone).toBe("554132223333");
-    expect(createdPayload.contacts).toEqual([
-      expect.objectContaining({
-        phone: "5541997778888",
-      }),
-    ]);
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].placeId).toBe("1");
+    expect(filtered[0].phone).toBe("5541999991111");
   });
 
-  it("respeita selectedPhonesByLeadId ao enfileirar abordagem usando o 2º telefone escolhido da conta", async () => {
-    const insertedRows: any[][] = [];
-    mockEvoCheckWhatsappNumbers.mockResolvedValue({
-      "5541998887777": {
-        hasWhatsapp: true,
-        canonicalPhone: "5541998887777",
-        jid: "5541998887777@s.whatsapp.net",
-      },
+  it("bloqueia envio na fila para leads marcados com whatsapp:inativo e preserva whatsappStatus inactive na pesquisa salva", async () => {
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM megadesk_crm_prospecting_searches") && sql.includes("LIMIT 1")) {
+        return [[{
+          id: "ps-wa-1",
+          niche: "Eventos",
+          searched_terms_json: JSON.stringify(["Eventos"]),
+          city: "Curitiba",
+          state: "PR",
+          results_json: JSON.stringify([
+            {
+              placeId: "cid-wa-inactive",
+              name: "Empresa Fixo Sem WA",
+              category: "Eventos",
+              phone: "554133334444",
+              formattedPhone: "",
+              isProbableMobile: false,
+              website: "",
+              address: "Rua X, 10 - Curitiba",
+              rating: 4.5,
+              userRatingCount: 10,
+              googleMapsUri: "",
+              whatsappStatus: "unknown",
+            },
+          ]),
+          results_count: 1,
+          credits_used: 1,
+          created_at: "2026-12-10T10:00:00.000Z",
+          updated_at: "2026-12-10T10:00:00.000Z",
+        }]];
+      }
+      if (sql.includes("FROM megadesk_crm_clients")) {
+        return [[{
+          crm_client_id: "lead-wa-inactive",
+          company_name: "Empresa Fixo Sem WA",
+          phone: "554133334444",
+          whatsapp: "554133334444",
+          tags: "origem:prospeccao_google, whatsapp:inativo",
+        }]];
+      }
+      return [[]];
     });
 
-    mockExecute.mockImplementation(async (sql: string, values: any[] = []) => {
+    const saved = await getSavedProspectingSearch("tenant-alpha", "ps-wa-1");
+    expect(saved?.items[0].phone).toBe("554133334444");
+    expect(saved?.items[0].formattedPhone).toBe("(41) 3333-4444");
+    expect(saved?.items[0].whatsappStatus).toBe("inactive");
+    expect((saved?.items[0] as any).secondaryPhone).toBeUndefined();
+
+    mockExecute.mockImplementation(async (sql: string) => {
       if (sql.includes("FROM megadesk_crm_clients")) {
-        return [
-          [
-            {
-              crmClientId: "lead-dual-1",
-              companyName: "Empresa Dual Tel",
-              phone: "554133331111",
-              whatsapp: "554133331111",
-              city: "Curitiba",
-              tags: "origem:prospeccao_google, prospeccao:eventos, whatsapp:inativo",
-            },
-          ],
-          [],
-        ];
-      }
-      if (sql.includes("SELECT phone FROM megadesk_crm_prospecting_queue")) {
-        return [[], []];
-      }
-      if (sql.includes("SELECT COUNT(*) AS sentToday")) {
-        return [[{ sentToday: 0 }], []];
-      }
-      if (sql.includes("INSERT INTO megadesk_crm_prospecting_queue")) {
-        insertedRows.push(values);
-        return [{ affectedRows: 1 }, []];
+        return [[{
+          crmClientId: "lead-wa-inactive",
+          companyName: "Empresa Fixo Sem WA",
+          phone: "554133334444",
+          whatsapp: "554133334444",
+          city: "Curitiba",
+          tags: "origem:prospeccao_google, whatsapp:inativo",
+        }], []];
       }
       return [[], []];
     });
 
-    const res = await enqueueOutreachCampaign("tenant-alpha", "usr-1", {
-      leadIds: ["lead-dual-1"],
+    const enqueued = await enqueueOutreachCampaign("tenant-alpha", "usr-1", {
+      leadIds: ["lead-wa-inactive"],
       messageTemplate: "Olá {empresa}, tudo bem?",
       minDelaySeconds: 60,
       maxDelaySeconds: 150,
@@ -888,15 +767,9 @@ describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mens
       windowEnd: "18:30",
       cadenceMode: "distribute_window",
       customMessagesByLeadId: {},
-      selectedPhonesByLeadId: {
-        "lead-dual-1": "(41) 99888-7777",
-      },
     });
 
-    expect(res.queuedCount).toBe(1);
-    expect(insertedRows).toHaveLength(1);
-    expect(insertedRows[0][1]).toBe("tenant-alpha");
-    expect(insertedRows[0][3]).toBe("lead-dual-1");
-    expect(insertedRows[0][5]).toBe("5541998887777");
+    expect(enqueued.queuedCount).toBe(0);
+    expect(enqueued.skippedCount).toBe(1);
   });
 });
