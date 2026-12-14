@@ -3517,7 +3517,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
         canManageClients={!!sessionData && canAccessErpClients(sessionData)}
         onClose={() => setConversationDetailsOpen(false)}
         onContactUpdated={({ displayName, companyText }) => setConversations(current => current.map(item => item.contactId === selectedConv.contactId ? { ...item, name: displayName, companyText } : item))}
-        onCrmLinked={({ crmClientId, companyName }) => setConversations(current => current.map(item => item.contactId === selectedConv.contactId ? { ...item, crmClientId, companyName: companyName ?? null } : item))}
+        onCrmLinked={({ crmClientId, companyName, crmClientStatus }) => setConversations(current => current.map(item => item.contactId === selectedConv.contactId ? { ...item, crmClientId, companyName: companyName ?? null, ...(crmClientStatus !== undefined ? { crmClientStatus } : {}) } : item))}
         onToast={showToast}
         onAssumeConversation={convId => {
           selectInboxView('open');

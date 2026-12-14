@@ -170,7 +170,7 @@ export const crmRouter = router({
     .input(z.object({ cpfCnpj: z.string().max(20).optional().default(""), phone: z.string().max(40).optional().default("") }).strict())
     .query(async ({ input, ctx }) => {
       const tenantId = requireCrmCustomerCommercialAccess(ctx);
-      const duplicate = await findDuplicateCrmClient(tenantId, input);
+      const duplicate = await findDuplicateCrmClient(tenantId, input, undefined, { walletOnly: true });
       return duplicate ? {
         crmClientId: duplicate.crmClientId,
         companyName: duplicate.companyName,
@@ -274,7 +274,23 @@ export const crmRouter = router({
         status: merged.status, origin: merged.origin, internalResponsible: merged.internalResponsible ?? "", tags: merged.tags ?? "", observations: merged.observations ?? "", contacts: input.data.contacts ?? [],
       });
       try {
-        await updateCrmClient(input.crmClientId, tenantId, input.data);
+        const updatePayload = { ...input.data };
+        const effectiveStatus = updatePayload.status ?? existing.status;
+        if (effectiveStatus === "ativo") {
+          const baseTags = updatePayload.tags !== undefined ? updatePayload.tags : (existing.tags ?? "");
+          const cleanedTags = String(baseTags || "")
+            .split(",")
+            .map((t) => t.trim())
+            .filter((t) => {
+              const lower = t.toLowerCase();
+              return Boolean(t) && lower !== "etapa:descartado" && lower !== "sem_demanda_atual";
+            })
+            .join(", ");
+          if (cleanedTags !== baseTags) {
+            updatePayload.tags = cleanedTags;
+          }
+        }
+        await updateCrmClient(input.crmClientId, tenantId, updatePayload);
         const actor = timelineActor(ctx);
         const statusChanged = input.data.status !== undefined && input.data.status !== existing.status;
         const updatedFields = Object.keys(input.data).filter(field => field !== "status");

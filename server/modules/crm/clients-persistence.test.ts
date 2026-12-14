@@ -6,8 +6,12 @@ import {
   getCrmClientLifecycleCounts,
   listCrmClients,
 } from "../../db-crm";
-import { deleteLead } from "./leads/repository";
+import { convertLeadToClient, deleteLead } from "./leads/repository";
 import { executeHermesCrmAction } from "../../hermes-crm-actions";
+import {
+  ensurePipelineQualificationOpportunity,
+  isCommercialQualificationReason,
+} from "./prospecting/prospecting-triage";
 
 vi.mock("../../db", () => ({
   getPool: vi.fn(),
@@ -351,5 +355,126 @@ describe("MegaDesk CRM — Persistência, Restauração e Contagem de Clientes (
     expect(params).toContain("active");
     expect(params).toContain("whatsapp");
     expect(params).toContain("cliente-754edffb-5c94-4ab7-a0fe-26ecc519d0a0");
+  });
+
+  it("findDuplicateCrmClient com walletOnly ignora leads e leads descartados para não bloquear cadastro manual em CRM > Clientes", async () => {
+    const queryMock = vi.fn().mockResolvedValueOnce([[]]);
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      query: queryMock,
+      execute: vi.fn(),
+    } as any);
+
+    const dup = await findDuplicateCrmClient(
+      "tenant-fayers",
+      { phone: "41995595091" },
+      undefined,
+      { walletOnly: true }
+    );
+
+    expect(dup).toBeNull();
+    const sqlStr = String(queryMock.mock.calls[0][0]);
+    expect(sqlStr).toContain("status <> 'lead'");
+    expect(sqlStr).toContain("sem_demanda_atual");
+  });
+
+  it("convertLeadToClient promove lead descartado (status='inativo', ex.: Seven Publications) para Cliente Ativo limpando tags de descarte", async () => {
+    const connExecute = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes("SELECT crm_client_id, company_name, status, tags")) {
+        return [[{
+          crm_client_id: "crm-seven-1",
+          company_name: "Seven Publications Company Ltda.",
+          status: "inativo",
+          tags: "origem:prospeccao_google, etapa:descartado, sem_demanda_atual",
+        }]];
+      }
+      if (sql.includes("UPDATE megadesk_crm_clients")) {
+        return [{ affectedRows: 1 }];
+      }
+      return [{ affectedRows: 1 }];
+    });
+    const fakeConn = {
+      beginTransaction: vi.fn(),
+      commit: vi.fn(),
+      rollback: vi.fn(),
+      release: vi.fn(),
+      execute: connExecute,
+    };
+    vi.mocked(dbMod.getPool).mockReturnValue({
+      getConnection: vi.fn().mockResolvedValue(fakeConn),
+    } as any);
+
+    const converted = await convertLeadToClient(
+      "tenant-fayers",
+      {
+        crmClientId: "crm-seven-1",
+        companyName: "Seven Publications Company Ltda.",
+        customerType: "company",
+        responsibleName: "Carlos",
+        phone: "(41) 99559-5091",
+        email: "contato@seven.com.br",
+        city: "Curitiba",
+        state: "PR",
+      },
+      "Marcelo"
+    );
+
+    expect(converted.crmClientId).toBe("crm-seven-1");
+    expect(converted.companyName).toBe("Seven Publications Company Ltda.");
+    const updateCall = connExecute.mock.calls.find(([sql]) =>
+      String(sql).includes("UPDATE megadesk_crm_clients")
+    );
+    expect(updateCall).toBeDefined();
+    expect(String(updateCall![0])).toContain("status = 'ativo'");
+    expect(String(updateCall![0])).toContain("status IN ('lead', 'inativo')");
+    const updateParams = updateCall![1] as unknown[];
+    expect(updateParams[0]).toBe("origem:prospeccao_google");
+    expect(updateParams).toContain("5541995595091");
+    expect(updateParams).toContain("Curitiba");
+    expect(updateParams).toContain("PR");
+  });
+
+  it("ensurePipelineQualificationOpportunity cria pipeline/Qualificação e card isolados por client_id para qualquer tenant sem duplicar aberto", async () => {
+    const emitted: Array<{ tenantId: string; event: string; payload: Record<string, unknown> }> = [];
+    const executeMock = vi.fn().mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM megadesk_crm_stages")) {
+        return [[]]; // Tenant novo sem funil ainda
+      }
+      if (sql.includes("INSERT INTO megadesk_crm_pipelines")) {
+        return [{ insertId: 50 }];
+      }
+      if (sql.includes("INSERT INTO megadesk_crm_stages")) {
+        return [{ insertId: 501 }];
+      }
+      if (sql.includes("FROM megadesk_crm_opportunities")) {
+        return [[]]; // Sem oportunidade aberta
+      }
+      if (sql.includes("INSERT INTO megadesk_crm_opportunities")) {
+        return [{ insertId: 9001 }];
+      }
+      return [{ affectedRows: 1 }];
+    });
+
+    const created = await ensurePipelineQualificationOpportunity(
+      {
+        tenantId: "tenant-qualquer-novo",
+        conversationId: "conv-abc",
+        crmClientId: "crm-lead-1",
+        title: "Empresa XYZ — Pedido de orçamento",
+        summary: "Precisa de orçamento para 20 unidades",
+      },
+      {
+        pool: { execute: executeMock } as any,
+        emitEvent: async (tenantId, event, payload) => {
+          emitted.push({ tenantId, event, payload });
+        },
+      }
+    );
+
+    expect(created.alreadyExisted).toBe(false);
+    expect(created.stageId).toBe(501);
+    expect(emitted.some((e) => e.tenantId === "tenant-qualquer-novo" && e.event === "crm:pipeline_updated")).toBe(true);
+    expect(emitted.some((e) => e.tenantId === "tenant-qualquer-novo" && e.event === "crm:leads_updated")).toBe(true);
+    expect(isCommercialQualificationReason("Cliente pediu orçamento de locação")).toBe(true);
+    expect(isCommercialQualificationReason("Quero cancelar boleto antigo")).toBe(false);
   });
 });

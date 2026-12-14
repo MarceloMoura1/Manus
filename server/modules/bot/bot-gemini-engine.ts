@@ -25,10 +25,12 @@ import { getTenantNicheContext, hasTenantDeliveryAccess } from "../niche-guard";
 import { getRestaurantMenuCatalog, ingestExternalDeliveryOrder } from "../delivery/delivery.service";
 import { DEFAULT_BOT_SETTINGS, getBotSettings, stripEmojisFromText } from "./bot-settings.service";
 import {
+  ensurePipelineQualificationOpportunity,
   executeDismissB2bProspect,
   executeQualifyB2bProspect,
   executeRecordB2bInterestProgress,
   formatB2bHandoffMessage,
+  isCommercialQualificationReason,
   loadB2bProspectingContext,
 } from "../crm/prospecting/prospecting-triage";
 
@@ -251,9 +253,31 @@ export async function processCognitiveBotMessage(
               email,
               notes,
             });
+            try {
+              await pool.execute(
+                `UPDATE megadesk_domain_conversations
+                 SET crm_client_id = COALESCE(crm_client_id, ?), updated_at = NOW()
+                 WHERE client_id = ? AND conversation_id = ?`,
+                [res.lead.crmClientId, tenantId, conversationId]
+              );
+              await ensurePipelineQualificationOpportunity(
+                {
+                  tenantId,
+                  conversationId,
+                  crmClientId: res.lead.crmClientId,
+                  title: `${name || customerName || "Lead"} — ${notes.slice(0, 90)}`,
+                  summary: notes,
+                  sourceLabel: "Atendimento IA",
+                },
+                { pool }
+              );
+              b2bTriageHandled = true;
+            } catch (pipelineErr) {
+              console.error("[BotGeminiEngine] Falha ao criar oportunidade em Qualificação via capture_lead:", pipelineErr);
+            }
             return {
               success: true,
-              message: "Lead registrado/atualizado com sucesso no CRM.",
+              message: "Lead registrado/atualizado e qualificado no Funil de Vendas com sucesso.",
               leadId: res.lead.crmClientId,
             };
           } catch (err: any) {
@@ -298,6 +322,35 @@ export async function processCognitiveBotMessage(
               };
             } catch (err: any) {
               console.error("[BotGeminiEngine] Falha ao qualificar B2B via transfer_to_human:", err);
+            }
+          } else if (!b2bTriageHandled && isCommercialQualificationReason(reason || text)) {
+            try {
+              const summaryText = (reason || text || "Interesse comercial identificado no atendimento").trim();
+              const leadRes = await saveLead(tenantId, {
+                name: customerName || phone,
+                phone,
+                notes: summaryText,
+              });
+              await pool.execute(
+                `UPDATE megadesk_domain_conversations
+                 SET crm_client_id = COALESCE(crm_client_id, ?), updated_at = NOW()
+                 WHERE client_id = ? AND conversation_id = ?`,
+                [leadRes.lead.crmClientId, tenantId, conversationId]
+              );
+              await ensurePipelineQualificationOpportunity(
+                {
+                  tenantId,
+                  conversationId,
+                  crmClientId: leadRes.lead.crmClientId,
+                  title: `${customerName || "Lead"} — ${summaryText.slice(0, 90)}`,
+                  summary: summaryText,
+                  sourceLabel: "Atendimento IA",
+                },
+                { pool }
+              );
+              b2bTriageHandled = true;
+            } catch (pipelineErr) {
+              console.error("[BotGeminiEngine] Falha ao qualificar lead comercial no Funil via transfer_to_human:", pipelineErr);
             }
           }
           requestedHumanTransfer = true;

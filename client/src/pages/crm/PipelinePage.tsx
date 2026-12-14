@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { useCrmLiveSync } from "@/hooks/useCrmLiveSync";
 import { toast } from "sonner";
@@ -42,6 +42,8 @@ import {
   Sparkles,
   ExternalLink,
   Trash2,
+  Save,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -129,8 +131,43 @@ export function PipelinePage({
   const [activityDueAt, setActivityDueAt] = useState("");
   const [activityAssignedTo, setActivityAssignedTo] = useState("");
 
-  // Detail Active Tab
+  // Detail Active Tab & Inline Edit State
   const [detailTab, setDetailTab] = useState<"details" | "activities" | "history">("details");
+  const [editTitle, setEditTitle] = useState("");
+  const [editValue, setEditValue] = useState("");
+  const [editExpectedCloseDate, setEditExpectedCloseDate] = useState("");
+  const [editResponsible, setEditResponsible] = useState("");
+  const [editObservations, setEditObservations] = useState("");
+
+  useEffect(() => {
+    if (!selectedOpportunity) return;
+    setEditTitle(selectedOpportunity.title || "");
+    setEditValue(
+      selectedOpportunity.valueCents > 0
+        ? (selectedOpportunity.valueCents / 100).toFixed(2).replace(".", ",")
+        : ""
+    );
+    setEditExpectedCloseDate(selectedOpportunity.expectedCloseDate || "");
+    setEditResponsible(selectedOpportunity.internalResponsible || "");
+    setEditObservations(selectedOpportunity.observations || "");
+  }, [selectedOpportunity]);
+
+  const handleSaveOpportunityDetails = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOpportunity) return;
+    if (!editTitle.trim()) {
+      toast.error("O título da oportunidade não pode ficar vazio.");
+      return;
+    }
+    updateOpportunityMutation.mutate({
+      opportunityPublicId: selectedOpportunity.publicId,
+      title: editTitle.trim(),
+      valueCents: parseBrlToCents(editValue),
+      expectedCloseDate: editExpectedCloseDate || "",
+      internalResponsible: editResponsible.trim(),
+      observations: editObservations.trim() || null,
+    });
+  };
 
   const { isConnected: isLiveConnected } = useCrmLiveSync({
     invalidateOpportunities: true,
@@ -1402,33 +1439,87 @@ export function PipelinePage({
                 </button>
               </div>
 
-              {/* Tab 1: Details */}
+              {/* Tab 1: Details (Edição direta + atalho Cadastro do Cliente) */}
               {detailTab === "details" && (
-                <div className="space-y-4 text-xs">
-                  <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+                <form
+                  onSubmit={handleSaveOpportunityDetails}
+                  data-testid="opportunity-detail-edit-form"
+                  className="space-y-4 text-xs"
+                >
+                  <div className="space-y-3 rounded-xl border border-slate-200/90 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
                     <div>
-                      <span className="text-slate-500 dark:text-slate-400">Valor da Oportunidade:</span>
-                      <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900 dark:text-white">
-                        {formatCentsToBrl(selectedOpportunity.valueCents)}
+                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                        Título da Negociação *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={editTitle}
+                        onChange={e => setEditTitle(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                          Valor Estimado (R$)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="0,00"
+                          value={editValue}
+                          onChange={e => setEditValue(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                          Previsão de Fechamento
+                        </label>
+                        <input
+                          type="date"
+                          value={editExpectedCloseDate}
+                          onChange={e => setEditExpectedCloseDate(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        />
                       </div>
                     </div>
-                    <div>
-                      <span className="text-slate-500 dark:text-slate-400">Previsão de Fechamento:</span>
-                      <div className="mt-0.5 font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                        {selectedOpportunity.expectedCloseDate || "Não definida"}
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                          Responsável Interno
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Nome do vendedor / responsável"
+                          value={editResponsible}
+                          onChange={e => setEditResponsible(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                        />
+                      </div>
+                      <div>
+                        <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                          Criada em
+                        </span>
+                        <div className="flex h-[34px] items-center rounded-xl border border-slate-200/80 bg-slate-100/70 px-3 font-semibold tabular-nums text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                          {selectedOpportunity.createdAt.slice(0, 10)}
+                        </div>
                       </div>
                     </div>
+
                     <div>
-                      <span className="text-slate-500 dark:text-slate-400">Responsável Interno:</span>
-                      <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200">
-                        {selectedOpportunity.internalResponsible || "Sem atribuição"}
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-slate-500 dark:text-slate-400">Criada em:</span>
-                      <div className="mt-0.5 font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                        {selectedOpportunity.createdAt.slice(0, 10)}
-                      </div>
+                      <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
+                        Observações / Notas da Negociação
+                      </label>
+                      <textarea
+                        rows={4}
+                        placeholder="Adicione detalhes do orçamento, contato, prazos, medidas ou anotações comerciais..."
+                        value={editObservations}
+                        onChange={e => setEditObservations(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                      />
                     </div>
                   </div>
 
@@ -1438,33 +1529,41 @@ export function PipelinePage({
                     </div>
                   )}
 
-                  {selectedOpportunity.observations && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
                     <div>
-                      <h5 className="font-bold text-slate-900 dark:text-white">Observações:</h5>
-                      <p className="mt-1 whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-slate-700 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
-                        {selectedOpportunity.observations}
-                      </p>
+                      {selectedOpportunity.crmClientId && onNavigate && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setIsDetailOpen(false);
+                            onNavigate("clients");
+                          }}
+                          className="gap-1.5 rounded-xl border-slate-200 bg-white text-xs text-blue-600 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-400 dark:hover:bg-blue-950/50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          Abrir Cadastro do Cliente
+                        </Button>
+                      )}
                     </div>
-                  )}
 
-                  {/* Navigation shortcut to customer page */}
-                  {selectedOpportunity.crmClientId && onNavigate && (
-                    <div className="flex justify-end pt-1">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setIsDetailOpen(false);
-                          onNavigate("clients");
-                        }}
-                        className="gap-1.5 rounded-xl border-slate-200 bg-white text-xs text-blue-600 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-400 dark:hover:bg-blue-950/50"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        Abrir Cadastro do Cliente
-                      </Button>
-                    </div>
-                  )}
-                </div>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      data-testid="opportunity-detail-save-btn"
+                      disabled={updateOpportunityMutation.isPending}
+                      className="gap-1.5 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
+                    >
+                      {updateOpportunityMutation.isPending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Save className="h-3.5 w-3.5" />
+                      )}
+                      {updateOpportunityMutation.isPending ? "Salvando..." : "Salvar alterações"}
+                    </Button>
+                  </div>
+                </form>
               )}
 
               {/* Tab 2: Activities */}

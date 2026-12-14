@@ -162,6 +162,22 @@ export const leadConvertInputSchema = z.object({
   ),
   companyName: z.string().trim().min(1).max(255).optional(),
   responsibleName: z.string().trim().max(180).optional(),
+  phone: z.preprocess(
+    val => (val === undefined || val === null ? undefined : typeof val === "string" ? val.trim() : val),
+    z.string().max(40).optional()
+  ),
+  whatsapp: z.preprocess(
+    val => (val === undefined || val === null ? undefined : typeof val === "string" ? val.trim() : val),
+    z.string().max(40).optional()
+  ),
+  email: z.preprocess(
+    val => (val === undefined || val === null ? undefined : typeof val === "string" ? val.trim() : val),
+    z.union([z.literal(""), z.string().email("E-mail inválido.").max(255)]).optional()
+  ),
+  address: z.string().trim().max(255).optional(),
+  city: z.string().trim().max(120).optional(),
+  state: z.string().trim().max(16).optional(),
+  observations: z.string().trim().max(5000).optional(),
   notes: z.string().trim().max(500).optional(),
 });
 

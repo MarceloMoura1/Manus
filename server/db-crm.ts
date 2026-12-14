@@ -285,6 +285,17 @@ export async function getCrmClientById(crmClientId: string, clientId: string) {
  * Centraliza a deduplicação na entidade canônica megadesk_crm_clients:
  * antes de QUALQUER INSERT nessa tabela, faz o lookup por telefone canônico/email e REAPROVEITA o registro se já existir.
  */
+function stripDiscardedLeadTags(tags: string | null | undefined): string {
+  return String(tags || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter((t) => {
+      const lower = t.toLowerCase();
+      return Boolean(t) && lower !== "etapa:descartado" && lower !== "sem_demanda_atual";
+    })
+    .join(", ");
+}
+
 export async function createCrmClient(clientId: string, input: CrmClientInput) {
   const db = getDb();
 
@@ -349,7 +360,11 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
       if (input.cep?.trim()) updateData.cep = input.cep.trim();
       if (input.origin) updateData.origin = input.origin;
       if (input.internalResponsible?.trim()) updateData.internalResponsible = input.internalResponsible.trim();
-      if (input.tags?.trim()) updateData.tags = input.tags.trim();
+      if (input.tags?.trim()) {
+        updateData.tags = targetStatus === "lead" ? input.tags.trim() : stripDiscardedLeadTags(input.tags);
+      } else if (targetStatus !== "lead" && duplicate.tags) {
+        updateData.tags = stripDiscardedLeadTags(duplicate.tags);
+      }
       if (input.observations?.trim()) updateData.observations = input.observations.trim();
       if (input.contacts && input.contacts.length > 0) {
         updateData.contactsJson = JSON.stringify(input.contacts);
@@ -373,7 +388,11 @@ export async function createCrmClient(clientId: string, input: CrmClientInput) {
       if (input.cep?.trim()) updateData.cep = input.cep.trim();
       if (input.origin) updateData.origin = input.origin;
       if (input.internalResponsible?.trim()) updateData.internalResponsible = input.internalResponsible.trim();
-      if (input.tags?.trim()) updateData.tags = input.tags.trim();
+      if (input.tags?.trim()) {
+        updateData.tags = stripDiscardedLeadTags(input.tags);
+      } else if (duplicate.tags) {
+        updateData.tags = stripDiscardedLeadTags(duplicate.tags);
+      }
       if (input.observations?.trim()) updateData.observations = input.observations.trim();
       if (input.contacts && input.contacts.length > 0) {
         updateData.contactsJson = JSON.stringify(input.contacts);
@@ -519,7 +538,7 @@ export async function findDuplicateCrmClient(
     contacts?: Array<{ phone?: string; whatsapp?: string; email?: string }>;
   },
   excludeCrmClientId?: string,
-  options?: { includeArchived?: boolean }
+  options?: { includeArchived?: boolean; walletOnly?: boolean }
 ): Promise<{
   crmClientId: string;
   companyName: string;
@@ -527,6 +546,7 @@ export async function findDuplicateCrmClient(
   phone: string | null;
   whatsapp: string | null;
   email: string | null;
+  tags?: string | null;
   status?: string;
   lifecycleState?: string;
   matchedField?: "cpfCnpj" | "phone" | "whatsapp" | "email";
@@ -609,13 +629,16 @@ export async function findDuplicateCrmClient(
   }
 
   const includeArchived = options?.includeArchived ?? false;
+  const walletOnlyClause = options?.walletOnly
+    ? " AND status <> 'lead' AND NOT (status = 'inativo' AND (LOWER(COALESCE(tags, '')) LIKE '%origem:prospeccao_google%' OR LOWER(COALESCE(tags, '')) LIKE '%sem_demanda_atual%'))"
+    : "";
   const pool = getPool();
   const [rows] = await pool.query(
     `SELECT crm_client_id AS crmClientId, company_name AS companyName,
-            cpf_cnpj AS cpfCnpj, phone, whatsapp, email,
+            cpf_cnpj AS cpfCnpj, phone, whatsapp, email, tags,
             status, lifecycle_state AS lifecycleState
      FROM megadesk_crm_clients
-     WHERE client_id = ?${includeArchived ? "" : " AND lifecycle_state <> 'archived'"} AND (${clauses.join(" OR ")})${excludeCrmClientId ? " AND crm_client_id <> ?" : ""}
+     WHERE client_id = ?${includeArchived ? "" : " AND lifecycle_state <> 'archived'"}${walletOnlyClause} AND (${clauses.join(" OR ")})${excludeCrmClientId ? " AND crm_client_id <> ?" : ""}
      ORDER BY CASE WHEN lifecycle_state = 'active' THEN 0 WHEN lifecycle_state = 'inactive' THEN 1 ELSE 2 END, updated_at DESC, created_at DESC LIMIT 1`,
     values,
   ) as any[];
@@ -639,6 +662,7 @@ export async function findDuplicateCrmClient(
     phone: match.phone ?? null,
     whatsapp: match.whatsapp ?? null,
     email: match.email ?? null,
+    tags: match.tags ?? null,
     status: match.status ?? "lead",
     lifecycleState: match.lifecycleState ?? "active",
     matchedField,

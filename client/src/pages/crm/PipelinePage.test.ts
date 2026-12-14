@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 // Test helper logic mirroring PipelinePage business presentation
 function formatCentsToBrl(cents: number): string {
@@ -155,6 +157,35 @@ describe("MegaDesk CRM — Etapa 2B.4: Interface e Apresentação do Funil Kanba
       expect(explicitLost("Preço acima do orçamento").lossReason).toBe("Preço acima do orçamento");
       expect(() => explicitLost("")).toThrow("Motivo de perda é obrigatório ao marcar a oportunidade como perdida.");
       expect(() => explicitLost("   ")).toThrow("Motivo de perda é obrigatório ao marcar a oportunidade como perdida.");
+    });
+  });
+
+  describe("5. Edição direta no modal do Funil e atalhos Cadastrar cliente em Leads e Detalhes da conversa", () => {
+    it("permite edição direta e salvamento no modal de detalhes da oportunidade mantendo Abrir Cadastro do Cliente", () => {
+      const pipelineSource = readFileSync(
+        resolve(process.cwd(), "client/src/pages/crm/PipelinePage.tsx"),
+        "utf8",
+      );
+      expect(pipelineSource).toContain('data-testid="opportunity-detail-edit-form"');
+      expect(pipelineSource).toContain('data-testid="opportunity-detail-save-btn"');
+      expect(pipelineSource).toContain("handleSaveOpportunityDetails");
+      expect(pipelineSource).toContain("Salvar alterações");
+      expect(pipelineSource).toContain("Abrir Cadastro do Cliente");
+    });
+
+    it("oferece mini cadastro 'Cadastrar cliente' em LeadsPage e atalho dedicado em ConversationDetailsPanel", () => {
+      const leadsSource = readFileSync(
+        resolve(process.cwd(), "client/src/pages/crm/LeadsPage.tsx"),
+        "utf8",
+      );
+      const detailsSource = readFileSync(
+        resolve(process.cwd(), "client/src/components/ConversationDetailsPanel.tsx"),
+        "utf8",
+      );
+      expect(leadsSource).toContain('data-testid="lead-mini-register-client-form"');
+      expect(leadsSource).toContain("Cadastrar cliente");
+      expect(detailsSource).toContain('data-testid="details-register-client-btn"');
+      expect(detailsSource).toContain("hasFormalCustomer");
     });
   });
 });

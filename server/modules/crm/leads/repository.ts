@@ -813,7 +813,7 @@ export async function convertLeadToClient(
     await connection.beginTransaction();
 
     const [rows] = await connection.execute(
-      `SELECT crm_client_id, company_name, status FROM megadesk_crm_clients
+      `SELECT crm_client_id, company_name, status, tags FROM megadesk_crm_clients
        WHERE client_id = ? AND crm_client_id = ? FOR UPDATE`,
       [clientId, input.crmClientId]
     ) as any[];
@@ -827,12 +827,28 @@ export async function convertLeadToClient(
       throw new Error("Este lead já foi convertido em cliente ativo.");
     }
 
-    if (existing.status !== "lead") {
+    if (existing.status !== "lead" && existing.status !== "inativo") {
       throw new Error(`Este lead não pode ser convertido pois está com status '${existing.status}'.`);
     }
 
-    const updates: string[] = ["status = 'ativo'", "updated_at = NOW()"];
-    const params: unknown[] = [];
+    const cleanedTags = String(existing.tags || "")
+      .split(",")
+      .map((t: string) => t.trim())
+      .filter((t: string) => {
+        const lower = t.toLowerCase();
+        return Boolean(t) && lower !== "etapa:descartado" && lower !== "sem_demanda_atual";
+      })
+      .join(", ");
+
+    const updates: string[] = [
+      "status = 'ativo'",
+      "lifecycle_state = 'active'",
+      "archived_at = NULL",
+      "pre_archive_state = NULL",
+      "tags = ?",
+      "updated_at = NOW()",
+    ];
+    const params: unknown[] = [cleanedTags];
 
     if (input.companyName && input.companyName.trim()) {
       updates.push("company_name = ?");
@@ -857,11 +873,53 @@ export async function convertLeadToClient(
       }
     }
 
+    if (input.phone !== undefined && input.phone.trim()) {
+      const normalizedPhone = normalizeStoredPhone(input.phone, true);
+      if (normalizedPhone) {
+        updates.push("phone = ?");
+        params.push(normalizedPhone);
+      }
+    }
+
+    if (input.whatsapp !== undefined && input.whatsapp.trim()) {
+      const normalizedWhatsapp = normalizeStoredPhone(input.whatsapp, false);
+      if (normalizedWhatsapp) {
+        updates.push("whatsapp = ?");
+        params.push(normalizedWhatsapp);
+      }
+    }
+
+    if (input.email !== undefined) {
+      const normalizedEmail = input.email.trim() ? normalizeEmail(input.email) : null;
+      updates.push("email = ?");
+      params.push(normalizedEmail);
+    }
+
+    if (input.address !== undefined) {
+      updates.push("address = ?");
+      params.push(input.address.trim());
+    }
+
+    if (input.city !== undefined) {
+      updates.push("city = ?");
+      params.push(input.city.trim());
+    }
+
+    if (input.state !== undefined) {
+      updates.push("state = ?");
+      params.push(input.state.trim().toUpperCase().slice(0, 16));
+    }
+
+    if (input.observations !== undefined) {
+      updates.push("observations = ?");
+      params.push(input.observations.trim());
+    }
+
     params.push(clientId, input.crmClientId);
 
     const [updateResult] = await connection.execute(
       `UPDATE megadesk_crm_clients SET ${updates.join(", ")}
-       WHERE client_id = ? AND crm_client_id = ? AND status = 'lead'`,
+       WHERE client_id = ? AND crm_client_id = ? AND status IN ('lead', 'inativo')`,
       params
     ) as any[];
 

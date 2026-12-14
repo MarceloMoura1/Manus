@@ -237,7 +237,15 @@ export function LeadsPage({
   const [formObservations, setFormObservations] = useState("");
   const [formContacts, setFormContacts] = useState<LeadContactItem[]>([]);
 
-  // Formulário de Conversão
+  // Mini cadastro: Cadastrar Cliente a partir do Lead
+  const [convertCompany, setConvertCompany] = useState("");
+  const [convertCustomerType, setConvertCustomerType] = useState<CustomerType>("company");
+  const [convertResponsible, setConvertResponsible] = useState("");
+  const [convertPhone, setConvertPhone] = useState("");
+  const [convertWhatsapp, setConvertWhatsapp] = useState("");
+  const [convertEmail, setConvertEmail] = useState("");
+  const [convertCity, setConvertCity] = useState("");
+  const [convertState, setConvertState] = useState("");
   const [convertDoc, setConvertDoc] = useState("");
   const [convertNotes, setConvertNotes] = useState("");
 
@@ -317,15 +325,16 @@ export function LeadsPage({
 
   const convertMutation = trpc.crm.leads.convert.useMutation({
     onSuccess: (data) => {
-      toast.success(`Lead convertido com sucesso em Cliente Ativo: ${data.companyName}`);
+      toast.success(`Cliente cadastrado com sucesso em CRM > Clientes: ${data.companyName}`);
       setIsConvertOpen(false);
       setIsDetailOpen(false);
       utils.crm.leads.list.invalidate();
       utils.crm.leads.summary.invalidate();
       utils.crm.list.invalidate();
+      utils.crm.lifecycleCounts.invalidate();
     },
     onError: (err) => {
-      toast.error(err.message || "Falha na conversão do lead.");
+      toast.error(err.message || "Falha ao cadastrar cliente a partir do lead.");
     },
   });
 
@@ -424,6 +433,14 @@ export function LeadsPage({
 
   const openConvertModal = (lead: LeadView) => {
     setSelectedLead(lead);
+    setConvertCompany(lead.companyName || "");
+    setConvertCustomerType((lead.customerType as CustomerType) || "company");
+    setConvertResponsible(lead.responsibleName || "");
+    setConvertPhone(lead.phone || lead.whatsapp || "");
+    setConvertWhatsapp(lead.whatsapp || lead.phone || "");
+    setConvertEmail(lead.email || "");
+    setConvertCity(lead.city || "");
+    setConvertState(lead.state || "");
     setConvertDoc(lead.cpfCnpj || "");
     setConvertNotes("");
     setIsConvertOpen(true);
@@ -481,8 +498,20 @@ export function LeadsPage({
   const handleConvertSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedLead) return;
+    if (!convertCompany.trim()) {
+      toast.error("Nome ou Razão Social é obrigatório.");
+      return;
+    }
     convertMutation.mutate({
       crmClientId: selectedLead.crmClientId,
+      companyName: convertCompany.trim(),
+      customerType: convertCustomerType,
+      responsibleName: convertResponsible.trim(),
+      phone: convertPhone.trim() || convertWhatsapp.trim() || undefined,
+      whatsapp: convertWhatsapp.trim() || convertPhone.trim() || undefined,
+      email: convertEmail.trim(),
+      city: convertCity.trim() || undefined,
+      state: convertState.trim().toUpperCase() || undefined,
       cpfCnpj: convertDoc.trim() || undefined,
       notes: convertNotes.trim() || undefined,
     });
@@ -1116,14 +1145,16 @@ export function LeadsPage({
                               </Button>
                             )}
 
-                            {lead.status === "lead" && (
+                            {lead.status !== "ativo" && (
                               <Button
                                 size="sm"
+                                data-testid={`lead-register-client-${lead.crmClientId}`}
                                 onClick={() => openConvertModal(lead)}
-                                className="h-7 bg-emerald-600 px-2 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                                title="Converter em Cliente Ativo"
+                                className="h-7 gap-1 bg-emerald-600 px-2 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                                title="Cadastrar cliente em CRM > Clientes"
                               >
                                 <UserCheck className="h-3.5 w-3.5" />
+                                <span className="hidden xl:inline">Cadastrar cliente</span>
                               </Button>
                             )}
 
@@ -1551,17 +1582,20 @@ export function LeadsPage({
                         Criar Oportunidade
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setIsDetailOpen(false);
-                        openConvertModal(selectedLead);
-                      }}
-                      className="bg-emerald-600 text-white hover:bg-emerald-700"
-                    >
-                      <UserCheck className="mr-1.5 h-3.5 w-3.5" />
-                      Converter em Cliente
-                    </Button>
+                    {selectedLead.status !== "ativo" && (
+                      <Button
+                        size="sm"
+                        data-testid="lead-detail-register-client-btn"
+                        onClick={() => {
+                          setIsDetailOpen(false);
+                          openConvertModal(selectedLead);
+                        }}
+                        className="bg-emerald-600 text-white hover:bg-emerald-700"
+                      >
+                        <UserCheck className="mr-1.5 h-3.5 w-3.5" />
+                        Cadastrar cliente
+                      </Button>
+                    )}
                   </div>
                 </div>
                 <DialogDescription>
@@ -1671,52 +1705,141 @@ export function LeadsPage({
         </DialogContent>
       </Dialog>
 
-      {/* Modal: Conversão de Lead em Cliente Ativo */}
+      {/* Modal: Mini Cadastro — Cadastrar Cliente a partir do Lead */}
       <Dialog open={isConvertOpen} onOpenChange={setIsConvertOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg rounded-2xl border border-slate-200 bg-white text-slate-900 dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-100">
           <DialogHeader>
-            <DialogTitle>Converter Lead em Cliente Ativo</DialogTitle>
+            <DialogTitle>Cadastrar cliente</DialogTitle>
             <DialogDescription>
-              Esta ação promove o Lead a Cliente com status <strong>Ativo</strong>, mantendo histórico, arquivos e conversas associadas.
+              Revise ou complete os dados do lead para cadastrá-lo formalmente em <strong>CRM &gt; Clientes</strong> sem duplicidade e preservando todo o histórico.
             </DialogDescription>
           </DialogHeader>
 
           {selectedLead && (
-            <form onSubmit={handleConvertSubmit} className="space-y-3 pt-2">
-              <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
-                <p>
-                  <strong>Empresa:</strong> {selectedLead.companyName}
-                </p>
-                {selectedLead.responsibleName && (
-                  <p className="mt-0.5">
-                    <strong>Contato:</strong> {selectedLead.responsibleName}
-                  </p>
-                )}
+            <form onSubmit={handleConvertSubmit} className="space-y-3 pt-2" data-testid="lead-mini-register-client-form">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Empresa / Nome *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={convertCompany}
+                    onChange={(e) => setConvertCompany(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Tipo
+                  </label>
+                  <select
+                    value={convertCustomerType}
+                    onChange={(e) => setConvertCustomerType(e.target.value as CustomerType)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  >
+                    <option value="company">Empresa</option>
+                    <option value="person">Pessoa Física</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Responsável / Contato
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Nome do decisor"
+                    value={convertResponsible}
+                    onChange={(e) => setConvertResponsible(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    CPF ou CNPJ (Opcional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="00.000.000/0001-00"
+                    value={convertDoc}
+                    onChange={(e) => setConvertDoc(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Telefone / WhatsApp
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="(41) 99999-9999"
+                    value={convertPhone}
+                    onChange={(e) => {
+                      setConvertPhone(e.target.value);
+                      setConvertWhatsapp(e.target.value);
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    E-mail
+                  </label>
+                  <input
+                    type="email"
+                    placeholder="contato@empresa.com.br"
+                    value={convertEmail}
+                    onChange={(e) => setConvertEmail(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Cidade
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex.: Curitiba"
+                    value={convertCity}
+                    onChange={(e) => setConvertCity(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    UF
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    placeholder="PR"
+                    value={convertState}
+                    onChange={(e) => setConvertState(e.target.value.toUpperCase())}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs uppercase text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  CPF ou CNPJ para Faturamento (Opcional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="00.000.000/0001-00"
-                  value={convertDoc}
-                  onChange={(e) => setConvertDoc(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Nota de Fechamento / Conversão
+                  Nota de Cadastro / Conversão
                 </label>
                 <input
                   type="text"
                   placeholder="Ex.: Proposta aprovada em reunião comercial..."
                   value={convertNotes}
                   onChange={(e) => setConvertNotes(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                  className="mt-1 w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-white"
                 />
               </div>
 

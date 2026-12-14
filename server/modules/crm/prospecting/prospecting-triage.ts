@@ -338,6 +338,206 @@ async function ensureB2bLeadRecord(
   return { leadId, existing, created: false };
 }
 
+export function isCommercialQualificationReason(text: string | null | undefined): boolean {
+  const raw = String(text || "").trim();
+  if (!raw) return false;
+  return /or[çc]ament|cota[çc]|interess|compra|alugu|loca[çc]|contrat|proposta|venda|comercial|pre[çc]o|valor|frete|evento|parceria|reuni[aã]o|fechar|pedido/i.test(
+    raw
+  );
+}
+
+async function resolveOrCreateQualificationStage(
+  pool: Pick<Pool, "execute">,
+  tenantId: string
+): Promise<{ pipelineId: number; stageId: number }> {
+  const [stageRows] = (await pool.execute(
+    `SELECT s.id AS stageId, s.pipeline_id AS pipelineId
+     FROM megadesk_crm_stages s
+     JOIN megadesk_crm_pipelines p
+       ON p.client_id = s.client_id AND p.id = s.pipeline_id
+     WHERE s.client_id = ? AND p.is_active = 1
+     ORDER BY p.is_default DESC,
+              CASE WHEN LOWER(s.name) LIKE '%qualifica%' THEN 0 ELSE 1 END,
+              s.display_order ASC,
+              s.id ASC
+     LIMIT 1`,
+    [tenantId]
+  )) as [Array<{ stageId: number; pipelineId: number }>, unknown];
+
+  let pipelineId = stageRows?.[0]?.pipelineId;
+  let stageId = stageRows?.[0]?.stageId;
+
+  if (!pipelineId || !stageId) {
+    const pipelinePublicId = randomUUID();
+    const [pipeRes] = (await pool.execute(
+      `INSERT INTO megadesk_crm_pipelines
+       (public_id, client_id, name, is_default, display_order, is_active, created_at, updated_at)
+       VALUES (?, ?, 'Funil de Vendas Padrão', 1, 0, 1, NOW(), NOW())`,
+      [pipelinePublicId, tenantId]
+    )) as [{ insertId?: number }, unknown];
+    pipelineId = Number(pipeRes?.insertId ?? 1);
+
+    const defaultStages = [
+      { name: "Qualificação", order: 0, pct: 20, color: "#3B82F6", sla: 3 },
+      { name: "Contato / Apresentação", order: 1, pct: 40, color: "#8B5CF6", sla: 5 },
+      { name: "Proposta Comercial", order: 2, pct: 70, color: "#F59E0B", sla: 7 },
+      { name: "Fechado / Ganho", order: 3, pct: 100, color: "#10B981", sla: null },
+      { name: "Perdido", order: 4, pct: 0, color: "#EF4444", sla: null },
+    ];
+    for (const st of defaultStages) {
+      const [stgRes] = (await pool.execute(
+        `INSERT INTO megadesk_crm_stages
+         (public_id, client_id, pipeline_id, name, display_order, probability_pct, color, sla_days, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [randomUUID(), tenantId, pipelineId, st.name, st.order, st.pct, st.color, st.sla]
+      )) as [{ insertId?: number }, unknown];
+      if (st.order === 0) {
+        stageId = Number(stgRes?.insertId ?? 1);
+      }
+    }
+    console.log(
+      `[B2B Qualify] Funil de Vendas Padrão inicializado automaticamente para tenant=${tenantId} (pipelineId=${pipelineId}, stageId=${stageId})`
+    );
+  }
+
+  return { pipelineId, stageId };
+}
+
+export async function ensurePipelineQualificationOpportunity(
+  params: {
+    tenantId: string;
+    conversationId: string;
+    crmClientId: string;
+    title: string;
+    summary: string;
+    sourceLabel?: string;
+    estimatedValueCents?: number;
+  },
+  deps?: {
+    pool?: Pick<Pool, "execute">;
+    emitEvent?: (
+      clientId: string,
+      event: string,
+      payload: Record<string, unknown>
+    ) => Promise<void> | void;
+  }
+): Promise<{
+  opportunityId: number | null;
+  opportunityPublicId: string;
+  stageId: number;
+  alreadyExisted: boolean;
+}> {
+  const pool = deps?.pool ?? getPool();
+  const emitEvent = deps?.emitEvent ?? emitOperationalTenantEventAsync;
+  const { pipelineId, stageId } = await resolveOrCreateQualificationStage(pool, params.tenantId);
+  const valueCents = Math.max(0, Math.round(Number(params.estimatedValueCents ?? 0)));
+  const sourceLabel = params.sourceLabel || "Atendimento IA";
+
+  const [existingRows] = (await pool.execute(
+    `SELECT id, public_id AS publicId, observations
+     FROM megadesk_crm_opportunities
+     WHERE client_id = ? AND crm_client_id = ? AND status = 'open'
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [params.tenantId, params.crmClientId]
+  )) as [Array<{ id: number; publicId: string; observations: string | null }>, unknown];
+
+  const existingOpp = existingRows?.[0];
+  if (existingOpp && existingOpp.id && existingOpp.publicId) {
+    const mergedObs = [
+      existingOpp.observations?.trim(),
+      `[${sourceLabel} • Conversa ${params.conversationId}] ${params.summary.trim()}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    await pool.execute(
+      `UPDATE megadesk_crm_opportunities
+       SET observations = ?,
+           value_cents = CASE WHEN ? > 0 THEN ? ELSE value_cents END,
+           updated_at = NOW()
+       WHERE client_id = ? AND id = ?`,
+      [mergedObs, valueCents, valueCents, params.tenantId, existingOpp.id]
+    );
+    await Promise.resolve(
+      emitEvent(params.tenantId, "crm:pipeline_updated", {
+        clientId: params.tenantId,
+        opportunityId: existingOpp.publicId,
+        stageId,
+        action: "updated",
+      })
+    ).catch(() => {});
+    return {
+      opportunityId: Number(existingOpp.id),
+      opportunityPublicId: existingOpp.publicId,
+      stageId,
+      alreadyExisted: true,
+    };
+  }
+
+  const opportunityPublicId = randomUUID();
+  const oppNotes = `[Origem: ${sourceLabel} | Conversa: ${params.conversationId}]\n${params.summary.trim()}`;
+  const [oppRes] = (await pool.execute(
+    `INSERT INTO megadesk_crm_opportunities
+     (public_id, client_id, pipeline_id, stage_id, crm_client_id, title, value_cents, currency, status, internal_responsible, observations)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'BRL', 'open', '', ?)`,
+    [
+      opportunityPublicId,
+      params.tenantId,
+      pipelineId,
+      stageId,
+      params.crmClientId,
+      params.title.slice(0, 255),
+      valueCents,
+      oppNotes,
+    ]
+  )) as [{ insertId?: number }, unknown];
+  const opportunityId = oppRes?.insertId ? Number(oppRes.insertId) : null;
+
+  if (opportunityId) {
+    try {
+      await pool.execute(
+        `INSERT INTO megadesk_crm_opportunity_history
+         (public_id, client_id, opportunity_id, from_stage_id, to_stage_id, from_value_cents, to_value_cents, author, notes)
+         VALUES (?, ?, ?, NULL, ?, NULL, ?, ?, ?)`,
+        [
+          randomUUID(),
+          params.tenantId,
+          opportunityId,
+          stageId,
+          valueCents,
+          sourceLabel,
+          `Card criado automaticamente na etapa Qualificação (${sourceLabel} • conversa ${params.conversationId}).`,
+        ]
+      );
+    } catch {
+      // ignore non-critical history error
+    }
+  }
+
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:pipeline_updated", {
+      clientId: params.tenantId,
+      opportunityId: opportunityPublicId,
+      stageId,
+      action: "created",
+    })
+  ).catch(() => {});
+  await Promise.resolve(
+    emitEvent(params.tenantId, "crm:leads_updated", {
+      clientId: params.tenantId,
+      leadId: params.crmClientId,
+      action: "qualified",
+    })
+  ).catch(() => {});
+
+  return {
+    opportunityId,
+    opportunityPublicId,
+    stageId,
+    alreadyExisted: false,
+  };
+}
+
 export async function executeQualifyB2bProspect(
   params: {
     tenantId: string;
