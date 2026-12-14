@@ -216,6 +216,8 @@ export interface SavedProspectingSearchDetail extends SavedProspectingSearchSumm
 export interface ProspectingSearchMeta {
   creditsUsed: number;
   searchedTerms: string[];
+  expandedTerms?: string[];
+  searchedRegions?: string[];
   stopReason: ProspectingStopReason;
   uniqueFound: number;
 }

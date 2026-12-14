@@ -772,4 +772,111 @@ describe("CRM Prospecção B2B — Pesquisas Salvas, Janela Personalizada & Mens
     expect(enqueued.queuedCount).toBe(0);
     expect(enqueued.skippedCount).toBe(1);
   });
+
+  it("expande automaticamente sinônimos comerciais e Região Metropolitana para 'Produtoras de Eventos' em Fazenda Rio Grande - PR sem duplicar empresas", async () => {
+    const prevSerper = process.env.SERPER_API_KEY;
+    const prevGoogle = process.env.GOOGLE_PLACES_API_KEY;
+    process.env.SERPER_API_KEY = "test-serper-key";
+    delete process.env.GOOGLE_PLACES_API_KEY;
+
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes("monthly_prospecting_limit")) return [[{ monthly_prospecting_limit: 100 }]];
+      if (sql.includes("SUM(credits_used)")) return [[{ used_credits: 0 }]];
+      if (sql.includes("FROM megadesk_crm_clients")) return [[]];
+      if (sql.includes("FROM megadesk_domain_conversations")) return [[]];
+      return [{ affectedRows: 1 }];
+    });
+
+    const queriedBodies: Array<{ q: string; page: number }> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const body = JSON.parse(String(init?.body || "{}"));
+      queriedBodies.push({ q: body.q, page: body.page });
+      const qLower = String(body.q || "").toLowerCase();
+
+      if (qLower.includes("produtoras de eventos em fazenda rio grande") && body.page === 1) {
+        return {
+          ok: true,
+          json: async () => ({
+            places: [
+              {
+                cid: "cid-frg-1",
+                title: "FRG Produções",
+                phoneNumber: "(41) 99111-0001",
+                address: "Centro, Fazenda Rio Grande - PR",
+              },
+            ],
+          }),
+        } as any;
+      }
+      if (qLower.includes("produtora de eventos em fazenda rio grande") && body.page === 1) {
+        return {
+          ok: true,
+          json: async () => ({
+            places: [
+              // Duplicata da Fase A — não deve ser contada duas vezes
+              {
+                cid: "cid-frg-1",
+                title: "FRG Produções",
+                phoneNumber: "(41) 99111-0001",
+                address: "Centro, Fazenda Rio Grande - PR",
+              },
+              {
+                cid: "cid-frg-2",
+                title: "Alpha Eventos FRG",
+                phoneNumber: "(41) 99111-0002",
+                address: "Eucaliptos, Fazenda Rio Grande - PR",
+              },
+            ],
+          }),
+        } as any;
+      }
+      if (qLower.includes("região metropolitana") && body.page === 1) {
+        return {
+          ok: true,
+          json: async () => ({
+            places: [
+              {
+                cid: "cid-frg-3",
+                title: "Metropolitana Eventos",
+                phoneNumber: "(41) 99111-0003",
+                address: "Região Metropolitana de Curitiba - PR",
+              },
+            ],
+          }),
+        } as any;
+      }
+      return { ok: true, json: async () => ({ places: [] }) } as any;
+    });
+
+    try {
+      const result = await searchBusinesses("tenant-alpha", {
+        niche: "Produtoras de Eventos",
+        extraTerms: [],
+        city: "Fazenda Rio Grande",
+        state: "PR",
+        limit: 5,
+        maxCreditsPerSearch: 15,
+        websiteFilter: "all",
+        onlyWithPhone: true,
+        excludeWithConversationHistory: false,
+        conversationHistoryFilter: "all",
+      });
+
+      expect(result.items.map((i) => i.placeId)).toEqual(["cid-frg-1", "cid-frg-2", "cid-frg-3"]);
+      expect(result.meta?.uniqueFound).toBe(3);
+      expect(result.meta?.expandedTerms?.length).toBeGreaterThan(0);
+      expect(result.meta?.searchedRegions).toContain("Fazenda Rio Grande/PR");
+      expect(
+        result.meta?.searchedRegions?.some((r) => r.includes("Região Metropolitana"))
+      ).toBe(true);
+      // Em município menor (< 15 resultados na Fase A), não deve desperdiçar créditos em Zona Norte/Sul/Leste/Oeste
+      expect(queriedBodies.some((b) => /zona (norte|sul|leste|oeste)/i.test(b.q))).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+      if (prevSerper === undefined) delete process.env.SERPER_API_KEY;
+      else process.env.SERPER_API_KEY = prevSerper;
+      if (prevGoogle === undefined) delete process.env.GOOGLE_PLACES_API_KEY;
+      else process.env.GOOGLE_PLACES_API_KEY = prevGoogle;
+    }
+  });
 });

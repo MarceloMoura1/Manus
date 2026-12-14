@@ -2319,22 +2319,40 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
         </div>
       )}
 
-      {/* Banner informativo de Parada Suave por Teto de Créditos / Cota Mensal */}
-      {searchMeta &&
-        (searchMeta.stopReason === "credit_cap_reached" ||
-          searchMeta.stopReason === "monthly_quota_reached") && (
-          <div className="flex items-start gap-3 rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/80 dark:bg-blue-950/30 px-4 py-3 text-xs text-blue-900 dark:text-blue-200">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+      {/* Banner informativo de Resumo da Busca (termos, regiões e motivo de encerramento) */}
+      {searchMeta && (
+        <div
+          data-testid="prospecting-search-meta-banner"
+          className="flex items-start gap-3 rounded-2xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/80 dark:bg-blue-950/30 px-4 py-3 text-xs text-blue-900 dark:text-blue-200"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+          <div className="space-y-1 min-w-0">
             <p>
-              <strong>Parada suave:</strong> Busca encerrada ao atingir o teto de{" "}
-              <strong className="tabular-nums">{searchMeta.creditsUsed}</strong> crédito(s) com{" "}
-              <strong className="tabular-nums">{searchMeta.uniqueFound}</strong> empresa(s) única(s) encontrada(s).
+              <strong className="tabular-nums">{searchMeta.uniqueFound}</strong> empresa(s) única(s) encontrada(s) usando{" "}
+              <strong className="tabular-nums">{searchMeta.creditsUsed}</strong> crédito(s).{" "}
               {searchMeta.stopReason === "monthly_quota_reached"
-                ? " Seu saldo mensal de créditos foi utilizado integralmente."
-                : " Para ampliar ainda mais, aumente o teto de créditos por busca."}
+                ? "Parada suave: seu saldo mensal de créditos foi utilizado integralmente."
+                : searchMeta.stopReason === "credit_cap_reached"
+                  ? "Parada suave: teto de créditos por busca atingido. Para ampliar ainda mais, aumente o teto."
+                  : searchMeta.stopReason === "exhausted"
+                    ? "Cobertura concluída: não foram encontradas novas empresas únicas para os filtros informados."
+                    : "Limite solicitado atingido com sucesso."}
+            </p>
+            <p className="text-[11px] text-blue-800/90 dark:text-blue-300/90">
+              <strong>Termos usados:</strong> {searchMeta.searchedTerms.join(", ")}
+              {searchMeta.expandedTerms && searchMeta.expandedTerms.length > 0 && (
+                <span> (expansão automática: {searchMeta.expandedTerms.join(", ")})</span>
+              )}
+              {searchMeta.searchedRegions && searchMeta.searchedRegions.length > 0 && (
+                <>
+                  {" · "}
+                  <strong>Regiões:</strong> {searchMeta.searchedRegions.join(", ")}
+                </>
+              )}
             </p>
           </div>
-        )}
+        </div>
+      )}
 
       {/* Seletor de Pesquisas Salvas (zero créditos) */}
       {(savedSearchesQuery.data?.length ?? 0) > 0 && (
