@@ -1698,14 +1698,31 @@ export function AIAssistant() {
 
                             {pendingAction.args && typeof pendingAction.args === "object" && (
                               <dl className="mt-3 grid gap-1.5 rounded-lg border border-slate-800 bg-slate-950/80 p-2.5 text-slate-300">
-                                {Object.entries(pendingAction.args).map(([key, value]) => (
-                                  <div key={key} className="flex items-start justify-between gap-3">
-                                    <dt className="capitalize text-slate-400 font-medium">{key}</dt>
-                                    <dd className="text-right text-slate-100 font-semibold">
-                                      {typeof value === "object" ? JSON.stringify(value) : String(value)}
-                                    </dd>
-                                  </div>
-                                ))}
+                                {Object.entries(pendingAction.args).map(([key, value]) => {
+                                  const hitlFieldLabels: Record<string, string> = {
+                                    targetDate: "Data alvo",
+                                    startTime: "Horário inicial",
+                                    endTime: "Horário final",
+                                    minIntervalMinutes: "Intervalo mínimo (min)",
+                                    maxIntervalMinutes: "Intervalo máximo (min)",
+                                    campaignId: "Lote / Campanha",
+                                    totalPending: "Mensagens pendentes",
+                                    firstTime: "1º disparo previsto",
+                                    lastTime: "Último disparo previsto",
+                                    averageIntervalMinutes: "Intervalo médio (min)",
+                                    warning: "Aviso de ajuste",
+                                  };
+                                  return (
+                                    <div key={key} className="flex items-start justify-between gap-3">
+                                      <dt className="text-slate-400 font-medium">
+                                        {hitlFieldLabels[key] ?? key}
+                                      </dt>
+                                      <dd className="text-right text-slate-100 font-semibold">
+                                        {typeof value === "object" ? JSON.stringify(value) : String(value)}
+                                      </dd>
+                                    </div>
+                                  );
+                                })}
                               </dl>
                             )}
 

@@ -7,6 +7,7 @@ import { SaleDocumentService } from "./modules/erp/sales/documents-service";
 import { QuoteTemplatesService } from "./modules/crm/proposals/quote-templates";
 import { ErpService } from "./modules/erp/service";
 import { canWriteErp } from "./modules/erp/contracts";
+import { executeRescheduleProspectingQueue } from "./modules/crm/prospecting/prospecting-schedule-service";
 import type { HermesCrmActionType } from "./gemini-client";
 import type { OperationalRole } from "./modules/erp/contracts";
 import { formatHermesError, friendlyFieldName, sanitizeHermesPayload } from "./hermes-sanitize";
@@ -414,6 +415,40 @@ async function runHermesCrmAction(input: {
       idempotencyKey: randomUUID(),
     });
     return { success: true, message: `Proposta enviada por WhatsApp para ${phone}.`, entityId: proposalId };
+  }
+  if (input.action.actionType === "RESCHEDULE_PROSPECTING_QUEUE") {
+    const targetDate = String(args.targetDate ?? "").trim();
+    const startTime = String(args.startTime ?? "").trim();
+    const endTime = String(args.endTime ?? "").trim();
+    const minIntervalMinutes = Number(args.minIntervalMinutes ?? 7);
+    const maxIntervalMinutes = Number(args.maxIntervalMinutes ?? 18);
+    const campaignId = typeof args.campaignId === "string" && args.campaignId.trim() ? args.campaignId.trim() : undefined;
+
+    const result = await executeRescheduleProspectingQueue(input.tenantId, {
+      targetDate,
+      startTime,
+      endTime,
+      minIntervalMinutes,
+      maxIntervalMinutes,
+      campaignId,
+    });
+
+    if (result.updatedCount === 0) {
+      return {
+        success: true,
+        message: `Nenhum disparo pendente foi encontrado na fila de prospecção para ${targetDate}.`,
+        entityId: targetDate,
+      };
+    }
+
+    const windowSummary = result.firstTimeBrasilia && result.lastTimeBrasilia
+      ? ` (1º envio às ${result.firstTimeBrasilia}, último às ${result.lastTimeBrasilia}, média ~${result.averageIntervalMinutes} min)`
+      : "";
+    return {
+      success: true,
+      message: `${result.updatedCount} disparo(s) pendente(s) da fila de prospecção reagendado(s) em ${targetDate} para a janela ${startTime}–${endTime}${windowSummary}.`,
+      entityId: `${targetDate}-${result.updatedCount}`,
+    };
   }
   if (input.action.actionType === "SEND_WHATSAPP_MESSAGE") {
     const recipient = String(args.clientName ?? args.recipient ?? "").trim();

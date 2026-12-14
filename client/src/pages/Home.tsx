@@ -5800,7 +5800,7 @@ type HermesChatMessage = {
     id: string;
     toolName: string;
     type: "MUTATION";
-    actionType: "CREATE_TICKET" | "UPDATE_TICKET_STATUS" | "ASSIGN_TICKET" | "ADD_TICKET_ACTIVITY" | "CREATE_CLIENT" | "UPDATE_CLIENT" | "ADD_CLIENT_TIMELINE" | "CREATE_PROPOSAL" | "UPDATE_PROPOSAL_STATUS" | "SEND_PROPOSAL_WHATSAPP" | "SEND_WHATSAPP_MESSAGE" | "CREATE_PRODUCT" | "UPDATE_PRODUCT" | "LINK_PRODUCT_SUPPLIER" | "UPDATE_SERVICE" | "CREATE_SERVICE" | "CREATE_SUPPLIER" | "UPDATE_SUPPLIER" | "REQUEST_PURCHASE" | "SEND_SUPPLIER_MESSAGE" | "SEND_WHATSAPP_OUTBOUND";
+    actionType: "CREATE_TICKET" | "UPDATE_TICKET_STATUS" | "ASSIGN_TICKET" | "ADD_TICKET_ACTIVITY" | "CREATE_CLIENT" | "UPDATE_CLIENT" | "ADD_CLIENT_TIMELINE" | "CREATE_PROPOSAL" | "UPDATE_PROPOSAL_STATUS" | "SEND_PROPOSAL_WHATSAPP" | "SEND_WHATSAPP_MESSAGE" | "RESCHEDULE_PROSPECTING_QUEUE" | "CREATE_PRODUCT" | "UPDATE_PRODUCT" | "LINK_PRODUCT_SUPPLIER" | "UPDATE_SERVICE" | "CREATE_SERVICE" | "CREATE_SUPPLIER" | "UPDATE_SUPPLIER" | "REQUEST_PURCHASE" | "SEND_SUPPLIER_MESSAGE" | "SEND_WHATSAPP_OUTBOUND";
     args: Record<string, unknown>;
     status: "PENDING_APPROVAL";
     summary?: string;
@@ -6222,9 +6222,13 @@ function LegacyAIAssistantPage() {
               {msg.pendingActionRequest && (
                 <div className="mt-2 rounded-xl border border-sky-500/40 bg-slate-900/90 p-4 text-xs text-slate-100 shadow-sm">
                   <p className="font-semibold text-sky-200">
-                    {msg.pendingActionRequest.actionType === "SEND_WHATSAPP_OUTBOUND" ? "Disparo Ativo de Mensagens via WhatsApp" : "Ação sugerida pelo Assistente que requer sua aprovação"}
+                    {msg.pendingActionRequest.actionType === "SEND_WHATSAPP_OUTBOUND"
+                      ? "Disparo Ativo de Mensagens via WhatsApp"
+                      : msg.pendingActionRequest.actionType === "RESCHEDULE_PROSPECTING_QUEUE"
+                        ? "Reagendamento da Fila de Prospecção B2B"
+                        : "Ação sugerida pelo Assistente que requer sua aprovação"}
                   </p>
-                  <p className="mt-1 text-slate-300">{msg.pendingActionRequest.summary ?? `${msg.pendingActionRequest.actionType.includes("PROPOSAL") ? "Nova Proposta Comercial" : msg.pendingActionRequest.actionType.includes("CLIENT") ? "Proposta de Ação: Cadastro de Cliente" : msg.pendingActionRequest.actionType.includes("PRODUCT") ? "Produto ERP" : msg.pendingActionRequest.actionType.includes("SUPPLIER") ? "Fornecedor" : msg.pendingActionRequest.actionType === "REQUEST_PURCHASE" ? "Pedido de compra" : msg.pendingActionRequest.actionType.includes("SERVICE") ? "Serviço ERP" : msg.pendingActionRequest.toolName.replace(/_/g, " ")}`} — nenhuma alteração foi executada.</p>
+                  <p className="mt-1 text-slate-300">{msg.pendingActionRequest.summary ?? `${msg.pendingActionRequest.actionType === "RESCHEDULE_PROSPECTING_QUEUE" ? "Reagendamento em lote da fila de prospecção" : msg.pendingActionRequest.actionType.includes("PROPOSAL") ? "Nova Proposta Comercial" : msg.pendingActionRequest.actionType.includes("CLIENT") ? "Proposta de Ação: Cadastro de Cliente" : msg.pendingActionRequest.actionType.includes("PRODUCT") ? "Produto ERP" : msg.pendingActionRequest.actionType.includes("SUPPLIER") ? "Fornecedor" : msg.pendingActionRequest.actionType === "REQUEST_PURCHASE" ? "Pedido de compra" : msg.pendingActionRequest.actionType.includes("SERVICE") ? "Serviço ERP" : msg.pendingActionRequest.toolName.replace(/_/g, " ")}`} — nenhuma alteração foi executada.</p>
                   {msg.pendingActionRequest.actionType === "SEND_WHATSAPP_OUTBOUND" ? (
                     <div className="mt-3 space-y-3">
                       <div className="flex items-center gap-2">
@@ -6324,7 +6328,7 @@ function LegacyAIAssistantPage() {
                       {!msg.actionState && (
                         <div className="mt-3 flex flex-wrap gap-2">
                           <Button size="sm" className="bg-sky-600 text-white hover:bg-sky-500" onClick={() => void confirmPendingAction(msg.pendingActionRequest!)}>
-                            Confirmar e Criar no Sistema
+                            {msg.pendingActionRequest.actionType === "RESCHEDULE_PROSPECTING_QUEUE" ? "Confirmar Reagendamento" : "Confirmar e Criar no Sistema"}
                           </Button>
                           <Button size="sm" variant="outline" className="border-slate-600 bg-transparent text-slate-200 hover:bg-slate-800" onClick={() => void cancelPendingAction(msg.pendingActionRequest!)}>
                             Rejeitar/Cancelar

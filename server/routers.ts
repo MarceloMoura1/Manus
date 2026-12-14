@@ -545,7 +545,7 @@ function sessionBoundAssistantUserId(requestedUserId: string, sessionUserEmail: 
 }
 
 const hermesTicketActionTypes = ["CREATE_TICKET", "UPDATE_TICKET_STATUS", "ASSIGN_TICKET", "ADD_TICKET_ACTIVITY"] as const;
-const hermesCrmActionTypes = ["CREATE_CLIENT", "UPDATE_CLIENT", "ADD_CLIENT_TIMELINE", "CREATE_PROPOSAL", "UPDATE_PROPOSAL_STATUS", "SEND_PROPOSAL_WHATSAPP", "SEND_WHATSAPP_MESSAGE"] as const;
+const hermesCrmActionTypes = ["CREATE_CLIENT", "UPDATE_CLIENT", "ADD_CLIENT_TIMELINE", "CREATE_PROPOSAL", "UPDATE_PROPOSAL_STATUS", "SEND_PROPOSAL_WHATSAPP", "SEND_WHATSAPP_MESSAGE", "RESCHEDULE_PROSPECTING_QUEUE"] as const;
 const hermesErpActionTypes = ["CREATE_PRODUCT", "UPDATE_PRODUCT", "LINK_PRODUCT_SUPPLIER", "UPDATE_SERVICE", "CREATE_SERVICE", "CREATE_SUPPLIER", "UPDATE_SUPPLIER", "REQUEST_PURCHASE", "SEND_SUPPLIER_MESSAGE", "SEND_WHATSAPP_OUTBOUND"] as const;
 const hermesActionTypes = [...hermesTicketActionTypes, ...hermesCrmActionTypes, ...hermesErpActionTypes] as const;
 
@@ -560,8 +560,8 @@ function assertAssistantActionPermission(client: MegaClient, userEmail: string, 
   const user = assertClientUserPermission(client, "ai-assistant", userEmail);
   const required = isHermesTicketAction(actionType)
     ? ["tickets", "support"]
-    : actionType === "SEND_WHATSAPP_MESSAGE"
-      ? ["conversations", "whatsapp", "crm", "sales"]
+    : actionType === "SEND_WHATSAPP_MESSAGE" || actionType === "RESCHEDULE_PROSPECTING_QUEUE"
+      ? ["conversations", "whatsapp", "crm", "sales", "leads", "prospecting"]
       : actionType === "CREATE_CLIENT" || actionType === "UPDATE_CLIENT" || actionType === "ADD_CLIENT_TIMELINE"
         ? ["crm", "clients"]
         : isHermesErpAction(actionType)

@@ -70,6 +70,7 @@ export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
     const handlePipelineUpdated = () => triggerRefresh("opportunities");
     const handleOpportunityChanged = () => triggerRefresh("opportunities");
     const handleLeadsUpdated = () => triggerRefresh("leads");
+    const handleProspectingUpdated = () => triggerRefresh("all");
 
     const handleVisibleOrOnline = () => {
       if (document.visibilityState === "visible") {
@@ -82,6 +83,7 @@ export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
     socket.on("crm:pipeline_updated", handlePipelineUpdated);
     socket.on("crm:opportunity.changed", handleOpportunityChanged);
     socket.on("crm:leads_updated", handleLeadsUpdated);
+    socket.on("crm:prospecting_updated", handleProspectingUpdated);
 
     window.addEventListener("focus", handleVisibleOrOnline);
     window.addEventListener("online", handleVisibleOrOnline);
@@ -98,6 +100,7 @@ export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
       socket.off("crm:pipeline_updated", handlePipelineUpdated);
       socket.off("crm:opportunity.changed", handleOpportunityChanged);
       socket.off("crm:leads_updated", handleLeadsUpdated);
+      socket.off("crm:prospecting_updated", handleProspectingUpdated);
       window.removeEventListener("focus", handleVisibleOrOnline);
       window.removeEventListener("online", handleVisibleOrOnline);
       document.removeEventListener("visibilitychange", handleVisibleOrOnline);

@@ -215,7 +215,7 @@ export interface ChatResult {
 export type HermesToolType = "READ" | "MUTATION";
 export type HermesPermission = string;
 export type HermesTicketActionType = "CREATE_TICKET" | "UPDATE_TICKET_STATUS" | "ASSIGN_TICKET" | "ADD_TICKET_ACTIVITY";
-export type HermesCrmActionType = "CREATE_CLIENT" | "UPDATE_CLIENT" | "ADD_CLIENT_TIMELINE" | "CREATE_PROPOSAL" | "UPDATE_PROPOSAL_STATUS" | "SEND_PROPOSAL_WHATSAPP" | "SEND_WHATSAPP_MESSAGE";
+export type HermesCrmActionType = "CREATE_CLIENT" | "UPDATE_CLIENT" | "ADD_CLIENT_TIMELINE" | "CREATE_PROPOSAL" | "UPDATE_PROPOSAL_STATUS" | "SEND_PROPOSAL_WHATSAPP" | "SEND_WHATSAPP_MESSAGE" | "RESCHEDULE_PROSPECTING_QUEUE";
 export type HermesErpActionType = "CREATE_PRODUCT" | "UPDATE_PRODUCT" | "LINK_PRODUCT_SUPPLIER" | "UPDATE_SERVICE" | "CREATE_SERVICE" | "CREATE_SUPPLIER" | "UPDATE_SUPPLIER" | "REQUEST_PURCHASE" | "SEND_SUPPLIER_MESSAGE" | "SEND_WHATSAPP_OUTBOUND";
 export type HermesActionType = HermesTicketActionType | HermesCrmActionType | HermesErpActionType;
 
@@ -1357,6 +1357,92 @@ export const HERMES_TOOL_REGISTRY: readonly HermesToolDefinition[] = [
     },
   },
   {
+    name: "get_prospecting_queue_schedule",
+    type: "READ",
+    requiredPermissions: ["crm", "sales", "leads", "prospecting", "conversations"],
+    declaration: {
+      name: "get_prospecting_queue_schedule",
+      description: "Consulta a agenda e distribuição de horários dos disparos da fila de prospecção B2B para uma data.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          date: { type: "STRING", description: "Data no formato AAAA-MM-DD (padrão: hoje no horário de Brasília)" },
+          status: { type: "STRING", enum: ["pending", "sent", "failed", "cancelled", "skipped", "all"] },
+        },
+        required: [],
+      },
+    },
+    validateArgs: args => {
+      objectArgs(args);
+      const date = typeof args.date === "string" && args.date.trim() ? args.date.trim() : undefined;
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        throw new Error("Informe a data no formato AAAA-MM-DD.");
+      }
+      const allowedStatuses = new Set(["pending", "sent", "failed", "cancelled", "skipped", "all"]);
+      const status = typeof args.status === "string" && allowedStatuses.has(args.status) ? args.status : "pending";
+      return { ...(date ? { date } : {}), status };
+    },
+  },
+  {
+    name: "reschedule_prospecting_queue",
+    type: "MUTATION",
+    actionType: "RESCHEDULE_PROSPECTING_QUEUE",
+    requiredPermissions: ["crm", "sales", "leads", "prospecting", "conversations"],
+    declaration: {
+      name: "reschedule_prospecting_queue",
+      description: "Prepara o reagendamento em lote dos disparos pendentes da fila de prospecção B2B dentro de uma janela de horários (exige aprovação humana).",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          targetDate: { type: "STRING", description: "Data alvo no formato AAAA-MM-DD (horário de Brasília)" },
+          startTime: { type: "STRING", description: "Horário inicial da janela no formato HH:mm (ex.: 08:30)" },
+          endTime: { type: "STRING", description: "Horário final da janela no formato HH:mm (ex.: 16:00)" },
+          minIntervalMinutes: { type: "NUMBER", description: "Intervalo mínimo entre disparos em minutos (ex.: 7)" },
+          maxIntervalMinutes: { type: "NUMBER", description: "Intervalo máximo entre disparos em minutos (ex.: 18)" },
+          campaignId: { type: "STRING", description: "Identificador opcional do lote/campanha" },
+        },
+        required: ["targetDate", "startTime", "endTime", "minIntervalMinutes", "maxIntervalMinutes"],
+      },
+    },
+    validateArgs: args => {
+      objectArgs(args);
+      const targetDate = String(args.targetDate ?? "").trim();
+      const startTime = String(args.startTime ?? "").trim();
+      const endTime = String(args.endTime ?? "").trim();
+      const minIntervalMinutes = Number(args.minIntervalMinutes);
+      const maxIntervalMinutes = Number(args.maxIntervalMinutes);
+      const campaignId = typeof args.campaignId === "string" && args.campaignId.trim() ? args.campaignId.trim() : undefined;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) throw new Error("Data alvo inválida (use AAAA-MM-DD).");
+      if (!/^\d{2}:\d{2}$/.test(startTime) || !/^\d{2}:\d{2}$/.test(endTime)) {
+        throw new Error("Horários inválidos (use HH:mm).");
+      }
+      if (!Number.isFinite(minIntervalMinutes) || minIntervalMinutes < 1 || minIntervalMinutes > 120) {
+        throw new Error("Intervalo mínimo deve estar entre 1 e 120 minutos.");
+      }
+      if (!Number.isFinite(maxIntervalMinutes) || maxIntervalMinutes < minIntervalMinutes || maxIntervalMinutes > 240) {
+        throw new Error("Intervalo máximo deve ser maior ou igual ao mínimo (até 240 min).");
+      }
+      const totalPending = typeof args.totalPending === "number" ? Math.max(0, Math.floor(args.totalPending)) : undefined;
+      const firstTime = typeof args.firstTime === "string" && args.firstTime.trim() ? args.firstTime.trim() : undefined;
+      const lastTime = typeof args.lastTime === "string" && args.lastTime.trim() ? args.lastTime.trim() : undefined;
+      const averageIntervalMinutes = typeof args.averageIntervalMinutes === "number" ? args.averageIntervalMinutes : undefined;
+      const warning = typeof args.warning === "string" && args.warning.trim() ? args.warning.trim() : undefined;
+      return {
+        targetDate,
+        startTime,
+        endTime,
+        minIntervalMinutes,
+        maxIntervalMinutes,
+        ...(campaignId ? { campaignId } : {}),
+        ...(totalPending !== undefined ? { totalPending } : {}),
+        ...(firstTime ? { firstTime } : {}),
+        ...(lastTime ? { lastTime } : {}),
+        ...(averageIntervalMinutes !== undefined ? { averageIntervalMinutes } : {}),
+        ...(warning ? { warning } : {}),
+      };
+    },
+  },
+  {
     name: "send_whatsapp_message",
     type: "MUTATION",
     actionType: "SEND_WHATSAPP_MESSAGE",
@@ -1563,6 +1649,20 @@ export function summarizePendingAction(actionType: HermesActionType, args: Recor
     const recipients = Array.isArray(args.recipients) ? args.recipients : [];
     const cat = args.category === "supplier_quote" ? "Cotação para fornecedores" : args.category === "customer_followup" ? "Follow-up de clientes" : "Disparo ativo";
     return `Disparar mensagem via WhatsApp (${cat}) para ${recipients.length} destinatário(s).`;
+  }
+  if (actionType === "RESCHEDULE_PROSPECTING_QUEUE") {
+    const count = typeof args.totalPending === "number" ? args.totalPending : null;
+    const countPart = count !== null ? `${count} disparo(s) pendente(s)` : "os disparos pendentes";
+    const rangePart = args.firstTime && args.lastTime
+      ? ` (1º envio às ${String(args.firstTime)}, último às ${String(args.lastTime)})`
+      : "";
+    const avgPart = typeof args.averageIntervalMinutes === "number" && args.averageIntervalMinutes > 0
+      ? `, média ~${args.averageIntervalMinutes} min`
+      : "";
+    const warnPart = typeof args.warning === "string" && args.warning.trim()
+      ? ` Obs.: ${args.warning.trim()}`
+      : "";
+    return `Reagendar ${countPart} da fila de prospecção em ${String(args.targetDate ?? "")} entre ${String(args.startTime ?? "")} e ${String(args.endTime ?? "")}${rangePart}${avgPart}.${warnPart}`;
   }
   if (actionType === "SEND_WHATSAPP_MESSAGE") {
     const dest = String(args.clientName ?? args.recipient ?? "destinatário").trim();

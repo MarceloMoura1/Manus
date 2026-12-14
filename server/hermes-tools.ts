@@ -10,6 +10,11 @@ import { executeHermesTicketAction } from "./hermes-ticket-actions";
 import { executeSendWhatsAppMessage } from "./hermes-crm-actions";
 import { normalizeContactPhone } from "../shared/contact-phone";
 import { getAiTokenUsageSummary } from "./modules/ai-usage/ai-usage.service";
+import {
+  getProspectingQueueSchedule,
+  getTodayBrasiliaDateString,
+  previewRescheduleProspectingQueue,
+} from "./modules/crm/prospecting/prospecting-schedule-service";
 
 export interface HermesToolContext {
   clientId: string;
@@ -959,6 +964,180 @@ export function createHermesTools(context: HermesToolContext) {
   });
   (createDailyTaskToolDef as any).parameters = createDailyActionTaskParameters;
   tools.create_daily_action_task = createDailyTaskToolDef;
+
+  // =========================================================================
+  // TOOL: get_prospecting_queue_schedule (Leitura — Fila de Prospecção B2B)
+  // =========================================================================
+  if (canCrm || canWhatsApp) {
+    const getProspectingQueueScheduleParameters = z.object({
+      date: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe("Data alvo no formato AAAA-MM-DD (padrão: hoje no horário de Brasília)"),
+      status: z
+        .enum(["pending", "sent", "failed", "cancelled", "skipped", "all"])
+        .optional()
+        .default("pending")
+        .describe("Status dos disparos a consultar (padrão: pending)"),
+    });
+    const getProspectingQueueScheduleDef = tool({
+      description:
+        "Consulta os horários agendados da fila de prospecção B2B da empresa autenticada: total de mensagens pendentes, horário do primeiro e último disparo, intervalo médio e distribuição por lote.",
+      inputSchema: getProspectingQueueScheduleParameters,
+      execute: async (input: {
+        date?: string;
+        status?: "pending" | "sent" | "failed" | "cancelled" | "skipped" | "all";
+      }) => {
+        const targetDate = input.date?.trim() || getTodayBrasiliaDateString();
+        const summary = await getProspectingQueueSchedule(context.clientId, {
+          date: targetDate,
+          status: input.status || "pending",
+          pool,
+        });
+        return {
+          success: true,
+          date: summary.date,
+          status: summary.status,
+          totalCount: summary.totalCount,
+          firstTimeBrasilia: summary.firstTimeBrasilia,
+          lastTimeBrasilia: summary.lastTimeBrasilia,
+          averageIntervalMinutes: summary.averageIntervalMinutes,
+          minIntervalMinutesObserved: summary.minIntervalMinutesObserved,
+          maxIntervalMinutesObserved: summary.maxIntervalMinutesObserved,
+          batches: summary.batches,
+          message:
+            summary.totalCount === 0
+              ? `Não há disparos com status "${summary.status}" agendados para ${summary.date}.`
+              : `Encontrados ${summary.totalCount} disparo(s) na fila em ${summary.date}, entre ${summary.firstTimeBrasilia} e ${summary.lastTimeBrasilia} (intervalo médio de ~${summary.averageIntervalMinutes} min).`,
+        };
+      },
+    });
+    (getProspectingQueueScheduleDef as any).parameters = getProspectingQueueScheduleParameters;
+    tools.get_prospecting_queue_schedule = getProspectingQueueScheduleDef;
+
+    // =========================================================================
+    // TOOL: reschedule_prospecting_queue (HITL Obrigatório — Reagendamento em Lote)
+    // =========================================================================
+    const rescheduleProspectingQueueParameters = z.object({
+      targetDate: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe("Data alvo no formato AAAA-MM-DD (padrão: hoje no horário de Brasília)"),
+      startTime: z
+        .string()
+        .regex(/^\d{2}:\d{2}$/)
+        .describe("Horário de início da janela no formato HH:mm (ex.: 08:30)"),
+      endTime: z
+        .string()
+        .regex(/^\d{2}:\d{2}$/)
+        .describe("Horário final da janela no formato HH:mm (ex.: 16:00)"),
+      minIntervalMinutes: z
+        .number()
+        .min(1)
+        .max(120)
+        .default(7)
+        .describe("Intervalo mínimo entre disparos em minutos (ex.: 7)"),
+      maxIntervalMinutes: z
+        .number()
+        .min(1)
+        .max(240)
+        .default(18)
+        .describe("Intervalo máximo entre disparos em minutos (ex.: 18)"),
+      campaignId: z
+        .string()
+        .optional()
+        .describe("Identificador opcional do lote/campanha; se omitido, considera todos os disparos pendentes do dia"),
+    });
+
+    const rescheduleProspectingQueueDef = tool({
+      description:
+        "Prepara a redistribuição e reagendamento em lote dos disparos pendentes da fila de prospecção B2B dentro de uma janela de horários no fuso de Brasília. Sempre gera um card de aprovação humana (HITL) antes de alterar a fila.",
+      inputSchema: rescheduleProspectingQueueParameters,
+      execute: async (input: {
+        targetDate?: string;
+        startTime: string;
+        endTime: string;
+        minIntervalMinutes: number;
+        maxIntervalMinutes: number;
+        campaignId?: string;
+      }) => {
+        const targetDate = input.targetDate?.trim() || getTodayBrasiliaDateString();
+        const minInterval = Math.max(1, Math.min(120, Number(input.minIntervalMinutes)));
+        const maxInterval = Math.max(minInterval, Math.min(240, Number(input.maxIntervalMinutes)));
+
+        const preview = await previewRescheduleProspectingQueue(
+          context.clientId,
+          {
+            targetDate,
+            startTime: input.startTime,
+            endTime: input.endTime,
+            minIntervalMinutes: minInterval,
+            maxIntervalMinutes: maxInterval,
+            campaignId: input.campaignId?.trim() || undefined,
+          },
+          { pool }
+        );
+
+        if (preview.totalPending === 0) {
+          return {
+            status: "sem_itens",
+            totalPending: 0,
+            targetDate,
+            message: `Nenhum disparo pendente foi encontrado na fila de prospecção para ${targetDate}. Nenhuma alteração foi solicitada.`,
+          };
+        }
+
+        const registryTool = HERMES_TOOL_REGISTRY.find(
+          (t) => t.name === "reschedule_prospecting_queue"
+        );
+
+        let pendingActionRequest: PendingActionRequest | undefined;
+        if (registryTool) {
+          pendingActionRequest = createPendingActionRequest(
+            registryTool,
+            {
+              targetDate,
+              startTime: input.startTime,
+              endTime: input.endTime,
+              minIntervalMinutes: minInterval,
+              maxIntervalMinutes: maxInterval,
+              ...(input.campaignId?.trim() ? { campaignId: input.campaignId.trim() } : {}),
+              totalPending: preview.totalPending,
+              ...(preview.plan.firstTimeBrasilia ? { firstTime: preview.plan.firstTimeBrasilia } : {}),
+              ...(preview.plan.lastTimeBrasilia ? { lastTime: preview.plan.lastTimeBrasilia } : {}),
+              averageIntervalMinutes: preview.plan.averageIntervalMinutes,
+              ...(preview.plan.warning ? { warning: preview.plan.warning } : {}),
+            },
+            {
+              clientId: context.clientId,
+              userId: context.userEmail || context.userId || context.operationalUserId || "user",
+            }
+          );
+        }
+
+        return {
+          status: "aguardando_aprovacao",
+          totalPending: preview.totalPending,
+          targetDate,
+          startTime: input.startTime,
+          endTime: input.endTime,
+          firstTimeBrasilia: preview.plan.firstTimeBrasilia,
+          lastTimeBrasilia: preview.plan.lastTimeBrasilia,
+          appliedMinIntervalMinutes: preview.plan.appliedMinIntervalMinutes,
+          appliedMaxIntervalMinutes: preview.plan.appliedMaxIntervalMinutes,
+          averageIntervalMinutes: preview.plan.averageIntervalMinutes,
+          compressed: preview.plan.compressed,
+          warning: preview.plan.warning,
+          message: `Prévia pronta para reagendar ${preview.totalPending} disparo(s) pendente(s) em ${targetDate} das ${input.startTime} às ${input.endTime} (1º envio às ${preview.plan.firstTimeBrasilia}, último às ${preview.plan.lastTimeBrasilia}, média ~${preview.plan.averageIntervalMinutes} min). Confirme no card de aprovação abaixo para aplicar.`,
+          pendingActionRequest,
+        };
+      },
+    });
+    (rescheduleProspectingQueueDef as any).parameters = rescheduleProspectingQueueParameters;
+    tools.reschedule_prospecting_queue = rescheduleProspectingQueueDef;
+  }
 
   return tools;
 }

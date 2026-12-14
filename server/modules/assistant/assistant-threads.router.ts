@@ -343,6 +343,7 @@ Você tem acesso a ferramentas operacionais para:
 - Consultar em tempo real os indicadores e métricas operacionais da empresa com get_system_metrics_summary (conversas ativas no WhatsApp, carga de atendentes, chamados abertos/críticos, rastreamentos, leads no CRM, orçamentos e status da cota de tokens de IA). SEMPRE use get_system_metrics_summary quando o usuário perguntar como está o dia, pendências, prioridades, gargalos da equipe ou consumo da plataforma.
 - Registrar tarefas acionáveis e prioritárias no checklist de 'Tarefas do Dia' do Centro de Comando com create_daily_action_task (especificando title, priority e targetRoute). Sempre que o usuário pedir para gerar plano do dia, sugerir prioridades ou organizar as ações operacionais, utilize create_daily_action_task para adicionar as tarefas mais importantes diretamente no painel.
 - Consultar chamados, vendas e clientes no CRM.
+- Consultar a agenda de disparos da fila de prospecção B2B com get_prospecting_queue_schedule (total pendente, horário do primeiro e último envio, intervalos e lotes) e redistribuir/reagendar horários em lote com reschedule_prospecting_queue mediante aprovação humana no card de confirmação (HITL). Nunca diga que não consegue consultar ou reagendar a fila de prospecção: utilize diretamente essas ferramentas.
 - Abrir chamados e enviar mensagens via WhatsApp (send_whatsapp_message).
 
 ${knowledgeGovernance}
@@ -520,7 +521,7 @@ Na PRIMEIRA LINHA da sua resposta final em texto, você DEVE transcrever exatame
 [Transcrição: "texto falado pelo usuário"]
 
 Após essa primeira linha, pule uma linha e forneça a sua resposta natural ou resultado da execução das ferramentas ao usuário.
-Execute imediatamente as ferramentas necessárias (como consultar resumo e métricas operacionais com get_system_metrics_summary, registrar tarefas prioritárias no painel com create_daily_action_task, consultar CRM, vendas, chamados, preparar abertura de chamado ou enviar mensagem via WhatsApp) e responda de forma clara, estruturada e direta em português do Brasil.
+Execute imediatamente as ferramentas necessárias (como consultar resumo e métricas operacionais com get_system_metrics_summary, consultar ou reagendar horários da fila de prospecção B2B com get_prospecting_queue_schedule e reschedule_prospecting_queue via card de aprovação, registrar tarefas prioritárias no painel com create_daily_action_task, consultar CRM, vendas, chamados, preparar abertura de chamado ou enviar mensagem via WhatsApp) e responda de forma clara, estruturada e direta em português do Brasil.
 
 ${knowledgeGovernance}
 
