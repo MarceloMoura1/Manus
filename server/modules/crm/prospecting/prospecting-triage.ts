@@ -3,6 +3,15 @@ import type { Pool } from "mysql2/promise";
 import { getPool } from "../../../db";
 import { normalizeContactPhone } from "../../../../shared/contact-phone";
 import { emitOperationalTenantEventAsync } from "../../whatsapp/socket/whatsapp.socket";
+import {
+  DEFAULT_PORTFOLIO_TRIGGERS,
+  type B2bConversationStyle,
+  type B2bResponseLength,
+} from "./brasilia-greeting";
+import {
+  parsePortfolioFilesJson,
+  type ProspectingPortfolioFileMeta,
+} from "./portfolio-storage";
 
 export const DEFAULT_B2B_HANDOFF_MESSAGE =
   "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!";
@@ -13,6 +22,15 @@ export interface B2bProspectingAiProfile {
   toneAndRules: string;
   qualificationCriteria: string;
   handoffMessage: string;
+  conversationStyle?: B2bConversationStyle;
+  responseLength?: B2bResponseLength;
+  autoGreeting?: boolean;
+  companyPhone?: string;
+  companyEmail?: string;
+  companyWebsite?: string;
+  companySummary?: string;
+  portfolioTriggers?: string;
+  portfolioFiles?: ProspectingPortfolioFileMeta[];
 }
 
 export function formatB2bHandoffMessage(
@@ -196,21 +214,55 @@ export async function loadB2bProspectingContext(
            outreach_objective AS outreachObjective,
            tone_and_rules AS toneAndRules,
            qualification_criteria AS qualificationCriteria,
-           handoff_message AS handoffMessage
+           handoff_message AS handoffMessage,
+           conversation_style AS conversationStyle,
+           response_length AS responseLength,
+           auto_greeting AS autoGreeting,
+           company_phone AS companyPhone,
+           company_email AS companyEmail,
+           company_website AS companyWebsite,
+           company_summary AS companySummary,
+           portfolio_triggers AS portfolioTriggers,
+           portfolio_files_json AS portfolioFilesJson
          FROM megadesk_crm_prospecting_ai_profiles
          WHERE client_id = ?
          LIMIT 1`,
         [tenantId]
-      )) as [Array<Partial<B2bProspectingAiProfile>>, unknown];
+      )) as [Array<Record<string, unknown>>, unknown];
 
       const row = profileRows?.[0];
       if (row) {
+        const styleRaw = row.conversationStyle;
+        const lengthRaw = row.responseLength;
         aiProfile = {
           companyPresentation: String(row.companyPresentation || ""),
           outreachObjective: String(row.outreachObjective || ""),
           toneAndRules: String(row.toneAndRules || ""),
           qualificationCriteria: String(row.qualificationCriteria || ""),
           handoffMessage: String(row.handoffMessage || "").trim(),
+          conversationStyle:
+            styleRaw === "direto_objetivo" ||
+            styleRaw === "cordial_proximo" ||
+            styleRaw === "natural_consultivo"
+              ? styleRaw
+              : "natural_consultivo",
+          responseLength:
+            lengthRaw === "curto" ||
+            lengthRaw === "equilibrado" ||
+            lengthRaw === "detalhado"
+              ? lengthRaw
+              : "curto",
+          autoGreeting:
+            row.autoGreeting === undefined || row.autoGreeting === null
+              ? true
+              : Boolean(row.autoGreeting),
+          companyPhone: String(row.companyPhone || "").trim(),
+          companyEmail: String(row.companyEmail || "").trim(),
+          companyWebsite: String(row.companyWebsite || "").trim(),
+          companySummary: String(row.companySummary || "").trim(),
+          portfolioTriggers:
+            String(row.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS,
+          portfolioFiles: parsePortfolioFilesJson(row.portfolioFilesJson),
         };
       }
     } catch {

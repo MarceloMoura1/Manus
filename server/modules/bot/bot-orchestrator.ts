@@ -82,7 +82,24 @@ async function deliverTurnItems(
 const isExplicitRestartKeyword = (text: string): boolean =>
   /^(#reiniciar|\/reiniciar|menu)$/i.test(String(text || "").trim());
 
+const activeOrchestratorTurns = new Set<string>();
+
 export async function dispatchBotConversationMessage(input: BotDispatchInput): Promise<void> {
+  const { tenantId, conversationId, phone, text, customerName } = input;
+  const turnKey = `${tenantId}:${conversationId}`;
+  if (activeOrchestratorTurns.has(turnKey)) {
+    console.log(`[BotWebhook] Turno concorrente ignorado para evitar resposta duplicada: ${turnKey}`);
+    return;
+  }
+  activeOrchestratorTurns.add(turnKey);
+  try {
+    await dispatchBotConversationMessageInternal(input);
+  } finally {
+    activeOrchestratorTurns.delete(turnKey);
+  }
+}
+
+async function dispatchBotConversationMessageInternal(input: BotDispatchInput): Promise<void> {
   const { tenantId, conversationId, phone, text, customerName } = input;
   console.log(`[BotWebhook] Recebido gatilho para bot: tenant=${tenantId} conv=${conversationId} phone=${phone} text="${text.slice(0, 60)}"`);
 

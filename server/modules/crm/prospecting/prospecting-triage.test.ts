@@ -322,7 +322,7 @@ describe("Phase 3 — B2B Prospecting AI Triage", () => {
     });
 
     const ctx = await loadB2bProspectingContext("tenant-fayers", "conv-ura-1", triagePool as any);
-    expect(ctx.aiProfile).toEqual({
+    expect(ctx.aiProfile).toMatchObject({
       companyPresentation: "Somos a FaYerS, distribuidora de insumos B2B.",
       outreachObjective: "Falar com setor de Compras para cotação semanal.",
       toneAndRules: "Consultivo e objetivo.",

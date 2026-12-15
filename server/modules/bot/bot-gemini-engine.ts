@@ -33,6 +33,19 @@ import {
   isCommercialQualificationReason,
   loadB2bProspectingContext,
 } from "../crm/prospecting/prospecting-triage";
+import {
+  describeConversationStyle,
+  describeResponseLength,
+  formatHumanizedWhatsappReply,
+  getBrasiliaClock,
+  matchesPortfolioTrigger,
+  parsePortfolioTriggers,
+} from "../crm/prospecting/brasilia-greeting";
+import {
+  buildPortfolioDownloadUrl,
+  readPortfolioPdfFromDisk,
+  type ProspectingPortfolioFileMeta,
+} from "../crm/prospecting/portfolio-storage";
 
 export interface ProcessBotMessageInput {
   tenantId: string;
@@ -41,14 +54,18 @@ export interface ProcessBotMessageInput {
   text: string;
   customerName?: string;
   isB2bProspecting?: boolean;
+  now?: Date;
 }
 
 export interface BotProcessOutcome {
   replied: boolean;
   replyText?: string;
   transferredToHuman?: boolean;
+  portfolioSent?: boolean;
   error?: string;
 }
+
+const activeCognitiveTurns = new Set<string>();
 
 export const ELEGANT_TRANSFER_MESSAGE =
   "Compreendi perfeitamente o seu pedido! Estou encaminhando a sua solicitação para um de nossos especialistas para confirmar esses detalhes para você. Aguarde só um instante que nossa equipe já vai te responder por aqui.";
@@ -73,6 +90,14 @@ export async function processCognitiveBotMessage(
   input: ProcessBotMessageInput
 ): Promise<BotProcessOutcome> {
   const { tenantId, conversationId, phone, text, customerName } = input;
+  const now = input.now ?? new Date();
+  const cognitiveTurnKey = `${tenantId}:${conversationId}`;
+
+  if (activeCognitiveTurns.has(cognitiveTurnKey)) {
+    console.log(`[BotGeminiEngine] Turno concorrente bloqueado para evitar duplicidade: ${cognitiveTurnKey}`);
+    return { replied: false, error: "CONCURRENT_TURN_BLOCKED" };
+  }
+  activeCognitiveTurns.add(cognitiveTurnKey);
 
   try {
     const pool = getPool();
@@ -175,7 +200,16 @@ export async function processCognitiveBotMessage(
     let b2bTriageHandled = false;
     let b2bProgressRecorded = false;
     let b2bQualifiedHandoffText: string | null = null;
+    let b2bPortfolioRequestedByTool = false;
+    let b2bPortfolioFileIdRequested: string | null = null;
     let transferReason = "Solicitado via atendimento inteligente";
+    const brasiliaClock = getBrasiliaClock(now);
+    const b2bPortfolioFiles: ProspectingPortfolioFileMeta[] =
+      b2bCtx?.aiProfile?.portfolioFiles ?? [];
+    const portfolioTriggerMatch =
+      b2bCtx?.isB2bProspecting && b2bPortfolioFiles.length > 0
+        ? matchesPortfolioTrigger(text, b2bCtx.aiProfile?.portfolioTriggers)
+        : { matched: false, matchedTrigger: null };
 
     const tools: Record<string, any> = {
       get_erp_products: tool({
@@ -487,6 +521,29 @@ export async function processCognitiveBotMessage(
       } as any),
     };
 
+    if (b2bCtx?.isB2bProspecting && b2bPortfolioFiles.length > 0) {
+      tools.send_b2b_portfolio_pdf = tool({
+        description:
+          "Anexa e envia o PDF oficial do portfólio/catálogo da empresa para o lead no WhatsApp quando ele pedir ou aceitar receber o material. Use no máximo uma vez por turno e acompanhe com uma mensagem curta e natural confirmando o envio.",
+        inputSchema: z.object({
+          fileId: z
+            .string()
+            .optional()
+            .describe("ID opcional de um arquivo específico do portfólio; se omitido, envia o PDF principal configurado."),
+        }),
+        execute: async ({ fileId }: { fileId?: string }) => {
+          b2bPortfolioRequestedByTool = true;
+          b2bPortfolioFileIdRequested = fileId?.trim() || null;
+          return {
+            queuedForDelivery: true,
+            filesAvailable: b2bPortfolioFiles.map((f) => ({ id: f.id, fileName: f.fileName })),
+            message:
+              "O PDF do portfólio será enviado junto com a sua resposta. Escreva apenas 1 ou 2 frases curtas e naturais confirmando o envio do material e se colocando à disposição (sem textão).",
+          };
+        },
+      } as any);
+    }
+
     // Ferramenta exclusiva para tenants do nicho Restaurante: fechamento estruturado de pedido delivery
     if (isRestaurantNiche) {
       tools.create_restaurant_delivery_order = tool({
@@ -584,13 +641,47 @@ export async function processCognitiveBotMessage(
 - Quando houver roteiros ativos, textos prontos ou mensagens iniciais cadastradas aplicáveis à solicitação, reproduza o texto EXATAMENTE caractere por caractere, sem parafrasear, sem inventar saudações extras e sem alterar palavras.\n\n`
       : "";
 
+    const b2bConversationStyle = b2bCtx?.aiProfile?.conversationStyle ?? "natural_consultivo";
+    const b2bResponseLength = b2bCtx?.aiProfile?.responseLength ?? "curto";
+    const b2bAutoGreeting = b2bCtx?.aiProfile?.autoGreeting !== false;
+
+    const officialCompanyDataLines: string[] = [];
+    if (b2bCtx?.aiProfile?.companyPhone) {
+      officialCompanyDataLines.push(`- Telefone / WhatsApp Oficial: ${b2bCtx.aiProfile.companyPhone}`);
+    }
+    if (b2bCtx?.aiProfile?.companyEmail) {
+      officialCompanyDataLines.push(`- E-mail Oficial: ${b2bCtx.aiProfile.companyEmail}`);
+    }
+    if (b2bCtx?.aiProfile?.companyWebsite) {
+      officialCompanyDataLines.push(`- Site / Portfólio Web: ${b2bCtx.aiProfile.companyWebsite}`);
+    }
+    if (b2bCtx?.aiProfile?.companySummary) {
+      officialCompanyDataLines.push(`- Resumo Essencial da Empresa: ${b2bCtx.aiProfile.companySummary}`);
+    }
+    const officialCompanyDataBlock =
+      officialCompanyDataLines.length > 0
+        ? `\nDADOS OFICIAIS DA EMPRESA (FONTE ÚNICA VERDADEIRA):\n${officialCompanyDataLines.join("\n")}\n- REGRA ANTI-PLACEHOLDER (OBRIGATÓRIA): Use EXCLUSIVAMENTE os telefones, e-mails, sites e dados listados acima. NUNCA invente números fictícios (como "(41) 99999-9999"), e-mails genéricos ou URLs inexistentes. Se algum dado não foi informado acima, diga de forma natural que o consultor humano confirma ou encaminha em seguida.\n`
+        : `\nREGRA ANTI-PLACEHOLDER (OBRIGATÓRIA): NUNCA invente números de telefone fictícios (como "(41) 99999-9999"), e-mails genéricos ou links/sites que não estejam explicitamente na base do cliente.\n`;
+
+    const portfolioDirectiveBlock =
+      b2bPortfolioFiles.length > 0
+        ? `\nPORTFÓLIO PDF CONFIGURADO (${b2bPortfolioFiles.length} arquivo(s): ${b2bPortfolioFiles
+            .map((f) => `"${f.fileName}"`)
+            .join(", ")}):\n- Gatilhos configurados: ${parsePortfolioTriggers(b2bCtx?.aiProfile?.portfolioTriggers).join(", ")}.\n- Sempre que o contato pedir portfólio, catálogo, apresentação, PDF ou aceitar receber o material, acione \`send_b2b_portfolio_pdf\` e responda em 1 a 2 frases curtas confirmando o envio do arquivo.\n`
+        : "";
+
     const aiProfileBlock = b2bCtx?.aiProfile
       ? `\nPERSONALIDADE E INSTRUÇÕES COMERCIAIS DO CLIENTE:
-${b2bCtx.aiProfile.companyPresentation ? `- Identidade & Apresentação do Cliente: ${b2bCtx.aiProfile.companyPresentation}\n` : ""}${b2bCtx.aiProfile.outreachObjective ? `- Objetivo Comercial da Abordagem: ${b2bCtx.aiProfile.outreachObjective}\n` : ""}${b2bCtx.aiProfile.toneAndRules ? `- Regras e Tom de Voz: ${b2bCtx.aiProfile.toneAndRules}\n` : ""}${b2bCtx.aiProfile.qualificationCriteria ? `- Critérios para Qualificar no Funil: ${b2bCtx.aiProfile.qualificationCriteria}\n` : ""}`
+${b2bCtx.aiProfile.companyPresentation ? `- Identidade & Apresentação do Cliente: ${b2bCtx.aiProfile.companyPresentation}\n` : ""}${b2bCtx.aiProfile.outreachObjective ? `- Objetivo Comercial da Abordagem: ${b2bCtx.aiProfile.outreachObjective}\n` : ""}${b2bCtx.aiProfile.toneAndRules ? `- Regras e Tom de Voz: ${b2bCtx.aiProfile.toneAndRules}\n` : ""}${b2bCtx.aiProfile.qualificationCriteria ? `- Critérios para Qualificar no Funil: ${b2bCtx.aiProfile.qualificationCriteria}\n` : ""}- Estilo de Conversa: ${describeConversationStyle(b2bConversationStyle)}
+- Tamanho da Resposta (Anti-Textão): ${describeResponseLength(b2bResponseLength)}
+- Regra de Saudação: ${b2bAutoGreeting ? `Sempre que cumprimentar, use EXATAMENTE "${brasiliaClock.greeting}" (horário oficial de Brasília: ${brasiliaClock.dateTimeBr}). NUNCA use saudação de outro período do dia.` : "Só cumprimente se fizer sentido natural no contexto."}
+${officialCompanyDataBlock}${portfolioDirectiveBlock}`
       : "";
 
     const b2bProspectingBlock = b2bCtx?.isB2bProspecting
       ? `\n\n=== CONTEXTO DE PROSPECÇÃO B2B ATIVA ===
+- Data e hora atual (Brasília / America/Sao_Paulo): ${brasiliaClock.dateTimeBr}
+- Saudação correta neste momento: "${brasiliaClock.greeting}"
 - Empresa prospectada: ${b2bCtx.companyName}
 ${b2bCtx.niche ? `- Nicho pesquisado: ${b2bCtx.niche}\n` : ""}${b2bCtx.cityState ? `- Cidade/UF: ${b2bCtx.cityState}\n` : ""}${
           b2bCtx.initialOutreachMessage
@@ -599,13 +690,14 @@ ${b2bCtx.niche ? `- Nicho pesquisado: ${b2bCtx.niche}\n` : ""}${b2bCtx.cityState
         }${aiProfileBlock}
 DIRETRIZES OBRIGATÓRIAS PARA RESPOSTAS DE PROSPECÇÃO B2B:
 - NAVEGAÇÃO EM MENUS AUTOMÁTICOS (URAs / BOTS): Se a empresa abordada responder com um menu automático numerado ou lista de setores (ex.: [Opções do Menu Recebido]), NUNCA repita sua apresentação nem ignore o menu. Analise as opções disponíveis e responda imediatamente escolhendo apenas o número ou o nome exato da opção mais alinhada ao objetivo da abordagem (ex.: 'Compras', 'Comercial', 'Vendas', 'Orçamentos' ou 'Informações Gerais'), para avançar até um atendente humano ou setor responsável.
-- Continue o assunto naturalmente a partir da abordagem inicial acima, com tom consultivo, direto, educado e humano (mensagens curtas de WhatsApp, sem textões ou listas longas).
+- COMUNICAÇÃO HUMANA E ANTI-TEXTÃO: Escreva como um consultor humano experiente no WhatsApp — natural, direto, educado e em uma ÚNICA mensagem coesa (sem blocos gigantes, sem listas extensas e sem parecer robô).
 - Se o contato disser que NÃO precisa no momento, que já tem fornecedor ou não tem interesse: chame IMEDIATAMENTE \`dismiss_b2b_prospect\` com o motivo e despeça-se agradecendo de forma cordial.
 - NÃO ATROPELE A PRÓPRIA PERGUNTA DE QUALIFICAÇÃO: se o contato apenas cumprimentou ou disse algo genérico como "Tenho interesse" / "Quero saber mais" SEM ainda informar qual produto/equipamento precisa, quantidade/medida ou data/prazo (e sem pedir catálogo/tabela/portfólio nem falar com humano), registre o avanço com \`record_b2b_interest_progress\`, faça APENAS 1 pergunta curta e objetiva para coletar esses dados e AGUARDE a resposta do cliente. NUNCA chame \`qualify_b2b_prospect\` nem \`transfer_to_human\` no mesmo turno em que você ainda está perguntando os detalhes iniciais!
-- ACIONE \`qualify_b2b_prospect\` assim que o contato: (a) informar a demanda/itens/prazo mínimos para orçamento, (b) pedir explicitamente catálogo, portfólio, tabela de preços, fotos ou cadastro como fornecedor/parceiro, OU (c) pedir para falar com um consultor/orçamentista humano. Em modo Prospecção B2B, prefira SEMPRE \`qualify_b2b_prospect\` em vez de \`transfer_to_human\`.`
+- ACIONE \`qualify_b2b_prospect\` assim que o contato: (a) informar a demanda/itens/prazo mínimos para orçamento, (b) pedir explicitamente tabela de preços ou cadastro como fornecedor/parceiro, OU (c) pedir para falar com um consultor/orçamentista humano. Em modo Prospecção B2B, prefira SEMPRE \`qualify_b2b_prospect\` em vez de \`transfer_to_human\`.`
       : "";
 
     const systemInstruction = `${strictLiteralPrefix}Você é o assistente virtual de atendimento da empresa "${companyName}".
+Contexto temporal real (Brasília / America/Sao_Paulo): ${brasiliaClock.dateTimeBr} — saudação correta para agora: "${brasiliaClock.greeting}".
 Você atende clientes via WhatsApp em português brasileiro de forma acolhedora, prestativa, ágil, direta e altamente profissional.
 
 Diretrizes obrigatórias de comportamento:
@@ -729,8 +821,88 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}${b2bProspectingB
       }
     }
 
-    if (replyText) {
-      // 8. Envia a resposta via WhatsApp e grava no histórico
+    // 9.5 Formatação humana, saudação de Brasília e controle anti-textão em modo B2B
+    if (replyText && b2bCtx?.isB2bProspecting && !b2bQualifiedHandoffText) {
+      replyText = formatHumanizedWhatsappReply(replyText, {
+        responseLength: b2bResponseLength,
+        autoGreeting: b2bAutoGreeting,
+        now,
+      });
+    } else if (replyText && b2bAutoGreeting) {
+      replyText = formatHumanizedWhatsappReply(replyText, {
+        responseLength: "detalhado",
+        autoGreeting: true,
+        now,
+      });
+    }
+
+    // 10. Envio de Portfólio PDF via gatilho configurado ou ferramenta da IA (sem duplicidade)
+    let portfolioSent = false;
+    const shouldSendPortfolio =
+      Boolean(b2bCtx?.isB2bProspecting) &&
+      b2bPortfolioFiles.length > 0 &&
+      (b2bPortfolioRequestedByTool || portfolioTriggerMatch.matched);
+
+    if (shouldSendPortfolio) {
+      let alreadySentRecently = false;
+      try {
+        const [sentDocRows] = (await pool.execute(
+          `SELECT message_id
+           FROM megadesk_domain_conversations_messages
+           WHERE conversation_id = ? AND client_id = ? AND message_type = 'document'
+             AND sender = 'bot'
+             AND timestamp >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
+           LIMIT 1`,
+          [conversationId, tenantId]
+        )) as any[];
+        alreadySentRecently = Boolean(sentDocRows?.length);
+      } catch {
+        alreadySentRecently = false;
+      }
+
+      if (!alreadySentRecently || b2bPortfolioRequestedByTool) {
+        const filesToSend = b2bPortfolioFileIdRequested
+          ? b2bPortfolioFiles.filter((f) => f.id === b2bPortfolioFileIdRequested)
+          : b2bPortfolioFiles.slice(0, 1);
+        const resolvedFiles = filesToSend.length > 0 ? filesToSend : b2bPortfolioFiles.slice(0, 1);
+
+        const shortPortfolioCaption =
+          replyText ||
+          `${brasiliaClock.greeting}! Segue nosso portfólio em PDF. Se quiser, já posso te ajudar com um orçamento sob medida.`;
+
+        for (let idx = 0; idx < resolvedFiles.length; idx++) {
+          const fileMeta = resolvedFiles[idx];
+          const bytes = await readPortfolioPdfFromDisk(tenantId, fileMeta.id);
+          if (!bytes) {
+            console.warn(
+              `[BotGeminiEngine] Arquivo de portfólio ausente no disco: tenant=${tenantId} fileId=${fileMeta.id}`
+            );
+            continue;
+          }
+          await deliverBotMessage({
+            tenantId,
+            conversationId,
+            phone,
+            media: {
+              type: "document",
+              url: buildPortfolioDownloadUrl(fileMeta.id),
+              fileName: fileMeta.fileName,
+              mimeType: "application/pdf",
+              bytesBase64: bytes.toString("base64"),
+              byteSize: bytes.length,
+              caption: idx === 0 ? shortPortfolioCaption : undefined,
+            },
+          });
+          portfolioSent = true;
+        }
+        if (portfolioSent) {
+          replyText = shortPortfolioCaption;
+        }
+      }
+    }
+
+    if (replyText && !portfolioSent) {
+      // 11. Envia a resposta em uma única mensagem coesa via WhatsApp e grava no histórico
       await deliverBotMessage({
         tenantId,
         conversationId,
@@ -739,12 +911,13 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}${b2bProspectingB
       });
     }
 
-    console.log(`[BotGeminiEngine] Resposta enviada com sucesso para conv=${conversationId} (transferred=${requestedHumanTransfer || b2bTriageHandled})`);
+    console.log(`[BotGeminiEngine] Resposta enviada com sucesso para conv=${conversationId} (transferred=${requestedHumanTransfer || b2bTriageHandled}, portfolioSent=${portfolioSent})`);
 
     return {
-      replied: Boolean(replyText),
+      replied: Boolean(replyText) || portfolioSent,
       replyText,
       transferredToHuman: requestedHumanTransfer || b2bTriageHandled,
+      portfolioSent,
     };
   } catch (error: any) {
     console.error(`[BotGeminiEngine] Erro ao processar mensagem do bot para tenant=${tenantId}:`, error);
@@ -774,5 +947,7 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}${b2bProspectingB
       console.error("[BotGeminiEngine] Falha crítica ao enviar transbordo de contingência:", deliverErr);
       return { replied: false, error: error?.message || "Erro interno do motor do bot." };
     }
+  } finally {
+    activeCognitiveTurns.delete(cognitiveTurnKey);
   }
 }

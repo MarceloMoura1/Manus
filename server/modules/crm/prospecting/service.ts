@@ -18,6 +18,14 @@ import {
   resolveConnectedEvolutionInstance,
   toMysqlTimestamp,
 } from "./prospecting-queue-worker";
+import { DEFAULT_PORTFOLIO_TRIGGERS } from "./brasilia-greeting";
+import {
+  buildPortfolioDownloadUrl,
+  deletePortfolioPdfFromDisk,
+  parsePortfolioFilesJson,
+  PORTFOLIO_MAX_FILES_PER_TENANT,
+  savePortfolioPdfToDisk,
+} from "./portfolio-storage";
 import type {
   ConversationHistoryFilter,
   EnqueueOutreachInput,
@@ -1724,7 +1732,51 @@ export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
   qualificationCriteria:
     "Considerar qualificado quando houver interesse em orçamento, catálogo ou conversa com especialista (coletando nome, necessidade e cidade).",
   handoffMessage: "",
+  conversationStyle: "natural_consultivo" as const,
+  responseLength: "curto" as const,
+  autoGreeting: true,
+  companyPhone: "",
+  companyEmail: "",
+  companyWebsite: "",
+  companySummary: "",
+  portfolioTriggers: DEFAULT_PORTFOLIO_TRIGGERS,
 };
+
+function normalizeCompanyPhoneInput(raw: string | null | undefined): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  const norm = normalizeContactPhone(trimmed);
+  if (norm.status === "valid" && norm.value) {
+    return formatContactPhone(norm.value);
+  }
+  return trimmed.slice(0, 40);
+}
+
+function normalizeCompanyWebsiteInput(raw: string | null | undefined): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed.slice(0, 500);
+  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)) return `https://${trimmed}`.slice(0, 500);
+  return trimmed.slice(0, 500);
+}
+
+function normalizeConversationStyle(
+  raw: unknown
+): ProspectingAiProfileInput["conversationStyle"] {
+  if (raw === "direto_objetivo" || raw === "cordial_proximo" || raw === "natural_consultivo") {
+    return raw;
+  }
+  return "natural_consultivo";
+}
+
+function normalizeResponseLength(
+  raw: unknown
+): ProspectingAiProfileInput["responseLength"] {
+  if (raw === "curto" || raw === "equilibrado" || raw === "detalhado") {
+    return raw;
+  }
+  return "curto";
+}
 
 export async function getProspectingAiProfile(
   clientId: string
@@ -1738,6 +1790,15 @@ export async function getProspectingAiProfile(
        tone_and_rules AS toneAndRules,
        qualification_criteria AS qualificationCriteria,
        handoff_message AS handoffMessage,
+       conversation_style AS conversationStyle,
+       response_length AS responseLength,
+       auto_greeting AS autoGreeting,
+       company_phone AS companyPhone,
+       company_email AS companyEmail,
+       company_website AS companyWebsite,
+       company_summary AS companySummary,
+       portfolio_triggers AS portfolioTriggers,
+       portfolio_files_json AS portfolioFilesJson,
        updated_at AS updatedAt
      FROM megadesk_crm_prospecting_ai_profiles
      WHERE client_id = ?
@@ -1751,15 +1812,37 @@ export async function getProspectingAiProfile(
       ...DEFAULT_PROSPECTING_AI_PROFILE,
       configured: false,
       updatedAt: null,
+      portfolioFiles: [],
     };
   }
 
+  const parsedFiles = parsePortfolioFilesJson(row.portfolioFilesJson);
   return {
     companyPresentation: String(row.companyPresentation || ""),
     outreachObjective: String(row.outreachObjective || ""),
     toneAndRules: String(row.toneAndRules || ""),
     qualificationCriteria: String(row.qualificationCriteria || ""),
     handoffMessage: String(row.handoffMessage || "").trim(),
+    conversationStyle: normalizeConversationStyle(row.conversationStyle),
+    responseLength: normalizeResponseLength(row.responseLength),
+    autoGreeting:
+      row.autoGreeting === undefined || row.autoGreeting === null
+        ? true
+        : Boolean(row.autoGreeting),
+    companyPhone: String(row.companyPhone || "").trim(),
+    companyEmail: String(row.companyEmail || "").trim(),
+    companyWebsite: String(row.companyWebsite || "").trim(),
+    companySummary: String(row.companySummary || "").trim(),
+    portfolioTriggers:
+      String(row.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS,
+    portfolioFiles: parsedFiles.map((file) => ({
+      id: file.id,
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      byteSize: file.byteSize,
+      uploadedAt: file.uploadedAt,
+      downloadUrl: buildPortfolioDownloadUrl(file.id),
+    })),
     configured: true,
     updatedAt:
       row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt || ""),
@@ -1774,16 +1857,37 @@ export async function saveProspectingAiProfile(
   const pool = getPool();
   const id = `paip-${randomUUID()}`;
   const cleanHandoff = (input.handoffMessage || "").trim();
+  const conversationStyle = normalizeConversationStyle(input.conversationStyle);
+  const responseLength = normalizeResponseLength(input.responseLength);
+  const autoGreeting = input.autoGreeting === false ? 0 : 1;
+  const companyPhone = normalizeCompanyPhoneInput(input.companyPhone);
+  const companyEmail = String(input.companyEmail || "").trim().toLowerCase();
+  const companyWebsite = normalizeCompanyWebsiteInput(input.companyWebsite);
+  const companySummary = String(input.companySummary || "").trim();
+  const portfolioTriggers =
+    String(input.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS;
+
   await pool.query(
     `INSERT INTO megadesk_crm_prospecting_ai_profiles (
-       id, client_id, company_presentation, outreach_objective, tone_and_rules, qualification_criteria, handoff_message
-     ) VALUES (?, ?, ?, ?, ?, ?, ?)
+       id, client_id, company_presentation, outreach_objective, tone_and_rules,
+       qualification_criteria, handoff_message, conversation_style, response_length,
+       auto_greeting, company_phone, company_email, company_website, company_summary,
+       portfolio_triggers
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        company_presentation = VALUES(company_presentation),
        outreach_objective = VALUES(outreach_objective),
        tone_and_rules = VALUES(tone_and_rules),
        qualification_criteria = VALUES(qualification_criteria),
        handoff_message = VALUES(handoff_message),
+       conversation_style = VALUES(conversation_style),
+       response_length = VALUES(response_length),
+       auto_greeting = VALUES(auto_greeting),
+       company_phone = VALUES(company_phone),
+       company_email = VALUES(company_email),
+       company_website = VALUES(company_website),
+       company_summary = VALUES(company_summary),
+       portfolio_triggers = VALUES(portfolio_triggers),
        updated_at = NOW()`,
     [
       id,
@@ -1793,8 +1897,111 @@ export async function saveProspectingAiProfile(
       input.toneAndRules.trim(),
       input.qualificationCriteria.trim(),
       cleanHandoff,
+      conversationStyle,
+      responseLength,
+      autoGreeting,
+      companyPhone || null,
+      companyEmail || null,
+      companyWebsite || null,
+      companySummary || null,
+      portfolioTriggers,
     ]
   );
+
+  return getProspectingAiProfile(tenantId);
+}
+
+export async function uploadProspectingPortfolioPdf(
+  clientId: string,
+  input: { fileName: string; mimeType: string; base64Data: string }
+): Promise<ProspectingAiProfileView> {
+  const tenantId = assertValidProspectingTenantId(clientId);
+  const pool = getPool();
+
+  const [rows] = (await pool.query(
+    `SELECT portfolio_files_json AS portfolioFilesJson
+     FROM megadesk_crm_prospecting_ai_profiles
+     WHERE client_id = ?
+     LIMIT 1`,
+    [tenantId]
+  )) as any[];
+
+  const existingFiles = parsePortfolioFilesJson(rows?.[0]?.portfolioFilesJson);
+  if (existingFiles.length >= PORTFOLIO_MAX_FILES_PER_TENANT) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Limite máximo de ${PORTFOLIO_MAX_FILES_PER_TENANT} PDFs de portfólio por empresa atingido. Remova um arquivo antes de enviar outro.`,
+    });
+  }
+
+  let savedMeta;
+  try {
+    savedMeta = await savePortfolioPdfToDisk(tenantId, input);
+  } catch (err: any) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: err?.message || "Arquivo PDF inválido.",
+    });
+  }
+
+  const nextFiles = [...existingFiles, savedMeta];
+  const id = `paip-${randomUUID()}`;
+  await pool.query(
+    `INSERT INTO megadesk_crm_prospecting_ai_profiles (
+       id, client_id, company_presentation, outreach_objective, tone_and_rules,
+       qualification_criteria, handoff_message, portfolio_triggers, portfolio_files_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       portfolio_files_json = VALUES(portfolio_files_json),
+       updated_at = NOW()`,
+    [
+      id,
+      tenantId,
+      DEFAULT_PROSPECTING_AI_PROFILE.companyPresentation,
+      DEFAULT_PROSPECTING_AI_PROFILE.outreachObjective,
+      DEFAULT_PROSPECTING_AI_PROFILE.toneAndRules,
+      DEFAULT_PROSPECTING_AI_PROFILE.qualificationCriteria,
+      "",
+      DEFAULT_PORTFOLIO_TRIGGERS,
+      JSON.stringify(nextFiles),
+    ]
+  );
+
+  return getProspectingAiProfile(tenantId);
+}
+
+export async function deleteProspectingPortfolioPdf(
+  clientId: string,
+  fileId: string
+): Promise<ProspectingAiProfileView> {
+  const tenantId = assertValidProspectingTenantId(clientId);
+  const pool = getPool();
+
+  const [rows] = (await pool.query(
+    `SELECT portfolio_files_json AS portfolioFilesJson
+     FROM megadesk_crm_prospecting_ai_profiles
+     WHERE client_id = ?
+     LIMIT 1`,
+    [tenantId]
+  )) as any[];
+
+  const existingFiles = parsePortfolioFilesJson(rows?.[0]?.portfolioFilesJson);
+  const target = existingFiles.find((f) => f.id === fileId);
+  if (!target) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Arquivo PDF do portfólio não encontrado para esta empresa.",
+    });
+  }
+
+  const nextFiles = existingFiles.filter((f) => f.id !== fileId);
+  await pool.query(
+    `UPDATE megadesk_crm_prospecting_ai_profiles
+     SET portfolio_files_json = ?, updated_at = NOW()
+     WHERE client_id = ?`,
+    [JSON.stringify(nextFiles), tenantId]
+  );
+  await deletePortfolioPdfFromDisk(tenantId, target.id);
 
   return getProspectingAiProfile(tenantId);
 }

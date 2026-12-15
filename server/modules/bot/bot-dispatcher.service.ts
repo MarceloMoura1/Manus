@@ -27,8 +27,9 @@ export interface WhatsAppSender {
   sendMediaMessage?(options: {
     tenantId: string;
     to: string;
-    mediaUrl: string;
-    kind: "image" | "video" | "audio";
+    mediaUrl?: string;
+    bytesBase64?: string;
+    kind: "image" | "video" | "audio" | "document";
     caption?: string;
     fileName?: string;
     mimeType?: string;
@@ -87,23 +88,24 @@ export class BotDispatcherService implements WhatsAppSender {
   }
 
   /**
-   * Envia mídia (imagem, vídeo, áudio) para o destinatário via Evolution API.
+   * Envia mídia (imagem, vídeo, áudio ou documento PDF) para o destinatário via Evolution API.
    */
   async sendMediaMessage(options: {
     tenantId: string;
     to: string;
-    mediaUrl: string;
-    kind: "image" | "video" | "audio";
+    mediaUrl?: string;
+    bytesBase64?: string;
+    kind: "image" | "video" | "audio" | "document";
     caption?: string;
     fileName?: string;
     mimeType?: string;
     provider?: "evolution" | "meta_cloud";
   }): Promise<{ externalMessageId?: string } | void> {
-    const { tenantId, to, mediaUrl, kind, caption, fileName, mimeType, provider = "evolution" } = options;
+    const { tenantId, to, mediaUrl = "", bytesBase64, kind, caption, fileName, mimeType, provider = "evolution" } = options;
 
     if (!tenantId || !tenantId.trim()) throw new Error("tenantId é obrigatório.");
     if (!to || !to.trim()) throw new Error("to é obrigatório.");
-    if (!mediaUrl || !mediaUrl.trim()) throw new Error("mediaUrl não pode ser vazia.");
+    if (!mediaUrl.trim() && !bytesBase64?.trim()) throw new Error("mediaUrl ou bytesBase64 é obrigatório.");
 
     const cleanPhone = to.replace(/\D/g, "");
     if (!cleanPhone) throw new Error("Número de telefone de destino inválido.");
@@ -111,11 +113,19 @@ export class BotDispatcherService implements WhatsAppSender {
     if (provider === "evolution") {
       const instanceName = instanceNameFor(tenantId);
 
-      let base64 = "";
-      let resolvedMime = mimeType || (kind === "image" ? "image/png" : kind === "audio" ? "audio/ogg; codecs=opus" : "video/mp4");
+      let base64 = bytesBase64 ? bytesBase64.replace(/^data:[^;]+;base64,/i, "").trim() : "";
+      let resolvedMime =
+        mimeType ||
+        (kind === "document"
+          ? "application/pdf"
+          : kind === "image"
+            ? "image/png"
+            : kind === "audio"
+              ? "audio/ogg; codecs=opus"
+              : "video/mp4");
 
       // 1. Tenta ler do armazenamento local se for URL interna /api/typebot-media/
-      if (mediaUrl.includes("/api/typebot-media/")) {
+      if (!base64 && mediaUrl.includes("/api/typebot-media/")) {
         try {
           const relPath = decodeURIComponent(mediaUrl.split("/api/typebot-media/")[1]);
           const localPath = path.join(getTypebotStorageDir(), relPath);
@@ -146,9 +156,15 @@ export class BotDispatcherService implements WhatsAppSender {
         }
       }
 
-      // 3. Fallback: se tiver base64 passa dataUrl, senão passa a própria URL pública
-      const dataUrl = base64 ? `data:${resolvedMime};base64,${base64}` : mediaUrl;
-      const defaultExt = kind === "audio" ? "ogg" : kind === "image" ? "png" : "mp4";
+      // 3. Fallback: para documentos PDF envia base64 puro (padrão Evolution v2), senão dataUrl/URL
+      const dataUrl =
+        kind === "document" && base64
+          ? base64
+          : base64
+            ? `data:${resolvedMime};base64,${base64}`
+            : mediaUrl;
+      const defaultExt =
+        kind === "document" ? "pdf" : kind === "audio" ? "ogg" : kind === "image" ? "png" : "mp4";
 
       console.log(`[BotDispatcher] Despachando ${kind} para Evolution API conv instance=${instanceName} phone=${cleanPhone}`);
       const ref = await evoSendAttachment({

@@ -16,6 +16,7 @@ import { instanceNameFor } from "../../evolution/session-store";
 import { getBotSettings } from "./bot-settings.service";
 import { emitOperationalTenantEvent } from "../whatsapp/socket/whatsapp.socket";
 import { clearTypebotSession } from "./typebot-runtime.service";
+import { formatBrasiliaTimeLabel } from "../crm/prospecting/brasilia-greeting";
 
 export const BOT_SYSTEM_USER_ID = "bot_system";
 
@@ -100,9 +101,13 @@ export async function sendBotComposing(input: { tenantId: string; phone: string 
 }
 
 export interface DeliverBotMediaInput {
-  type: "image" | "video" | "audio";
+  type: "image" | "video" | "audio" | "document";
   url: string;
   caption?: string;
+  fileName?: string;
+  mimeType?: string;
+  bytesBase64?: string;
+  byteSize?: number;
 }
 
 export interface DeliverBotMessageInput {
@@ -123,7 +128,7 @@ export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<
   const pool = getPool();
   const botMessageId = `msg-bot-${randomUUID()}`;
   const now = new Date();
-  const timeLabel = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const timeLabel = formatBrasiliaTimeLabel(now);
 
   if (media) {
     console.log(`[BotDispatcher] Despachando mídia ${media.type} para tenant=${tenantId} conv=${conversationId} url=${media.url}`);
@@ -131,12 +136,27 @@ export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<
       tenantId,
       to: phone,
       mediaUrl: media.url,
+      bytesBase64: media.bytesBase64,
       kind: media.type,
       caption: media.caption || text,
+      fileName: media.fileName,
+      mimeType: media.mimeType,
       provider: "evolution",
     });
 
-    const displayMsg = media.caption || text || `[${media.type.toUpperCase()}]`;
+    const displayMsg = media.caption || text || media.fileName || `[${media.type.toUpperCase()}]`;
+    const mediaReference = {
+      messageId: botMessageId,
+      url: media.url,
+      mediaUrl: media.url,
+      media_url: media.url,
+      mediaData: media.url,
+      kind: media.type,
+      fileName: media.fileName || undefined,
+      mimeType: media.mimeType || (media.type === "document" ? "application/pdf" : undefined),
+      byteSize: media.byteSize || undefined,
+      caption: media.caption || text || undefined,
+    };
 
     await pool.execute(
       `INSERT INTO megadesk_domain_conversations_messages
@@ -151,7 +171,7 @@ export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<
         dispatched?.externalMessageId || null,
         media.type,
         displayMsg,
-        JSON.stringify({ url: media.url, kind: media.type, caption: media.caption }),
+        JSON.stringify(mediaReference),
       ]
     );
 
@@ -172,7 +192,12 @@ export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<
         text: displayMsg,
         time: timeLabel,
         timestamp: now.toISOString(),
-        media: { url: media.url, type: media.type },
+        media: {
+          url: media.url,
+          type: media.type,
+          fileName: media.fileName,
+          mimeType: media.mimeType,
+        },
       },
     });
     return;

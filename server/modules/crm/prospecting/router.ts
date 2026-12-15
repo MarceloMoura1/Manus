@@ -2,6 +2,7 @@ import { router, megadeskProcedure } from "../../../_core/trpc";
 import { requireCrmLeadAccess } from "../../../crm-access";
 import {
   clearFinishedQueueInputSchema,
+  deletePortfolioPdfInputSchema,
   deleteSavedSearchInputSchema,
   enqueueOutreachInputSchema,
   getSavedSearchInputSchema,
@@ -13,6 +14,7 @@ import {
   queueItemIdInputSchema,
   suggestSynonymsInputSchema,
   updateQueueItemInputSchema,
+  uploadPortfolioPdfInputSchema,
   validateWhatsappInputSchema,
 } from "./contracts";
 import * as service from "./service";
@@ -172,6 +174,20 @@ export const prospectingRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
       return service.saveProspectingAiProfile(tenantId, input);
+    }),
+
+  uploadPortfolioPdf: megadeskProcedure
+    .input(uploadPortfolioPdfInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.uploadProspectingPortfolioPdf(tenantId, input);
+    }),
+
+  deletePortfolioPdf: megadeskProcedure
+    .input(deletePortfolioPdfInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.deleteProspectingPortfolioPdf(tenantId, input.fileId);
     }),
 });
 

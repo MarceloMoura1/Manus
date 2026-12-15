@@ -149,19 +149,77 @@ export const prepareDirectOutreachInputSchema = z.object({
 
 export type PrepareDirectOutreachInput = z.infer<typeof prepareDirectOutreachInputSchema>;
 
+export const conversationStyleValues = [
+  "natural_consultivo",
+  "direto_objetivo",
+  "cordial_proximo",
+] as const;
+export type ProspectingConversationStyle = (typeof conversationStyleValues)[number];
+
+export const responseLengthValues = [
+  "curto",
+  "equilibrado",
+  "detalhado",
+] as const;
+export type ProspectingResponseLength = (typeof responseLengthValues)[number];
+
+export interface ProspectingPortfolioFileView {
+  id: string;
+  fileName: string;
+  mimeType: "application/pdf";
+  byteSize: number;
+  uploadedAt: string;
+  downloadUrl: string;
+}
+
 export const prospectingAiProfileSchema = z.object({
   companyPresentation: z.string().trim().max(3000).default(""),
   outreachObjective: z.string().trim().max(2000).default(""),
   toneAndRules: z.string().trim().max(2000).default(""),
   qualificationCriteria: z.string().trim().max(2000).default(""),
   handoffMessage: z.string().trim().max(2000).optional().default(""),
+  conversationStyle: z
+    .enum(conversationStyleValues)
+    .optional()
+    .default("natural_consultivo"),
+  responseLength: z.enum(responseLengthValues).optional().default("curto"),
+  autoGreeting: z.boolean().optional().default(true),
+  companyPhone: z.string().trim().max(40).optional().default(""),
+  companyEmail: z
+    .string()
+    .trim()
+    .max(191)
+    .refine((v) => !v || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+      message: "Informe um e-mail comercial válido.",
+    })
+    .optional()
+    .default(""),
+  companyWebsite: z.string().trim().max(500).optional().default(""),
+  companySummary: z.string().trim().max(3000).optional().default(""),
+  portfolioTriggers: z
+    .string()
+    .trim()
+    .max(1000)
+    .optional()
+    .default("portfolio, portfólio, catálogo, catalogo, apresentação, apresentacao, pdf, materiais"),
 });
 
 export type ProspectingAiProfileInput = z.infer<typeof prospectingAiProfileSchema>;
 
+export const uploadPortfolioPdfInputSchema = z.object({
+  fileName: z.string().trim().min(5).max(255),
+  mimeType: z.string().trim().max(100).default("application/pdf"),
+  base64Data: z.string().min(10).max(15_000_000),
+});
+
+export const deletePortfolioPdfInputSchema = z.object({
+  fileId: z.string().trim().min(10).max(80),
+});
+
 export interface ProspectingAiProfileView extends ProspectingAiProfileInput {
   configured: boolean;
   updatedAt: string | null;
+  portfolioFiles: ProspectingPortfolioFileView[];
 }
 
 export type ProspectingStopReason =

@@ -4829,6 +4829,19 @@ export const megadeskCrmProspectingAiProfiles = mysqlTable(
     toneAndRules: text("tone_and_rules").notNull(),
     qualificationCriteria: text("qualification_criteria").notNull(),
     handoffMessage: text("handoff_message"),
+    conversationStyle: varchar("conversation_style", { length: 40 })
+      .default("natural_consultivo")
+      .notNull(),
+    responseLength: varchar("response_length", { length: 32 })
+      .default("curto")
+      .notNull(),
+    autoGreeting: tinyint("auto_greeting").default(1).notNull(),
+    companyPhone: varchar("company_phone", { length: 40 }),
+    companyEmail: varchar("company_email", { length: 191 }),
+    companyWebsite: varchar("company_website", { length: 500 }),
+    companySummary: text("company_summary"),
+    portfolioTriggers: text("portfolio_triggers"),
+    portfolioFilesJson: longtext("portfolio_files_json"),
     updatedAt: timestamp("updated_at", { mode: "string" })
       .defaultNow()
       .onUpdateNow()

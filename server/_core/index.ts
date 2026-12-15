@@ -26,6 +26,7 @@ import { registerTicketAttachmentRoutes } from "../chamados-attachments";
 import { registerSupplierFileRoutes } from "../modules/erp/suppliers/files-router";
 import { registerClientFileRoutes } from "../modules/crm/client-files/files-router";
 import { registerProposalTemplateRoutes } from "../modules/crm/proposals/router";
+import { registerProspectingPortfolioRoutes } from "../modules/crm/prospecting/portfolio-storage";
 import { registerSaleDocumentRoutes } from "../modules/erp/sales/documents-http";
 import { registerCrmWebhookIngressRoutes } from "../modules/crm/automations/webhook-ingress";
 import { registerBotRoutes } from "../modules/bot/bot.router";
@@ -174,6 +175,7 @@ async function startServer() {
   registerSupplierFileRoutes(app);
   registerClientFileRoutes(app);
   registerProposalTemplateRoutes(app);
+  registerProspectingPortfolioRoutes(app);
   registerSaleDocumentRoutes(app);
   registerCrmWebhookIngressRoutes(app);
   registerBotRoutes(app);

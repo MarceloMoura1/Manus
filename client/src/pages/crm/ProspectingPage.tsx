@@ -24,10 +24,12 @@ import {
   Clock,
   ExternalLink,
   Eye,
+  FileText,
   Globe,
   History,
   Info,
   Loader2,
+  Mail,
   MapPin,
   MessageSquare,
   PauseCircle,
@@ -44,6 +46,7 @@ import {
   Star,
   Target,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   X,
@@ -188,7 +191,22 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   const [aiToneAndRules, setAiToneAndRules] = useState("");
   const [aiQualification, setAiQualification] = useState("");
   const [aiHandoffMessage, setAiHandoffMessage] = useState("");
+  const [aiConversationStyle, setAiConversationStyle] = useState<
+    "natural_consultivo" | "direto_objetivo" | "cordial_proximo"
+  >("natural_consultivo");
+  const [aiResponseLength, setAiResponseLength] = useState<
+    "curto" | "equilibrado" | "detalhado"
+  >("curto");
+  const [aiAutoGreeting, setAiAutoGreeting] = useState(true);
+  const [aiCompanyPhone, setAiCompanyPhone] = useState("");
+  const [aiCompanyEmail, setAiCompanyEmail] = useState("");
+  const [aiCompanyWebsite, setAiCompanyWebsite] = useState("");
+  const [aiCompanySummary, setAiCompanySummary] = useState("");
+  const [aiPortfolioTriggers, setAiPortfolioTriggers] = useState(
+    "portfolio, portfólio, catálogo, catalogo, apresentação, apresentacao, pdf, materiais"
+  );
   const [aiProfileHydratedForClient, setAiProfileHydratedForClient] = useState<string | null>(null);
+  const portfolioFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Isolamento rigoroso em memória ao trocar de tenant na mesma aba/navegador
   useEffect(() => {
@@ -204,6 +222,16 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
     setAiToneAndRules("");
     setAiQualification("");
     setAiHandoffMessage("");
+    setAiConversationStyle("natural_consultivo");
+    setAiResponseLength("curto");
+    setAiAutoGreeting(true);
+    setAiCompanyPhone("");
+    setAiCompanyEmail("");
+    setAiCompanyWebsite("");
+    setAiCompanySummary("");
+    setAiPortfolioTriggers(
+      "portfolio, portfólio, catálogo, catalogo, apresentação, apresentacao, pdf, materiais"
+    );
     if (activeClientId) {
       void queryClient.invalidateQueries({ queryKey: [["crm", "prospecting"]] });
     }
@@ -217,6 +245,17 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setAiToneAndRules(profile.toneAndRules);
       setAiQualification(profile.qualificationCriteria);
       setAiHandoffMessage(profile.handoffMessage || "");
+      setAiConversationStyle(profile.conversationStyle || "natural_consultivo");
+      setAiResponseLength(profile.responseLength || "curto");
+      setAiAutoGreeting(profile.autoGreeting !== false);
+      setAiCompanyPhone(profile.companyPhone || "");
+      setAiCompanyEmail(profile.companyEmail || "");
+      setAiCompanyWebsite(profile.companyWebsite || "");
+      setAiCompanySummary(profile.companySummary || "");
+      setAiPortfolioTriggers(
+        profile.portfolioTriggers ||
+          "portfolio, portfólio, catálogo, catalogo, apresentação, apresentacao, pdf, materiais"
+      );
       setAiProfileHydratedForClient(activeClientId);
     }
   }, [aiProfileQuery.data, activeClientId, aiProfileHydratedForClient]);
@@ -228,6 +267,14 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       setAiToneAndRules(saved.toneAndRules);
       setAiQualification(saved.qualificationCriteria);
       setAiHandoffMessage(saved.handoffMessage || "");
+      setAiConversationStyle(saved.conversationStyle || "natural_consultivo");
+      setAiResponseLength(saved.responseLength || "curto");
+      setAiAutoGreeting(saved.autoGreeting !== false);
+      setAiCompanyPhone(saved.companyPhone || "");
+      setAiCompanyEmail(saved.companyEmail || "");
+      setAiCompanyWebsite(saved.companyWebsite || "");
+      setAiCompanySummary(saved.companySummary || "");
+      setAiPortfolioTriggers(saved.portfolioTriggers || "");
       if (activeClientId) setAiProfileHydratedForClient(activeClientId);
       void utils.crm.prospecting.getAiProfile.invalidate();
       toast.success("Instruções da IA Comercial salvas com sucesso!");
@@ -236,6 +283,58 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       toast.error(err.message || "Falha ao salvar instruções da IA Comercial.");
     },
   });
+
+  const uploadPortfolioPdfMutation = trpc.crm.prospecting.uploadPortfolioPdf.useMutation({
+    onSuccess: () => {
+      void utils.crm.prospecting.getAiProfile.invalidate();
+      toast.success("PDF do portfólio anexado com sucesso!");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Falha ao anexar PDF do portfólio.");
+    },
+  });
+
+  const deletePortfolioPdfMutation = trpc.crm.prospecting.deletePortfolioPdf.useMutation({
+    onSuccess: () => {
+      void utils.crm.prospecting.getAiProfile.invalidate();
+      toast.success("PDF removido do portfólio.");
+    },
+    onError: (err) => {
+      toast.error(err.message || "Falha ao remover PDF do portfólio.");
+    },
+  });
+
+  const handlePortfolioFileSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
+      toast.error("Selecione apenas arquivos no formato PDF (.pdf).");
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("O arquivo PDF excede o limite de 10 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const base64Data = result.includes(",") ? result.split(",")[1] : result;
+      if (!base64Data) {
+        toast.error("Não foi possível ler o arquivo PDF selecionado.");
+        return;
+      }
+      uploadPortfolioPdfMutation.mutate({
+        fileName: file.name,
+        mimeType: file.type || "application/pdf",
+        base64Data,
+      });
+    };
+    reader.onerror = () => {
+      toast.error("Erro ao ler o arquivo PDF.");
+    };
+    reader.readAsDataURL(file);
+  };
 
   const savedSearchesQuery = trpc.crm.prospecting.listSavedSearches.useQuery(undefined, {
     enabled: Boolean(activeClientId),
@@ -1020,6 +1119,14 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
               toneAndRules: aiToneAndRules,
               qualificationCriteria: aiQualification,
               handoffMessage: aiHandoffMessage,
+              conversationStyle: aiConversationStyle,
+              responseLength: aiResponseLength,
+              autoGreeting: aiAutoGreeting,
+              companyPhone: aiCompanyPhone,
+              companyEmail: aiCompanyEmail,
+              companyWebsite: aiCompanyWebsite,
+              companySummary: aiCompanySummary,
+              portfolioTriggers: aiPortfolioTriggers,
             });
           }}
           className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-6 shadow-sm space-y-5"
@@ -1124,6 +1231,232 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
                 Opcional: deixe vazio para a própria IA responder de forma contextualizada com base na conversa, ou preencha uma mensagem fixa (aceita <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{empresa}"}</code> e <code className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-0.5 text-[10px]">{"{contato}"}</code>).
               </p>
             </div>
+          </div>
+
+          {/* 6. Comportamento Humanizado, Anti-Textão & Saudação Brasília */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-4">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                6. Comportamento Humanizado, Anti-Textão &amp; Saudação (Brasília)
+              </h3>
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Estilo da Conversa
+                </label>
+                <select
+                  value={aiConversationStyle}
+                  onChange={(e) => setAiConversationStyle(e.target.value as any)}
+                  className={inputClass}
+                >
+                  <option value="natural_consultivo">Natural e Consultivo (recomendado)</option>
+                  <option value="direto_objetivo">Direto e Objetivo</option>
+                  <option value="cordial_proximo">Cordial e Próximo</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Tamanho das Respostas (Anti-Textão)
+                </label>
+                <select
+                  value={aiResponseLength}
+                  onChange={(e) => setAiResponseLength(e.target.value as any)}
+                  className={inputClass}
+                >
+                  <option value="curto">Curto — estilo WhatsApp (1 a 3 frases)</option>
+                  <option value="equilibrado">Equilibrado — 2 a 4 frases</option>
+                  <option value="detalhado">Detalhado controlado</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Saudação Automática (America/Sao_Paulo)
+                </label>
+                <label className="flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={aiAutoGreeting}
+                    onChange={(e) => setAiAutoGreeting(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    Ajustar Bom dia / Boa tarde / Boa noite no horário real de Brasília
+                  </span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* 7. Dados Oficiais da Empresa (evita placeholders inventados pela IA) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-4">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  7. Dados Oficiais da Empresa (Fonte Única da IA)
+                </h3>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                A IA usará exclusivamente os contatos informados abaixo e nunca inventará telefones ou e-mails fictícios.
+              </p>
+            </div>
+            <div className="grid gap-4 md:grid-cols-3">
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <Phone className="h-3.5 w-3.5 text-emerald-500" />
+                  Telefone / WhatsApp Oficial
+                </label>
+                <input
+                  type="text"
+                  value={aiCompanyPhone}
+                  onChange={(e) => setAiCompanyPhone(e.target.value)}
+                  placeholder="Ex.: (41) 99999-0000"
+                  className={inputClass}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <Mail className="h-3.5 w-3.5 text-indigo-500" />
+                  E-mail Comercial
+                </label>
+                <input
+                  type="email"
+                  value={aiCompanyEmail}
+                  onChange={(e) => setAiCompanyEmail(e.target.value)}
+                  placeholder="Ex.: comercial@suaempresa.com.br"
+                  className={inputClass}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <Globe className="h-3.5 w-3.5 text-sky-500" />
+                  Site / Portfólio Web
+                </label>
+                <input
+                  type="text"
+                  value={aiCompanyWebsite}
+                  onChange={(e) => setAiCompanyWebsite(e.target.value)}
+                  placeholder="Ex.: https://suaempresa.com.br"
+                  className={inputClass}
+                />
+              </div>
+              <div className="space-y-1.5 md:col-span-3">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Resumo Essencial da Empresa (produtos, diferenciais e condições gerais)
+                </label>
+                <textarea
+                  rows={3}
+                  value={aiCompanySummary}
+                  onChange={(e) => setAiCompanySummary(e.target.value)}
+                  placeholder="Ex.: Atendemos Curitiba e região com entrega e montagem inclusa. Trabalhamos com estruturas Q15 metálicas, unifilas e backdrops sob medida..."
+                  className={inputClass}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 8. Portfólio em PDF & Gatilho de Envio Automático */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-4 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    8. Portfólio em PDF &amp; Gatilhos de Envio Automático
+                  </h3>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Quando o lead mencionar um dos gatilhos abaixo ou solicitar o material, a IA envia automaticamente o PDF pelo WhatsApp com uma mensagem curta.
+                </p>
+              </div>
+              <div>
+                <input
+                  ref={portfolioFileInputRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={handlePortfolioFileSelected}
+                  className="hidden"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={uploadPortfolioPdfMutation.isPending}
+                  onClick={() => portfolioFileInputRef.current?.click()}
+                  className="gap-1.5 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300"
+                >
+                  {uploadPortfolioPdfMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
+                  {uploadPortfolioPdfMutation.isPending ? "Enviando PDF..." : "Anexar PDF do Portfólio"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Palavras / Gatilhos para Envio Automático (separados por vírgula)
+              </label>
+              <input
+                type="text"
+                value={aiPortfolioTriggers}
+                onChange={(e) => setAiPortfolioTriggers(e.target.value)}
+                placeholder="portfolio, portfólio, catálogo, apresentação, pdf, materiais"
+                className={inputClass}
+              />
+            </div>
+
+            {(aiProfileQuery.data?.portfolioFiles?.length ?? 0) > 0 ? (
+              <div className="space-y-2">
+                {aiProfileQuery.data!.portfolioFiles.map((file) => (
+                  <div
+                    key={file.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <FileText className="h-4 w-4 text-rose-500 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          {file.fileName}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          PDF • {(file.byteSize / 1024).toFixed(file.byteSize >= 1024 * 1024 ? 0 : 1)} KB
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={file.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <Eye className="h-3 w-3" />
+                        Visualizar
+                      </a>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={deletePortfolioPdfMutation.isPending}
+                        onClick={() => deletePortfolioPdfMutation.mutate({ fileId: file.id })}
+                        className="h-7 px-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 px-3 py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+                Nenhum PDF de portfólio anexado ainda. Clique em <strong>Anexar PDF do Portfólio</strong> (máx. 10 MB, até 5 arquivos por empresa).
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 pt-4">

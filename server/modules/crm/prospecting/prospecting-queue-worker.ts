@@ -10,6 +10,11 @@ import {
   contactPhoneStorageDigitsVariants,
   normalizeContactPhone,
 } from "../../../../shared/contact-phone";
+import {
+  formatBrasiliaTimeLabel,
+  refreshMessageGreetingForNow,
+  resolveBrasiliaGreeting,
+} from "./brasilia-greeting";
 
 const BRASILIA_TZ = "America/Sao_Paulo";
 const WORKER_INTERVAL_MS = 15_000;
@@ -151,10 +156,7 @@ export function nextBusinessWindowStart(
 export function resolveGreetingForDate(
   date: Date
 ): "Bom dia" | "Boa tarde" | "Boa noite" {
-  const { hour } = getBrasiliaParts(date);
-  if (hour >= 5 && hour < 12) return "Bom dia";
-  if (hour >= 12 && hour < 18) return "Boa tarde";
-  return "Boa noite";
+  return resolveBrasiliaGreeting(date);
 }
 
 export function interpolateOutreachTemplate(
@@ -699,6 +701,28 @@ export async function processPendingProspectingQueueOnce(
         userId: item.userId,
       });
 
+      let autoGreeting = true;
+      try {
+        const [profileRows] = (await pool.execute(
+          `SELECT auto_greeting AS autoGreeting
+           FROM megadesk_crm_prospecting_ai_profiles
+           WHERE client_id = ?
+           LIMIT 1`,
+          [item.clientId]
+        )) as [Array<{ autoGreeting?: number | boolean | null }>, unknown];
+        if (profileRows?.[0]?.autoGreeting !== undefined && profileRows[0].autoGreeting !== null) {
+          autoGreeting = Boolean(profileRows[0].autoGreeting);
+        }
+      } catch {
+        // Retrocompatibilidade caso a coluna ainda não exista em testes mockados
+      }
+
+      const finalMessageText = refreshMessageGreetingForNow(
+        item.messageText,
+        now,
+        autoGreeting
+      );
+      const timeLabel = formatBrasiliaTimeLabel(now);
       const messageId = `msg-${randomUUID()}`;
       const attemptId = `prospect-${item.id}`;
       const sent = await executeOutboundAttempt(
@@ -715,18 +739,18 @@ export async function processPendingProspectingQueueOnce(
           sender: "agent",
           senderUserId: item.userId,
           senderNameSnapshot: "Prospecção B2B",
-          text: item.messageText,
+          text: finalMessageText,
           timestamp: now,
           legacyMessage: {
             from: "agent",
-            text: item.messageText,
-            time: now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+            text: finalMessageText,
+            time: timeLabel,
             timestamp: now.toISOString(),
             agentName: "Prospecção B2B",
           },
           replyToMessageId: null,
         },
-        () => evoSendText(instanceName, canonicalPhone, item.messageText)
+        () => evoSendText(instanceName, canonicalPhone, finalMessageText)
       );
 
       await pool.execute(
@@ -737,8 +761,8 @@ export async function processPendingProspectingQueueOnce(
              updated_at = NOW()
          WHERE conversation_id = ? AND client_id = ?`,
         [
-          item.messageText,
-          now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+          finalMessageText,
+          timeLabel,
           canonicalPhone,
           conversationId,
           item.clientId,
