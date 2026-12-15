@@ -17,11 +17,8 @@ interface AdminSettingsPageProps {
 
 export function AdminSettingsPage({ clientId }: AdminSettingsPageProps) {
   const { user } = useAuth();
-  const [showAccessToken, setShowAccessToken] = useState(false);
-  const [showWebhookToken, setShowWebhookToken] = useState(false);
-  const [isTesting, setIsTesting] = useState(false);
 
-  // Verificar se o usuário é admin
+  // Verificar se o usuário é admin (guarda separada para não violar a ordem dos hooks)
   if (!user || (user as any)?.role !== "admin") {
     return (
       <div className="flex items-center justify-center py-12">
@@ -33,6 +30,14 @@ export function AdminSettingsPage({ clientId }: AdminSettingsPageProps) {
       </div>
     );
   }
+
+  return <AdminSettingsPageContent clientId={clientId} />;
+}
+
+function AdminSettingsPageContent({ clientId }: AdminSettingsPageProps) {
+  const [showAccessToken, setShowAccessToken] = useState(false);
+  const [showWebhookToken, setShowWebhookToken] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
 
   // Company form state
   const [companyFormData, setCompanyFormData] = useState({
@@ -111,8 +116,8 @@ export function AdminSettingsPage({ clientId }: AdminSettingsPageProps) {
       });
       toast.success("Configurações da empresa salvas com sucesso!");
       refetchCompany();
-    } catch (error) {
-      toast.error("Erro ao salvar configurações da empresa");
+    } catch (error: any) {
+      toast.error(error?.message ? `Erro ao salvar configurações da empresa: ${error.message}` : "Erro ao salvar configurações da empresa");
     }
   };
 
@@ -129,8 +134,8 @@ export function AdminSettingsPage({ clientId }: AdminSettingsPageProps) {
       });
       toast.success("Configurações WhatsApp salvas com sucesso!");
       refetchConfig();
-    } catch (error) {
-      toast.error("Erro ao salvar configurações WhatsApp");
+    } catch (error: any) {
+      toast.error(error?.message ? `Erro ao salvar configurações WhatsApp: ${error.message}` : "Erro ao salvar configurações WhatsApp");
     }
   };
 
@@ -139,8 +144,8 @@ export function AdminSettingsPage({ clientId }: AdminSettingsPageProps) {
     try {
       await testConnectionMutation.mutateAsync({ clientId });
       toast.success("Conexão WhatsApp validada com sucesso!");
-    } catch (error) {
-      toast.error("Erro ao testar conexão WhatsApp");
+    } catch (error: any) {
+      toast.error(error?.message ? `Erro ao testar conexão WhatsApp: ${error.message}` : "Erro ao testar conexão WhatsApp");
     } finally {
       setIsTesting(false);
     }

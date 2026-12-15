@@ -4,12 +4,52 @@ import { generateText, tool } from "ai";
 import { z } from "zod";
 import { HermesRepository, hermesRepository } from "./repository";
 import { recordGeminiUsage } from "../../ai-usage/ai-usage.service";
+import { collectAssistantSafeOverview } from "../infra/infra-service";
 import type {
   HermesMessageItem,
   HermesQuickStats,
 } from "./contracts";
 
 export const CANONICAL_HERMES_MODEL = "gemini-3.5-flash-lite";
+
+/**
+ * Trava de privacidade (LGPD) do Escritório do Assistente: o assistente do MegaAdmin só enxerga
+ * métricas agregadas e telemetria da plataforma. Pedidos para ler/resumir conteúdo de clientes
+ * (mensagens, conversas, chamados, leads, contatos) são recusados antes de chegar ao modelo.
+ */
+export const HERMES_PRIVACY_REFUSAL =
+  "Por política de privacidade (LGPD), o Escritório do Assistente não lê, exibe nem resume mensagens de atendimento, chamados, leads, contatos ou dados privados dos clientes. Posso ajudar com métricas agregadas, saúde do servidor, consumo de créditos e eventos de segurança da plataforma.";
+
+export function isSensitiveContentRequest(text: string): boolean {
+  const normalized = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const aggregateHint = /\b(quant[oa]s?|total|quantidade|numero|contagem|metricas?|volume|percentual)\b/;
+  if (aggregateHint.test(normalized)) return false;
+  const readVerb = /\b(le|leia|ler|mostre|mostrar|exiba|exibir|resuma|resumir|resumo|abra|abrir|veja|ver|liste|listar|conte|me conte|transcreva|copie|diga|qual|quais|o que)\b/;
+  const contentNoun = /\b(mensagens?|conversas?|chamados?|tickets?|leads?|contatos?|atendimentos?|telefones?|prospectos?)\b/;
+  const privateData = /\b(dados privados|dados pessoais|conteudo d[aeo]s? (mensagens?|conversas?|chamados?))\b/;
+  return privateData.test(normalized) || (readVerb.test(normalized) && contentNoun.test(normalized));
+}
+
+/** Remove de qualquer resultado de tenant tudo o que não seja métrica de volume/armazenamento. */
+export function toPrivacySafeTenantMetrics(metrics: TenantStorageMetrics) {
+  return {
+    tenantFound: metrics.tenantFound,
+    clientName: metrics.clientName,
+    clientId: metrics.clientId,
+    plan: metrics.plan,
+    activeStatus: metrics.activeStatus,
+    tenantDatabaseName: metrics.tenantDatabaseName,
+    totalMessages: metrics.totalMessages,
+    mediaCount: metrics.mediaCount,
+    totalConversations: metrics.totalConversations,
+    estimatedDbSizeKB: metrics.estimatedDbSizeKB,
+    estimatedDbSizeFormatted: metrics.estimatedDbSizeFormatted,
+    privacyNotice: "Somente volumes agregados. Conteúdo de mensagens, chamados, leads e contatos não é acessível ao assistente.",
+  };
+}
 
 export function getBrasiliaTimestamp(): string {
   try {
@@ -349,7 +389,8 @@ export class HermesService {
   constructor(
     private repository: HermesRepository = hermesRepository,
     private tenantInspector: (slugOrName: string) => Promise<TenantStorageMetrics> = inspectTenantStorageMetrics,
-    private aiGenerator: typeof generateText = generateText
+    private aiGenerator: typeof generateText = generateText,
+    private overviewProvider: () => Promise<Awaited<ReturnType<typeof collectAssistantSafeOverview>>> = collectAssistantSafeOverview
   ) {}
 
   async getHistory(adminUserId: string): Promise<HermesMessageItem[]> {
@@ -363,73 +404,56 @@ export class HermesService {
   getTools() {
     return {
       inspectTenantStorage: tool({
-        description: "Consulta métricas e estatísticas de armazenamento e uso operacional de um tenant/cliente específico (mensagens WhatsApp, mídias anexadas, contatos, CRM, ERP, chamados e tamanho estimado do banco).",
+        description: "Consulta volumes agregados de armazenamento de um tenant/cliente (total de mensagens, mídias, conversas e tamanho do banco). NÃO retorna nem acessa conteúdo de mensagens, chamados, leads ou contatos.",
         inputSchema: z.object({
           slugOrName: z.string().describe("Nome, termo de busca ou identificador do tenant/cliente"),
         }),
         execute: async ({ slugOrName }: { slugOrName: string }) => {
-          return this.tenantInspector(slugOrName);
+          return toPrivacySafeTenantMetrics(await this.tenantInspector(slugOrName));
         },
       }),
 
       vistoriaVps: tool({
-        description: "Obtém diagnóstico operacional de infraestrutura da VPS: status dos containers Docker essenciais, consumo de memória RSS, versão do runtime e tempo de atividade.",
+        description: "Diagnóstico REAL e atual da VPS: CPU, memória, disco, uptime, estado do app e serviços dependentes, medidos no momento da chamada.",
         inputSchema: z.object({}),
         execute: async () => {
-          const uptimeSec = Math.floor(process.uptime());
-          const uptimeMin = Math.floor(uptimeSec / 60);
-          const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024));
+          const overview = await this.overviewProvider();
           return {
-            status: "online",
-            uptimeMinutes: uptimeMin,
-            memoryRssMb: memMb,
-            nodeVersion: process.version,
-            containers: {
-              app: "megadesk-app online (porta 3000)",
-              mysql: "megadesk-mysql online (porta 3308)",
-              evolution: "megadesk-evolution online (porta 8080)",
-              evolutionDb: "megadesk-evolution-db online",
-            },
+            collectedAt: overview.collectedAt,
+            cpu: overview.cpu,
+            memory: overview.memory,
+            disk: overview.disk,
+            uptime: overview.uptime,
+            app: overview.app,
+            services: overview.services,
           };
         },
       }),
 
       whatsappCheck: tool({
-        description: "Verifica o status operacional e diagnóstico de rede do gateway WhatsApp (Evolution API) e conectividade multi-instância.",
+        description: "Verifica a alcançabilidade REAL do gateway WhatsApp (Evolution API) neste momento.",
         inputSchema: z.object({}),
         execute: async () => {
-          return {
-            service: "Evolution API",
-            status: "online",
-            port: 8080,
-            mode: "multi-tenant",
-            webhooks: "ativos e integrados ao MegaDesk",
-          };
+          const overview = await this.overviewProvider();
+          return { collectedAt: overview.collectedAt, service: "Evolution API", ...(overview.services.find((svc) => svc.key === "evolution-api") ?? { status: "unknown" }) };
         },
       }),
 
       tokenTelemetry: tool({
-        description: "Consulta dados de telemetria de consumo de tokens de inteligência artificial e quotas ativas por cliente.",
+        description: "Consumo real de créditos de Prospecção B2B no mês (total e por cliente, com situação frente à cota). Apenas números agregados.",
         inputSchema: z.object({}),
         execute: async () => {
-          return {
-            canonicalModel: CANONICAL_HERMES_MODEL,
-            meteringTable: "megadesk_ia_token_usage",
-            segregatedByTenant: true,
-            status: "ativo",
-          };
+          const overview = await this.overviewProvider();
+          return { canonicalModel: CANONICAL_HERMES_MODEL, collectedAt: overview.collectedAt, prospectingCredits: overview.prospectingCredits };
         },
       }),
 
       securityAudit: tool({
-        description: "Consulta parâmetros de auditoria de segurança, isolamento multi-tenant, autenticação administrativa e política de quarentena.",
+        description: "Eventos reais de segurança (logins do MegaAdmin e, quando disponível, SSH/sudo do servidor) com contagem por severidade. Não inclui dados de clientes.",
         inputSchema: z.object({}),
         execute: async () => {
-          return {
-            authentication: "JWT exclusivo com perfil de administrador",
-            multiTenancy: "Isolamento rigoroso de sessões e dados por tenant",
-            quarantinePolicy: "Tenants pausados têm acesso imediatamente bloqueado com preservação física de dados",
-          };
+          const overview = await this.overviewProvider();
+          return { collectedAt: overview.collectedAt, security: overview.security };
         },
       }),
     };
@@ -445,6 +469,16 @@ export class HermesService {
     await this.repository.saveMessage(adminUserId, "user", trimmed, {
       receivedAt: new Date().toISOString(),
     });
+
+    // 1.1 Trava LGPD: recusa pedidos de leitura de conteúdo de clientes sem acionar o modelo
+    if (isSensitiveContentRequest(trimmed)) {
+      const refusal = await this.repository.saveMessage(adminUserId, "assistant", HERMES_PRIVACY_REFUSAL, {
+        model: "none",
+        source: "privacy_guard",
+        timestamp: new Date().toISOString(),
+      });
+      return { response: refusal, history: await this.repository.getHistory(adminUserId) };
+    }
 
     // 2. Carregar histórico recente de mensagens privadas deste sócio (até 15)
     const recentHistory = await this.repository.getHistory(adminUserId);
@@ -477,7 +511,8 @@ export class HermesService {
 Você é o Hermes, a central de inteligência e o parceiro operacional e estratégico do MegaDesk para a liderança e administração da plataforma.
 Sua comunicação é fluida, calorosa, profissional e ágil em português do Brasil.
 Para solicitações operacionais, vistorias, diagnósticos ou métricas de tenants, acione diretamente as ferramentas disponíveis com parâmetros limpos.
-Responda de forma direta e estruturada com base nos dados obtidos pelas ferramentas.`;
+Responda de forma direta e estruturada com base nos dados obtidos pelas ferramentas.
+REGRAS DE PRIVACIDADE (LGPD, inegociáveis): você só trabalha com métricas agregadas, saúde do servidor, consumo de créditos e eventos de segurança. Nunca leia, cite, resuma ou deduza mensagens de atendimento, chamados, leads, contatos ou dados privados de clientes. Nunca invente números: se uma ferramenta indicar que um dado está indisponível, diga isso com clareza.`;
 
     const historyPayload = contextSlice.map((msg) => ({
       role: (msg.role === "assistant" ? "assistant" : "user") as "user" | "assistant",
@@ -554,6 +589,28 @@ Responda de forma direta e estruturada com base nos dados obtidos pelas ferramen
     }
   }
 
+  /** Versão com probes reais (SELECT 1 no MySQL e GET na Evolution) — usada pela UI. */
+  async getLiveQuickStats(): Promise<HermesQuickStats> {
+    const base = this.getQuickStats();
+    let overview: Awaited<ReturnType<typeof collectAssistantSafeOverview>> | null = null;
+    try {
+      overview = await this.overviewProvider();
+    } catch {
+      overview = null;
+    }
+    const services = base.services.map((svc) => {
+      if (svc.key !== "mysql-main" && svc.key !== "evolution-api") return svc;
+      const probe = overview?.services.find((item) => item.key === svc.key);
+      if (!probe) return { ...svc, status: "warning" as const, details: "Verificação indisponível agora" };
+      return {
+        ...svc,
+        status: probe.status === "up" ? ("online" as const) : probe.status === "down" ? ("offline" as const) : ("warning" as const),
+        details: `${probe.detail}${probe.latencyMs !== null ? ` · ${probe.latencyMs} ms` : ""}`,
+      };
+    });
+    return { ...base, services };
+  }
+
   getQuickStats(): HermesQuickStats {
     const uptimeSec = Math.floor(process.uptime());
     const days = Math.floor(uptimeSec / 86400);
@@ -584,14 +641,14 @@ Responda de forma direta e estruturada com base nos dados obtidos pelas ferramen
         {
           name: "MySQL Principal",
           key: "mysql-main",
-          status: "online",
-          details: "Pool de conexões ativo",
+          status: "warning",
+          details: "Não verificado nesta chamada (use getLiveQuickStats)",
         },
         {
           name: "Evolution API",
           key: "evolution-api",
-          status: "online",
-          details: "Gateway WhatsApp pronto",
+          status: "warning",
+          details: "Não verificado nesta chamada (use getLiveQuickStats)",
         },
         {
           name: "Motor IA Gemini",

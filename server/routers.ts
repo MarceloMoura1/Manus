@@ -17,7 +17,9 @@ import {
   serializeUserPermissionsFromModules,
   syncLegacyClientModules,
 } from "../shared/tenant-modules";
-import { loadMegaDeskStructuredState, saveMegaDeskStructuredState, persistMegaDeskClientUser, MegaDeskClientUserPersistenceError, recordMegaDeskMetric, readMegaDeskTenantObservability, type MegaDeskStructuredState, getDb, getPool, createMegaDeskBackup, listMegaDeskBackups, getMegaDeskBackupInfo, applyMegaDeskBackup } from "./db";
+import { loadMegaDeskStructuredState, saveMegaDeskStructuredState, persistMegaDeskClientUser, MegaDeskClientUserPersistenceError, recordMegaDeskMetric, readMegaDeskTenantObservability, type MegaDeskStructuredState, getDb, getPool, createMegaDeskBackup, listMegaDeskBackups, getMegaDeskBackupInfo, applyMegaDeskBackup, verifyMegaDeskBackup, getMegaDeskBackupHealth } from "./db";
+import { adminInfraRouter } from "./modules/admin/infra/router";
+import { recordSecurityEvent } from "./modules/admin/infra/security-events";
 import bcrypt from "bcryptjs";
 import { megaadminCredentials, megadeskDomainClientUsers } from "../drizzle/schema";
 import { and, eq, inArray } from "drizzle-orm";
@@ -630,6 +632,7 @@ export const appRouter = router({
   aiUsage: aiUsageRouter,
   admin: router({
     hermes: hermesRouter,
+    infra: adminInfraRouter,
     clientProspectingUsage: adminProcedure
       .input(
         z.object({
@@ -668,13 +671,18 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         const rows = await getDb().select().from(megaadminCredentials).where(eq(megaadminCredentials.email, input.email.toLowerCase().trim())).limit(1);
         const cred = rows[0];
+        const forwarded = ctx.req.headers?.["x-forwarded-for"];
+        const sourceIp = (typeof forwarded === "string" ? forwarded.split(",")[0]?.trim() : undefined) || ctx.req.ip || null;
         if (!cred || !cred.active) {
+          recordSecurityEvent({ type: "admin_login_failed", severity: "warning", actor: input.email.toLowerCase().trim(), ip: sourceIp, detail: cred ? "Tentativa de login em conta administrativa desativada" : "Falha de login no MegaAdmin (conta inexistente)" });
           throw new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou senha incorretos." });
         }
         const valid = await bcrypt.compare(input.password, cred.passwordHash);
         if (!valid) {
+          recordSecurityEvent({ type: "admin_login_failed", severity: "warning", actor: cred.email, ip: sourceIp, detail: "Falha de login no MegaAdmin (senha incorreta)" });
           throw new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou senha incorretos." });
         }
+        recordSecurityEvent({ type: "admin_login_success", severity: "info", actor: cred.email, ip: sourceIp, detail: "Login no MegaAdmin realizado" });
         // Gerar JWT próprio do MegaAdmin
         const secret = new TextEncoder().encode(process.env.JWT_SECRET ?? (() => { throw new Error("JWT_SECRET não configurado. Defina no .env"); })());
         const token = await new SignJWT({ sub: cred.email, name: cred.name, role: "admin", type: "megaadmin" })
@@ -1212,9 +1220,27 @@ export const appRouter = router({
       if (!info) throw new TRPCError({ code: "NOT_FOUND", message: "Backup não encontrado" });
       return info;
     }),
-    restoreBackup: adminProcedure.input(z.object({ backupId: z.string() })).mutation(async ({ input }) => {
+    backupHealth: adminProcedure.query(async () => {
+      const health = await getMegaDeskBackupHealth();
+      return {
+        ...health,
+        schedule: {
+          configured: false,
+          note: "Nenhuma rotina automática de backup está agendada neste servidor. Os backups listados foram disparados manualmente.",
+        },
+        scope: "Snapshot do estado administrativo (clientes, conversas, chamados, scripts, registros e auditoria). Não substitui o dump físico do MySQL.",
+      };
+    }),
+    verifyBackup: adminProcedure.input(z.object({ backupId: z.string() })).mutation(async ({ input }) => {
+      const result = await verifyMegaDeskBackup(input.backupId);
+      if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "Backup não encontrado" });
+      return result;
+    }),
+    restoreBackup: adminProcedure.input(z.object({ backupId: z.string(), confirmation: z.literal("RESTAURAR") })).mutation(async ({ input }) => {
       const success = await applyMegaDeskBackup(input.backupId);
       if (!success) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Falha ao restaurar backup" });
+      for (const list of [clients, conversations, tickets, botScripts, operationalRecords, auditLogs] as Array<unknown[]>) list.splice(0, list.length);
+      syncStateHydrated = false;
       audit("MegaAdmin", `Backup ${input.backupId} restaurado`, undefined);
       return { ok: true, message: "Backup restaurado com sucesso" };
     }),

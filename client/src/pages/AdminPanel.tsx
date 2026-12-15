@@ -1,4 +1,5 @@
 import {
+  Activity,
   Bot,
   Building2,
   Check,
@@ -45,6 +46,11 @@ import { AdminsSection } from "./AdminsSection";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { ClientEditPage } from "./ClientEditPage";
 import { HermesOfficePage } from "./HermesOfficePage";
+import { AdminInfraPanel } from "@/components/AdminInfraPanel";
+import { AdminDashboardSection } from "@/components/AdminDashboardSection";
+import { AdminUsersSection } from "@/components/AdminUsersSection";
+import { AdminSettingsSection } from "@/components/AdminSettingsSection";
+import { AdminBackupsSection } from "@/components/AdminBackupsSection";
 
 function cn(...classes: Array<string | false | undefined | null>) {
   return classes.filter(Boolean).join(" ");
@@ -67,7 +73,7 @@ type ModuleName = (typeof ALL_MODULES)[number];
 
 // MODULE_LABELS importado de @shared/const
 
-type Section = "dashboard" | "hermes" | "clients" | "users" | "admins" | "backups" | "settings";
+type Section = "dashboard" | "infra" | "hermes" | "clients" | "users" | "admins" | "backups" | "settings";
 
 export type AdminAuditLog = {
   action: string;
@@ -460,9 +466,10 @@ function AccessDeniedScreen({ onLogout }: { onLogout: () => void }) {
 // ─── Sidebar ─────────────────────────────────────────────────────────────────
 const NAV_ITEMS = [
   { key: "dashboard" as Section, label: "Dashboard", icon: LayoutDashboard },
-  { key: "hermes" as Section, label: "Escritório do Assistente", icon: Bot },
+  { key: "infra" as Section, label: "Infraestrutura", icon: Activity },
   { key: "clients" as Section, label: "Clientes", icon: Building2 },
   { key: "users" as Section, label: "Usuários", icon: Users },
+  { key: "hermes" as Section, label: "Escritório do Assistente", icon: Bot },
   { key: "admins" as Section, label: "Administradores", icon: ShieldCheck },
   { key: "settings" as Section, label: "Configurações", icon: Settings },
   { key: "backups" as Section, label: "Backups", icon: Database },
@@ -594,15 +601,15 @@ const PLAN_OPTIONS_WIZARD = ["Suporte + WhatsApp","Atendimento BOT","Integraçã
 type NewClientForm = { company: string; contact: string; email: string; phone: string; cnpj: string; plan: string; maxUsers: number; statusType: "active" | "test" };
 const defaultNewClient: NewClientForm = { company: "", contact: "", email: "", phone: "", cnpj: "", plan: "Suporte + WhatsApp", maxUsers: 5, statusType: "test" };
 
-function ClientWizard({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+function ClientWizard({ onClose, onCreated }: { onClose: () => void; onCreated: (createdClientId: string | null) => void }) {
   const [form, setForm] = useState<NewClientForm>(defaultNewClient);
   const [nicheProfile, setNicheProfile] = useState<TenantNicheProfile>("personalizado");
   const [enabledModules, setEnabledModules] = useState<TenantModuleKey[]>([...ALL_MODULE_KEYS]);
   const idempotencyKey = useRef(crypto.randomUUID());
   const create = trpc.megaadmin.createClient.useMutation({
-    onSuccess() {
-      toast.success("Cliente cadastrado! Redirecionando para a área de clientes...");
-      onCreated();
+    onSuccess(data) {
+      toast.success("Cliente cadastrado! Abrindo o cadastro criado...");
+      onCreated(data?.client?.clientId ?? null);
       onClose();
     },
     onError(err) { toast.error(err.message); },
@@ -1199,6 +1206,10 @@ export default function AdminPanel() {
     refetchInterval: 60_000, // Aumentado para 60 segundos para evitar perda de dados
     staleTime: 30_000, // Dados considerados frescos por 30 segundos
   });
+  const presenceQuery = trpc.admin.infra.userPresence.useQuery(undefined, {
+    enabled: authQuery.data?.user?.role === "admin",
+    refetchInterval: 60_000,
+  });
   const refresh = () => {
     utils.megaadmin.summary.invalidate();
   };
@@ -1263,7 +1274,7 @@ export default function AdminPanel() {
                   <div>
                     <p className="text-sm text-emerald-300">MegaAdmin</p>
                     <h2 className="mt-1 text-3xl font-semibold text-white">
-                      {active === "dashboard" ? "Dashboard administrativo" : active === "clients" ? "Clientes" : active === "users" ? "Usuários" : active === "admins" ? "Administradores" : active === "settings" ? "Configurações" : "Backups"}
+                      {active === "dashboard" ? "Dashboard administrativo" : active === "infra" ? "Infraestrutura e segurança" : active === "clients" ? "Clientes" : active === "users" ? "Usuários" : active === "admins" ? "Administradores" : active === "settings" ? "Configurações" : "Backups"}
                     </h2>
                     <p className="mt-2 text-sm text-slate-400">
                       Controle clientes, usuários e módulos com acesso sincronizado à MegaDesk.
@@ -1286,66 +1297,22 @@ export default function AdminPanel() {
 
             {/* Dashboard */}
             {active === "dashboard" && (
-              <section className="space-y-6">
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                  <MetricCard title="Clientes" value={summary?.totals.clients ?? 0} caption="Contas cadastradas" icon={Building2} />
-                  <MetricCard title="Liberados" value={summary?.totals.released ?? 0} caption="Acesso ativo na MegaDesk" icon={ShieldCheck} />
-                </div>
-
-                <div className="rounded-[2rem] border border-white/10 bg-slate-950/70 p-6">
-                  <div className="mb-5 flex items-center justify-between gap-4">
-                    <div>
-                      <h3 className="text-xl font-semibold text-white">Clientes cadastrados</h3>
-                      <p className="text-sm text-slate-400">Lista geral com status e acesso à MegaDesk.</p>
-                    </div>
-                  </div>
-                  <div className="grid gap-4 lg:grid-cols-2">
-                    {clients.length === 0 ? (
-                      <EmptyState text="Nenhum cliente cadastrado ainda. Clique em Cadastrar novo cliente para iniciar." />
-                    ) : (
-                      clients.map((client: any) => (
-                        <article
-                          key={client.id}
-                          onClick={() => setSelectedClient(client)}
-                          className="cursor-pointer rounded-3xl border border-white/10 bg-white/[.03] p-5 transition hover:border-cyan-400/40"
-                        >
-                          <div className="flex items-start justify-between gap-4">
-                            <div>
-                              <h4 className="text-lg font-semibold text-white">{client.company}</h4>
-                              <p className="mt-1 text-sm text-slate-400">
-                                {client.contact} • {client.phone}
-                              </p>
-                            </div>
-                            <span
-                              className={cn(
-                                "rounded-full px-3 py-1 text-xs",
-                                client.accessReleased && client.status === "active"
-                                  ? "border border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
-                                  : "border border-amber-300/30 bg-amber-300/10 text-amber-200",
-                              )}
-                            >
-                              {client.accessReleased && client.status === "active" ? "Ativo" : client.status}
-                            </span>
-                          </div>
-                          <div className="mt-4 grid gap-3 text-sm text-slate-400 sm:grid-cols-3">
-                            <span>Plano: <strong className="text-slate-200">{client.plan}</strong></span>
-                            <span>Usuários: <strong className="text-slate-200">{client.users?.length ?? 0}</strong></span>
-                            <span>Módulos: <strong className="text-slate-200">{client.modules?.length ?? 0}</strong></span>
-                          </div>
-                        </article>
-                      ))
-                    )}
-                  </div>
-                </div>
-
-                {/* Audit log */}
-                {(summary?.auditLogs ?? []).length > 0 && (
+              <AdminDashboardSection
+                summary={summary}
+                isLoading={summaryQuery.isLoading}
+                error={summaryQuery.isError ? summaryQuery.error : null}
+                onRetry={() => void summaryQuery.refetch()}
+                onNavigate={(target) => handleSetActive(target)}
+                onOpenClient={(client) => { setSelectedClient(client); handleSetActive("clients"); }}
+                onNewClient={() => setShowWizard(true)}
+                presence={presenceQuery.data?.presence}
+                auditSlot={(summary?.auditLogs ?? []).length > 0 ? (
                   <div className="rounded-[2rem] border border-white/10 bg-slate-950/70 p-6">
                     <h3 className="mb-4 text-xl font-semibold text-white">Log de auditoria</h3>
                     <AuditLogList logs={summary?.auditLogs ?? []} />
                   </div>
-                )}
-              </section>
+                ) : null}
+              />
             )}
 
             {/* Clients */}
@@ -1468,50 +1435,17 @@ export default function AdminPanel() {
 
             {/* Users */}
             {active === "users" && (
-              <section className="rounded-[2rem] border border-white/10 bg-slate-950/70 p-6">
-                <h3 className="text-xl font-semibold text-white">Todos os usuários</h3>
-                <p className="mt-2 text-sm text-slate-400">Usuários vinculados a cada cliente. Clique no cliente para editar.</p>
-                <input
-                  type="text"
-                  placeholder="Pesquisar usuário por nome ou email..."
-                  value={searchUsers}
-                  onChange={(e) => setSearchUsers(e.target.value)}
-                  className="mt-4 mb-6 w-full rounded-xl border border-white/10 bg-slate-900 px-4 py-2.5 text-sm text-white outline-none focus:border-cyan-400"
-                />
-                <div className="space-y-3">
-                  {clients.length === 0 ? (
-                    <EmptyState text="Nenhum cliente cadastrado ainda." />
-                  ) : (
-                    clients.flatMap((client: any) =>
-                      (client.users ?? []).filter((user: any) => user.name.toLowerCase().includes(searchUsers.toLowerCase()) || user.email.toLowerCase().includes(searchUsers.toLowerCase())).map((user: any) => (
-                        <div
-                          key={user.id}
-                          className="flex flex-col gap-3 rounded-3xl border border-white/10 bg-white/[.03] p-5 lg:flex-row lg:items-center lg:justify-between"
-                        >
-                          <div>
-                            <h4 className="font-semibold text-white">{user.name}</h4>
-                            <p className="text-sm text-slate-400">
-                              {user.email} • {client.company} •{" "}
-                              <span className="text-slate-300">{user.role}</span> •{" "}
-                              <span className={user.status === "active" ? "text-emerald-300" : "text-red-300"}>
-                                {user.status}
-                              </span>
-                            </p>
-                          </div>
-                          <button
-                            onClick={() => { setSelectedClient(client); setActive("clients"); }}
-                            className="rounded-2xl border border-white/10 px-4 py-2 text-sm text-slate-300 hover:border-cyan-400/40"
-                          >
-                            <Settings className="mr-2 inline h-4 w-4" />
-                            Gerenciar
-                          </button>
-                        </div>
-                      )),
-                    )
-                  )}
-                </div>
-              </section>
+              <AdminUsersSection
+                clients={clients}
+                presence={presenceQuery.data?.presence}
+                presenceError={presenceQuery.isError ? presenceQuery.error.message : null}
+                presenceWindowMinutes={presenceQuery.data?.windowMinutes}
+                onManage={(client) => { setSelectedClient(client); handleSetActive("clients"); }}
+              />
             )}
+
+            {/* Infraestrutura e seguran\u00e7a */}
+            {active === "infra" && <AdminInfraPanel />}
 
             {/* Admins */}
             {active === "admins" && (
@@ -1519,9 +1453,7 @@ export default function AdminPanel() {
             )}
             {/* Settings */}
             {active === "settings" && (
-              <section className="space-y-6">
-                <AdminSettingsPage clientId={selectedClient?.clientId || ""} />
-              </section>
+              <AdminSettingsSection clients={clients} preferredClientId={selectedClient?.clientId} />
             )}
             {/* Hermes Office */}
             {active === "hermes" && (
@@ -1530,14 +1462,25 @@ export default function AdminPanel() {
 
             {/* Backups */}
             {active === "backups" && (
-              <BackupsSection />
+              <AdminBackupsSection />
             )}
           </main>
         </div>
 
         {/* Modals */}
         {showWizard && (
-          <ClientWizard onClose={() => setShowWizard(false)} onCreated={() => { summaryQuery.refetch(); setActive("clients"); setShowWizard(false); }} />
+          <ClientWizard
+            onClose={() => setShowWizard(false)}
+            onCreated={async (createdClientId) => {
+              // Causa raiz do bug: selectedClient permanecia com o cliente aberto antes; ao mudar para "clients"
+              // a tela renderizava esse cadastro antigo. Agora abrimos o cadastro recém-criado (ou a lista).
+              const result = await summaryQuery.refetch();
+              const created = createdClientId ? (result.data?.clients ?? []).find((c: any) => c.clientId === createdClientId) : null;
+              setSelectedClient(created ?? null);
+              handleSetActive("clients");
+              setShowWizard(false);
+            }}
+          />
         )}
 
 
@@ -1548,163 +1491,3 @@ export default function AdminPanel() {
 }
 
 
-/**
- * Backups Management Section
- */
-function BackupsSection() {
-  const [selectedBackup, setSelectedBackup] = useState<string | null>(null);
-  const backupsQuery = trpc.megaadmin.listBackups.useQuery();
-  const createBackupMutation = trpc.megaadmin.createBackup.useMutation();
-  const restoreBackupMutation = trpc.megaadmin.restoreBackup.useMutation();
-  const backupInfoQuery = trpc.megaadmin.getBackupInfo.useQuery(
-    { backupId: selectedBackup || "" },
-    { enabled: !!selectedBackup }
-  );
-
-  const handleCreateBackup = async () => {
-    try {
-      await createBackupMutation.mutateAsync();
-      toast.success("Backup criado com sucesso!");
-      backupsQuery.refetch();
-    } catch (error: any) {
-      toast.error(error?.message || "Erro ao criar backup");
-    }
-  };
-
-  const handleRestoreBackup = async (backupId: string) => {
-    if (!confirm("Tem certeza que deseja restaurar este backup? Todos os dados atuais serão sobrescritos.")) {
-      return;
-    }
-    try {
-      await restoreBackupMutation.mutateAsync({ backupId });
-      toast.success("Backup restaurado com sucesso!");
-      backupsQuery.refetch();
-      setSelectedBackup(null);
-    } catch (error: any) {
-      toast.error(error?.message || "Erro ao restaurar backup");
-    }
-  };
-
-  return (
-    <section className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold text-white">Backups</h2>
-          <p className="text-sm text-gray-400 mt-1">Gerenciar snapshots diários de dados de clientes</p>
-        </div>
-        <button
-          onClick={handleCreateBackup}
-          disabled={createBackupMutation.isPending}
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 text-white rounded-lg font-medium transition-colors"
-        >
-          {createBackupMutation.isPending ? "Criando..." : "+ Criar Backup Manual"}
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Backups List */}
-        <div className="lg:col-span-2 bg-gray-900 rounded-lg border border-gray-800 overflow-hidden">
-          <div className="p-4 border-b border-gray-800">
-            <h3 className="font-semibold text-white">Histórico de Backups</h3>
-          </div>
-          <div className="divide-y divide-gray-800 max-h-96 overflow-y-auto">
-            {backupsQuery.data?.backups && backupsQuery.data.backups.length > 0 ? (
-              backupsQuery.data.backups.map((backup: any) => (
-                <div
-                  key={backup.backupId}
-                  onClick={() => setSelectedBackup(backup.backupId)}
-                  className={`p-4 cursor-pointer transition-colors ${
-                    selectedBackup === backup.backupId
-                      ? "bg-blue-900/30 border-l-2 border-blue-500"
-                      : "hover:bg-gray-800/50"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="font-medium text-white text-sm">{backup.backupDate}</p>
-                      <p className="text-xs text-gray-400 mt-1">
-                        {backup.totalClients} clientes • {backup.totalConversations} conversas • {backup.totalTickets} chamados
-                      </p>
-                    </div>
-                    <span
-                      className={`px-2 py-1 rounded text-xs font-medium ${
-                        backup.status === "success"
-                          ? "bg-green-900/30 text-green-400"
-                          : backup.status === "failed"
-                          ? "bg-red-900/30 text-red-400"
-                          : "bg-yellow-900/30 text-yellow-400"
-                      }`}
-                    >
-                      {backup.status === "success" ? "✓ OK" : backup.status === "failed" ? "✗ Erro" : "⚠ Parcial"}
-                    </span>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="p-8 text-center text-gray-400">
-                <Database className="w-12 h-12 mx-auto mb-2 opacity-50" />
-                <p>Nenhum backup disponível</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Backup Details */}
-        {selectedBackup && backupInfoQuery.data && (
-          <div className="bg-gray-900 rounded-lg border border-gray-800 p-4 space-y-4">
-            <div>
-              <h3 className="font-semibold text-white mb-3">Detalhes do Backup</h3>
-              <div className="space-y-2 text-sm">
-                <div>
-                  <p className="text-gray-400">ID</p>
-                  <p className="text-white font-mono text-xs break-all">{backupInfoQuery.data.backupId}</p>
-                </div>
-                <div>
-                  <p className="text-gray-400">Data</p>
-                  <p className="text-white">{backupInfoQuery.data.backupDate}</p>
-                </div>
-                <div>
-                  <p className="text-gray-400">Hora</p>
-                  <p className="text-white">{formatTime(backupInfoQuery.data.backupTimestamp)}</p>
-                </div>
-                <div>
-                  <p className="text-gray-400">Status</p>
-                  <p
-                    className={`font-medium ${
-                      backupInfoQuery.data.status === "success"
-                        ? "text-green-400"
-                        : backupInfoQuery.data.status === "failed"
-                        ? "text-red-400"
-                        : "text-yellow-400"
-                    }`}
-                  >
-                    {backupInfoQuery.data.status === "success" ? "✓ Sucesso" : backupInfoQuery.data.status === "failed" ? "✗ Falha" : "⚠ Parcial"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-gray-400">Clientes</p>
-                  <p className="text-white">{backupInfoQuery.data.totalClients}</p>
-                </div>
-                <div>
-                  <p className="text-gray-400">Conversas</p>
-                  <p className="text-white">{backupInfoQuery.data.totalConversations}</p>
-                </div>
-                <div>
-                  <p className="text-gray-400">Chamados</p>
-                  <p className="text-white">{backupInfoQuery.data.totalTickets}</p>
-                </div>
-              </div>
-            </div>
-            <button
-              onClick={() => handleRestoreBackup(selectedBackup)}
-              disabled={restoreBackupMutation.isPending}
-              className="w-full px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:bg-gray-600 text-white rounded-lg font-medium transition-colors text-sm"
-            >
-              {restoreBackupMutation.isPending ? "Restaurando..." : "Restaurar Backup"}
-            </button>
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}

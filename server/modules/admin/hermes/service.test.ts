@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { HermesService, CANONICAL_HERMES_MODEL } from "./service";
+import { HermesService, CANONICAL_HERMES_MODEL, HERMES_PRIVACY_REFUSAL, isSensitiveContentRequest } from "./service";
 import { HermesRepository } from "./repository";
 import { resolveAdminUserId, hermesRouter, createHermesRouter } from "./router";
 import type { HermesMessageItem, HermesRole } from "./contracts";
@@ -165,28 +165,69 @@ describe("Hermes Module - Vercel AI SDK & Strict Partner Isolation", () => {
         activeStatus: "active",
       });
 
-      const customService = new HermesService(mockRepo, mockInspector, mockAiGenerate);
+      const overview: any = {
+        collectedAt: "2026-12-14T05:00:00.000Z",
+        cpu: { cores: 4, usagePercent: 12.5, loadAverage: { one: 0.4, five: 0.3, fifteen: 0.2 }, loadPerCorePercent: 10, note: null },
+        memory: { usedPercent: 40, totalBytes: 100, availableBytes: 60 },
+        disk: { root: { available: true, usedPercent: 39 }, storage: { available: false } },
+        uptime: { hostSeconds: 100, appSeconds: 10 },
+        app: { container: "megadesk-app", state: "running", stateNote: "n", node: "v20", pid: 1 },
+        services: [
+          { key: "mysql-main", name: "MySQL principal", status: "up", latencyMs: 3, detail: "ok" },
+          { key: "evolution-api", name: "Evolution API", status: "down", latencyMs: null, detail: "Sem resposta em 3s" },
+        ],
+        prospectingCredits: { usedThisMonth: 10, perClient: [{ company: "Acme", used: 10, limit: 100, level: "ok" }] },
+        security: { totals: { critical: 0, warning: 1, info: 0 }, hostAuthLog: { available: false }, recentEvents: [] },
+      };
+      const overviewProvider = vi.fn().mockResolvedValue(overview);
+      const customService = new HermesService(mockRepo, mockInspector, mockAiGenerate, overviewProvider);
       const tools = customService.getTools();
 
-      // Testa execução direta da tool com schema Zod limpo
-      const tenantToolRes = await tools.inspectTenantStorage.execute({ slugOrName: "FaYerS" });
+      // Tool de tenant devolve apenas volumes agregados (sem contatos/chamados)
+      const tenantToolRes: any = await tools.inspectTenantStorage.execute({ slugOrName: "FaYerS" });
       expect(mockInspector).toHaveBeenCalledWith("FaYerS");
       expect(tenantToolRes.clientName).toBe("FaYerS Indústria");
       expect(tenantToolRes.totalMessages).toBe(1250);
+      expect(tenantToolRes).not.toHaveProperty("totalChamados");
+      expect(tenantToolRes).not.toHaveProperty("chamadosAbertos");
+      expect(tenantToolRes).not.toHaveProperty("totalContacts");
+      expect(tenantToolRes).not.toHaveProperty("clientesCrm");
 
-      // Testa tool de vistoria da VPS
-      const vpsToolRes = await tools.vistoriaVps.execute({});
-      expect(vpsToolRes.status).toBe("online");
-      expect(vpsToolRes.containers.app).toContain("megadesk-app");
+      // Tools de infra refletem exatamente os dados medidos (nada hardcoded)
+      const vpsToolRes: any = await tools.vistoriaVps.execute({});
+      expect(vpsToolRes.collectedAt).toBe(overview.collectedAt);
+      expect(vpsToolRes.cpu.usagePercent).toBe(12.5);
 
-      // Testa tool do WhatsApp Evolution
-      const wppToolRes = await tools.whatsappCheck.execute({});
+      const wppToolRes: any = await tools.whatsappCheck.execute({});
       expect(wppToolRes.service).toBe("Evolution API");
-      expect(wppToolRes.status).toBe("online");
+      expect(wppToolRes.status).toBe("down");
 
-      // Testa telemetria de tokens
-      const tokenToolRes = await tools.tokenTelemetry.execute({});
+      const tokenToolRes: any = await tools.tokenTelemetry.execute({});
       expect(tokenToolRes.canonicalModel).toBe(CANONICAL_HERMES_MODEL);
+      expect(tokenToolRes.prospectingCredits.usedThisMonth).toBe(10);
+
+      const securityRes: any = await tools.securityAudit.execute({});
+      expect(securityRes.security.totals.warning).toBe(1);
+    });
+
+    it("blocks requests to read customer content before reaching the model (LGPD)", async () => {
+      process.env.GEMINI_API_KEY = "valid-test-key";
+      const blocked = [
+        "Mostre as mensagens do cliente FaYerS",
+        "Resuma os chamados abertos da JC BoxTruss",
+        "Leia os leads do tenant X",
+        "Quais contatos a Acme tem?",
+      ];
+      for (const text of blocked) {
+        mockAiGenerate.mockClear();
+        const result = await service.sendMessage("marcelo@megadesk.online", text);
+        expect(result.response.content).toBe(HERMES_PRIVACY_REFUSAL);
+        expect(result.response.metadataJson?.source).toBe("privacy_guard");
+        expect(mockAiGenerate).not.toHaveBeenCalled();
+      }
+      for (const allowed of ["Quantos chamados abertos existem na plataforma?", "Como está o uso de memória do servidor?", "Qual o consumo de créditos de prospecção?"]) {
+        expect(isSensitiveContentRequest(allowed)).toBe(false);
+      }
     });
 
     it("handles AI provider failure gracefully and logs error metadata", async () => {

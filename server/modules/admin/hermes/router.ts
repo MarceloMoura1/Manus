@@ -42,7 +42,7 @@ export function createHermesRouter(service = hermesService) {
     }),
 
     getQuickStats: adminProcedure.query(async () => {
-      return service.getQuickStats();
+      return service.getLiveQuickStats();
     }),
   });
 }

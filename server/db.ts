@@ -1177,6 +1177,76 @@ export async function getMegaDeskBackupInfo(backupId: string) {
   }
 }
 
+export interface MegaDeskBackupVerification {
+  backupId: string;
+  ok: boolean;
+  checkedAt: string;
+  checks: Array<{ name: string; ok: boolean; detail: string }>;
+}
+
+/** Verificação real de integridade: JSON íntegro e contagens coerentes com os totais gravados. */
+export async function verifyMegaDeskBackup(backupId: string): Promise<MegaDeskBackupVerification | null> {
+  if (!hasConfiguredDatabase()) return null;
+  await ensureStructuredTables();
+  const [rows] = await getPool().execute(
+    `SELECT clients_json, conversations_json, tickets_json, bot_scripts_json, operational_records_json,
+            audit_logs_json, total_clients, total_conversations, total_tickets, status
+     FROM megadesk_domain_backups WHERE backup_id = ? LIMIT 1`,
+    [backupId],
+  );
+  const row = (rows as any[])[0];
+  if (!row) return null;
+  const checks: MegaDeskBackupVerification["checks"] = [];
+  const parse = (name: string, raw: unknown, expected?: number) => {
+    try {
+      const value = JSON.parse(String(raw ?? "[]"));
+      if (!Array.isArray(value)) throw new Error("não é uma lista");
+      const countOk = expected === undefined || value.length === Number(expected);
+      checks.push({
+        name,
+        ok: countOk,
+        detail: expected === undefined ? `${value.length} registro(s) legíveis` : countOk ? `${value.length} registro(s) conferem com o total gravado` : `Total gravado ${expected}, encontrados ${value.length}`,
+      });
+    } catch (error: any) {
+      checks.push({ name, ok: false, detail: `JSON inválido: ${error?.message ?? "erro"}` });
+    }
+  };
+  parse("Clientes", row.clients_json, row.total_clients);
+  parse("Conversas", row.conversations_json, row.total_conversations);
+  parse("Chamados", row.tickets_json, row.total_tickets);
+  parse("Scripts do bot", row.bot_scripts_json);
+  parse("Registros operacionais", row.operational_records_json);
+  parse("Log de auditoria", row.audit_logs_json);
+  checks.push({ name: "Status gravado", ok: row.status === "success", detail: `Status do backup: ${row.status}` });
+  return { backupId, ok: checks.every((check) => check.ok), checkedAt: new Date().toISOString(), checks };
+}
+
+export async function getMegaDeskBackupHealth() {
+  if (!hasConfiguredDatabase()) {
+    return { databaseConfigured: false, total: 0, lastBackupAt: null as string | null, lastSuccessAt: null as string | null, ageHours: null as number | null, health: "unknown" as const };
+  }
+  await ensureStructuredTables();
+  const [rows] = await getPool().execute(
+    `SELECT COUNT(*) AS total,
+            MAX(backup_timestamp) AS last_any,
+            MAX(CASE WHEN status = 'success' THEN backup_timestamp ELSE NULL END) AS last_success
+     FROM megadesk_domain_backups`,
+  );
+  const row = (rows as any[])[0] ?? {};
+  const lastSuccess = row.last_success ? new Date(row.last_success) : null;
+  const lastAny = row.last_any ? new Date(row.last_any) : null;
+  const ageHours = lastSuccess ? Math.round(((Date.now() - lastSuccess.getTime()) / 3_600_000) * 10) / 10 : null;
+  const health = !lastSuccess ? ("none" as const) : (ageHours as number) > 48 ? ("stale" as const) : ("ok" as const);
+  return {
+    databaseConfigured: true,
+    total: Number(row.total) || 0,
+    lastBackupAt: lastAny ? lastAny.toISOString() : null,
+    lastSuccessAt: lastSuccess ? lastSuccess.toISOString() : null,
+    ageHours,
+    health,
+  };
+}
+
 /** Exclusão física do registro principal está bloqueada pelo servidor. */
 export async function deleteClientFromDb(_clientId: string): Promise<never> {
   throw new Error("Exclusão física de tenant bloqueada: use a quarentena recuperável.");
