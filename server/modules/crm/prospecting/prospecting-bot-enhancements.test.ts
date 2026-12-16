@@ -10,6 +10,12 @@ import {
   resolveBrasiliaGreeting,
 } from "./brasilia-greeting";
 import {
+  buildB2bSystemInstruction,
+  detectProspectAutoReply,
+  isExplicitPdfResendRequest,
+  isSimpleAcknowledgement,
+} from "./b2b-prompt-builder";
+import {
   decodeAndValidatePortfolioPdf,
   deletePortfolioPdfFromDisk,
   readPortfolioPdfFromDisk,
@@ -387,11 +393,12 @@ describe("Motor cognitivo B2B — dados oficiais, saudação Brasília e envio d
 
     // Prompt contém horário de Brasília, dados oficiais e trava anti-placeholder
     expect(capturedSystem).toContain("15/12/2026 às 15:15");
-    expect(capturedSystem).toContain('Saudação correta neste momento: "Boa tarde"');
+    expect(capturedSystem).toContain('Saudação correta para agora: "Boa tarde"');
     expect(capturedSystem).toContain("(41) 9756-5985");
     expect(capturedSystem).toContain("comercial@jcboxtruss.online");
     expect(capturedSystem).toContain("https://jcboxtruss.online");
-    expect(capturedSystem).toContain("REGRA ANTI-PLACEHOLDER");
+    expect(capturedSystem).toContain("USE APENAS ESTES — NUNCA INVENTE");
+    expect(capturedSystem).not.toContain("Você é o assistente virtual");
 
     // Envia APENAS 1 mensagem (PDF com legenda curta e saudação corrigida para "Boa tarde!") — sem 2 mensagens seguidas
     expect(outcome.replied).toBe(true);
@@ -403,5 +410,142 @@ describe("Motor cognitivo B2B — dados oficiais, saudação Brasília e envio d
     expect(call.media.mimeType).toBe("application/pdf");
     expect(call.media.bytesBase64).toBe(validPdf.toString("base64"));
     expect(call.media.caption).toMatch(/^Boa tarde!/);
+  });
+
+  it("detecta auto-respostas de WhatsApp Business (Prints 3 e 5) e instrui o bot a NÃO inverter papéis", () => {
+    const print3 =
+      "Olá! É um prazer receber seu contato.\n\nPara prepararmos seu orçamento, poderia nos informar:\n\n• Tipo de evento\n• Data\n• Número de convidados\n\nRetornaremos assim que receber as informações.\n\n📍 Cariacica - ES | Curitiba Eventos";
+    const print5 =
+      "Seja bem-vindo(a) a *Top Line Eventos*! Agradecemos por sua mensagem.\n\nPara facilitar o orçamento, peço que nos envie as seguintes informações:\n*TIPO DE EVENTO (15 anos/ casamento / bodas)*\n*DATA*\n*LOCAL*\n\n*Horário de atendimento*:\n- Terça à Sexta - 10h ás 20h";
+
+    expect(detectProspectAutoReply(print3).isAutoReply).toBe(true);
+    expect(detectProspectAutoReply(print5).isAutoReply).toBe(true);
+    expect(detectProspectAutoReply("Boa tarde, bem e vc? Podemos sim").isAutoReply).toBe(false);
+    expect(detectProspectAutoReply("Qual é seu nome por gentileza?").isAutoReply).toBe(false);
+
+    const prompt = buildB2bSystemInstruction({
+      profile: {
+        companyName: "JC BoxTruss",
+        attendantName: "Marcelo",
+        attendantRole: "Gerente Comercial",
+        elevatorPitch: "Trabalhamos com locação de BoxTruss Q15 e Unifilas em Curitiba.",
+        serviceRegion: "Curitiba e Região Metropolitana (PR)",
+        whatWeDoNotDo: "Não organizamos eventos nem vendemos equipamentos.",
+      },
+      prospectName: "Top Line Eventos",
+      prospectCityState: "Curitiba/PR",
+      inboundText: print5,
+      portfolioAlreadySentRecently: false,
+      now: new Date("2026-12-16T17:34:00Z"),
+    });
+
+    expect(prompt).toContain("ALERTA CRÍTICO DESTE TURNO — AUTO-RESPOSTA DETECTADA");
+    expect(prompt).toContain("NÃO finja ser cliente deles");
+    expect(prompt).toContain("Marcelo, Gerente Comercial da JC BoxTruss");
+    expect(prompt).toContain("TERMINANTEMENTE PROIBIDO dizer \"Meu nome é assistente virtual\"");
+    expect(prompt).toContain("Curitiba e Região Metropolitana (PR)");
+  });
+
+  it("bloqueia reenvio duplicado de PDF no 'Obrigada!' (Prints 1 e 4) e libera somente se pedir reenvio explícito", async () => {
+    expect(isSimpleAcknowledgement("Obrigada!")).toBe(true);
+    expect(isExplicitPdfResendRequest("Obrigada!")).toBe(false);
+    expect(isExplicitPdfResendRequest("Não abriu, pode reenviar o PDF?")).toBe(true);
+
+    const validPdf = Buffer.from("%PDF-1.4\n%JC Portfolio\n%%EOF", "ascii");
+    const savedMeta = await savePortfolioPdfToDisk("tenant-jc", {
+      fileName: "Portfolio-JC-BoxTruss.pdf",
+      mimeType: "application/pdf",
+      base64Data: validPdf.toString("base64"),
+    });
+
+    const mockPool = {
+      execute: vi.fn(async (sql: string) => {
+        if (/FROM megadesk_domain_conversations\s+c/i.test(sql)) {
+          return [[{ origin: "prospeccao_b2b", crmClientId: "lead-1", phone: "5541999991111", company: "Cerimonial Luz", customerName: "Maria" }], []];
+        }
+        if (/FROM megadesk_crm_clients/i.test(sql)) {
+          return [[{ crmClientId: "lead-1", companyName: "Cerimonial Luz", city: "Curitiba", state: "PR", tags: "prospeccao:eventos", origin: "prospeccao_b2b" }], []];
+        }
+        if (/FROM megadesk_crm_prospecting_queue/i.test(sql)) return [[], []];
+        if (/FROM megadesk_crm_prospecting_ai_profiles/i.test(sql)) {
+          return [[{
+            companyPresentation: "JC BoxTruss",
+            outreachObjective: "Parcerias",
+            toneAndRules: "Curto",
+            qualificationCriteria: "Orçamento",
+            portfolioFilesJson: JSON.stringify([savedMeta]),
+          }], []];
+        }
+        if (/FROM megadesk_domain_bot_scripts/i.test(sql)) return [[], []];
+        if (/FROM megadesk_domain_conversations_messages/i.test(sql)) {
+          return [[{ sender: "bot", direction: "outbound", message_type: "document", messageType: "document", message: "Segue nosso portfólio!" }], []];
+        }
+        return [[], []];
+      }),
+    };
+    mockGetPool.mockReturnValue(mockPool);
+
+    let capturedTools: Record<string, any> = {};
+    mockGenerateText.mockImplementation(async (opts: any) => {
+      capturedTools = opts.tools || {};
+      return {
+        text: "Por nada! Fico à disposição sempre que precisarem.",
+        usage: { inputTokens: 80, outputTokens: 15 },
+        toolResults: [],
+      };
+    });
+
+    const { processCognitiveBotMessage } = await import("../../bot/bot-gemini-engine");
+    const outcome = await processCognitiveBotMessage({
+      tenantId: "tenant-jc",
+      conversationId: "conv-b2b-thanks",
+      phone: "5541999991111",
+      text: "Obrigada!",
+      customerName: "Maria",
+      isB2bProspecting: true,
+    });
+
+    // Não expõe send_b2b_portfolio_pdf nem ferramentas receptivas (ERP/tickets)
+    expect(capturedTools.send_b2b_portfolio_pdf).toBeUndefined();
+    expect(capturedTools.get_erp_products).toBeUndefined();
+    expect(capturedTools.get_open_tickets).toBeUndefined();
+    expect(outcome.portfolioSent).toBe(false);
+    expect(mockDeliverBotMessage).toHaveBeenCalledTimes(1);
+    expect(mockDeliverBotMessage.mock.calls[0][0].media).toBeUndefined();
+    expect(mockDeliverBotMessage.mock.calls[0][0].text).toContain("Por nada");
+  });
+
+  it("nunca envia ELEGANT_TRANSFER_MESSAGE em modo B2B quando ocorre falha técnica no Gemini (Print 2 — Grupo Samba Trio)", async () => {
+    const mockPool = {
+      execute: vi.fn(async (sql: string) => {
+        if (/FROM megadesk_domain_conversations\s+c/i.test(sql)) {
+          return [[{ origin: "prospeccao_b2b", crmClientId: "lead-samba", phone: "5541996913302", company: "Grupo Samba Trio", customerName: "Grupo Samba Trio" }], []];
+        }
+        if (/FROM megadesk_crm_clients/i.test(sql)) return [[], []];
+        if (/FROM megadesk_crm_prospecting_queue/i.test(sql)) return [[], []];
+        if (/FROM megadesk_crm_prospecting_ai_profiles/i.test(sql)) return [[], []];
+        if (/FROM megadesk_domain_bot_scripts/i.test(sql)) return [[], []];
+        if (/FROM megadesk_domain_conversations_messages/i.test(sql)) return [[], []];
+        return [[], []];
+      }),
+    };
+    mockGetPool.mockReturnValue(mockPool);
+    mockGenerateText.mockRejectedValueOnce(new Error("Gemini timeout"));
+
+    const { processCognitiveBotMessage } = await import("../../bot/bot-gemini-engine");
+    const outcome = await processCognitiveBotMessage({
+      tenantId: "tenant-jc",
+      conversationId: "conv-samba-err",
+      phone: "5541996913302",
+      text: "Podemos sim",
+      customerName: "Grupo Samba Trio",
+      isB2bProspecting: true,
+    });
+
+    expect(outcome.replied).toBe(false);
+    expect(outcome.transferredToHuman).toBe(true);
+    expect(mockTransferToHuman).toHaveBeenCalledTimes(1);
+    // ZERO mensagem robótica "Compreendi perfeitamente o seu pedido!" enviada ao lead!
+    expect(mockDeliverBotMessage).not.toHaveBeenCalled();
   });
 });

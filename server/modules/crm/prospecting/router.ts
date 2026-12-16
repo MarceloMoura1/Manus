@@ -12,6 +12,7 @@ import {
   prospectingImportInputSchema,
   prospectingSearchInputSchema,
   queueItemIdInputSchema,
+  simulateB2bReplyInputSchema,
   suggestSynonymsInputSchema,
   updateQueueItemInputSchema,
   uploadPortfolioPdfInputSchema,
@@ -188,6 +189,13 @@ export const prospectingRouter = router({
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
       return service.deleteProspectingPortfolioPdf(tenantId, input.fileId);
+    }),
+
+  simulateReply: megadeskProcedure
+    .input(simulateB2bReplyInputSchema)
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmLeadAccess(ctx);
+      return service.simulateB2bProspectingReply(tenantId, input);
     }),
 });
 

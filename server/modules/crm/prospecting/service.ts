@@ -18,7 +18,23 @@ import {
   resolveConnectedEvolutionInstance,
   toMysqlTimestamp,
 } from "./prospecting-queue-worker";
-import { DEFAULT_PORTFOLIO_TRIGGERS } from "./brasilia-greeting";
+import {
+  DEFAULT_PORTFOLIO_TRIGGERS,
+  formatHumanizedWhatsappReply,
+  getBrasiliaClock,
+  matchesPortfolioTrigger,
+} from "./brasilia-greeting";
+import {
+  buildB2bSystemInstruction,
+  detectProspectAutoReply,
+  isExplicitPdfResendRequest,
+  isSimpleAcknowledgement,
+  resolveB2bIdentityLabel,
+} from "./b2b-prompt-builder";
+import { getTenantCompanyName } from "../../ai-memory/tenant-ai-memory";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { generateText, isStepCount, tool } from "ai";
+import { z } from "zod";
 import {
   buildPortfolioDownloadUrl,
   deletePortfolioPdfFromDisk,
@@ -44,6 +60,8 @@ import type {
   ProspectedPlaceView,
   SavedProspectingSearchDetail,
   SavedProspectingSearchSummary,
+  SimulateB2bReplyInput,
+  SimulateB2bReplyResult,
   UpdateQueueItemInput,
   ValidateWhatsappInput,
   WebsiteFilter,
@@ -1739,6 +1757,14 @@ export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
   companyEmail: "",
   companyWebsite: "",
   companySummary: "",
+  attendantName: "",
+  attendantRole: "",
+  elevatorPitch: "",
+  productsAndServices: "",
+  whatWeDoNotDo: "",
+  serviceRegion: "",
+  faqAndObjections: "",
+  instagramOrSocial: "",
   portfolioTriggers: DEFAULT_PORTFOLIO_TRIGGERS,
 };
 
@@ -1797,6 +1823,14 @@ export async function getProspectingAiProfile(
        company_email AS companyEmail,
        company_website AS companyWebsite,
        company_summary AS companySummary,
+       attendant_name AS attendantName,
+       attendant_role AS attendantRole,
+       elevator_pitch AS elevatorPitch,
+       products_and_services AS productsAndServices,
+       what_we_do_not_do AS whatWeDoNotDo,
+       service_region AS serviceRegion,
+       faq_and_objections AS faqAndObjections,
+       instagram_or_social AS instagramOrSocial,
        portfolio_triggers AS portfolioTriggers,
        portfolio_files_json AS portfolioFilesJson,
        updated_at AS updatedAt
@@ -1833,6 +1867,14 @@ export async function getProspectingAiProfile(
     companyEmail: String(row.companyEmail || "").trim(),
     companyWebsite: String(row.companyWebsite || "").trim(),
     companySummary: String(row.companySummary || "").trim(),
+    attendantName: String(row.attendantName || "").trim(),
+    attendantRole: String(row.attendantRole || "").trim(),
+    elevatorPitch: String(row.elevatorPitch || "").trim(),
+    productsAndServices: String(row.productsAndServices || "").trim(),
+    whatWeDoNotDo: String(row.whatWeDoNotDo || "").trim(),
+    serviceRegion: String(row.serviceRegion || "").trim(),
+    faqAndObjections: String(row.faqAndObjections || "").trim(),
+    instagramOrSocial: String(row.instagramOrSocial || "").trim(),
     portfolioTriggers:
       String(row.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS,
     portfolioFiles: parsedFiles.map((file) => ({
@@ -1864,6 +1906,14 @@ export async function saveProspectingAiProfile(
   const companyEmail = String(input.companyEmail || "").trim().toLowerCase();
   const companyWebsite = normalizeCompanyWebsiteInput(input.companyWebsite);
   const companySummary = String(input.companySummary || "").trim();
+  const attendantName = String(input.attendantName || "").trim();
+  const attendantRole = String(input.attendantRole || "").trim();
+  const elevatorPitch = String(input.elevatorPitch || "").trim();
+  const productsAndServices = String(input.productsAndServices || "").trim();
+  const whatWeDoNotDo = String(input.whatWeDoNotDo || "").trim();
+  const serviceRegion = String(input.serviceRegion || "").trim();
+  const faqAndObjections = String(input.faqAndObjections || "").trim();
+  const instagramOrSocial = String(input.instagramOrSocial || "").trim();
   const portfolioTriggers =
     String(input.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS;
 
@@ -1872,8 +1922,10 @@ export async function saveProspectingAiProfile(
        id, client_id, company_presentation, outreach_objective, tone_and_rules,
        qualification_criteria, handoff_message, conversation_style, response_length,
        auto_greeting, company_phone, company_email, company_website, company_summary,
+       attendant_name, attendant_role, elevator_pitch, products_and_services,
+       what_we_do_not_do, service_region, faq_and_objections, instagram_or_social,
        portfolio_triggers
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        company_presentation = VALUES(company_presentation),
        outreach_objective = VALUES(outreach_objective),
@@ -1887,6 +1939,14 @@ export async function saveProspectingAiProfile(
        company_email = VALUES(company_email),
        company_website = VALUES(company_website),
        company_summary = VALUES(company_summary),
+       attendant_name = VALUES(attendant_name),
+       attendant_role = VALUES(attendant_role),
+       elevator_pitch = VALUES(elevator_pitch),
+       products_and_services = VALUES(products_and_services),
+       what_we_do_not_do = VALUES(what_we_do_not_do),
+       service_region = VALUES(service_region),
+       faq_and_objections = VALUES(faq_and_objections),
+       instagram_or_social = VALUES(instagram_or_social),
        portfolio_triggers = VALUES(portfolio_triggers),
        updated_at = NOW()`,
     [
@@ -1904,11 +1964,202 @@ export async function saveProspectingAiProfile(
       companyEmail || null,
       companyWebsite || null,
       companySummary || null,
+      attendantName || null,
+      attendantRole || null,
+      elevatorPitch || null,
+      productsAndServices || null,
+      whatWeDoNotDo || null,
+      serviceRegion || null,
+      faqAndObjections || null,
+      instagramOrSocial || null,
       portfolioTriggers,
     ]
   );
 
   return getProspectingAiProfile(tenantId);
+}
+
+/**
+ * Simulador prático (dry-run) do Bot de Prospecção B2B para testes reais antes de disparar.
+ * Usa exatamente o mesmo prompt, detectores e modelo do tenant, sem enviar WhatsApp nem gravar no CRM.
+ */
+export async function simulateB2bProspectingReply(
+  clientId: string,
+  input: SimulateB2bReplyInput
+): Promise<SimulateB2bReplyResult> {
+  const tenantId = assertValidProspectingTenantId(clientId);
+  const pool = getPool();
+  const { getClientGeminiToken } = await import("../../../gemini-client");
+  const [savedProfile, companyName, apiKey] = await Promise.all([
+    getProspectingAiProfile(tenantId),
+    getTenantCompanyName(tenantId, pool),
+    getClientGeminiToken(tenantId).catch(() => null),
+  ]);
+
+  const merged = {
+    ...savedProfile,
+    ...(input.profileDraft ?? {}),
+    companyName,
+    portfolioFiles: savedProfile.portfolioFiles,
+  };
+
+  let simNow = new Date();
+  if (input.simulatedHourBrasilia !== undefined) {
+    const p = getBrasiliaParts(simNow);
+    simNow = makeBrasiliaDate(p.year, p.month, p.day, input.simulatedHourBrasilia, 15, 0);
+  }
+  const clock = getBrasiliaClock(simNow);
+  const autoReply = detectProspectAutoReply(input.prospectMessage);
+  const portfolioAlreadySent = input.history.some((h) => h.sentPortfolioPdf);
+  const explicitResend = isExplicitPdfResendRequest(input.prospectMessage);
+  const triggerCheck =
+    merged.portfolioFiles.length > 0
+      ? matchesPortfolioTrigger(input.prospectMessage, merged.portfolioTriggers)
+      : { matched: false, matchedTrigger: null };
+
+  const systemInstruction = buildB2bSystemInstruction({
+    profile: merged,
+    prospectName: input.prospectName,
+    prospectNiche: input.prospectNiche,
+    prospectCityState: input.prospectCityState,
+    initialOutreachMessage: input.initialOutreachMessage,
+    inboundText: input.prospectMessage,
+    portfolioAlreadySentRecently: portfolioAlreadySent,
+    now: simNow,
+  });
+
+  if (!apiKey || apiKey.trim().length <= 5) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Chave de IA (Gemini) não configurada para esta empresa. Configure no MegaAdmin para rodar o simulador.",
+    });
+  }
+
+  let actionTaken: SimulateB2bReplyResult["actionTaken"] = "continue_conversation";
+  let actionSummary = "Continuar conversa natural";
+  let toolRequestedPdf = false;
+  let blockedDuplicatePdf = false;
+
+  const historyMessages: Array<{ role: "user" | "assistant"; content: string }> = [];
+  for (const h of input.history) {
+    if (h.role === "prospect") {
+      historyMessages.push({ role: "user", content: h.text });
+    } else {
+      const marker = h.sentPortfolioPdf
+        ? `[PORTFÓLIO PDF ENVIADO ANTERIORMENTE]\n${h.text}`
+        : h.text;
+      historyMessages.push({ role: "assistant", content: marker });
+    }
+  }
+  while (historyMessages.length > 0 && historyMessages[0].role === "assistant") {
+    historyMessages.shift();
+  }
+  historyMessages.push({ role: "user", content: input.prospectMessage });
+
+  const simTools: Record<string, any> = {
+    record_b2b_interest_progress: tool({
+      description: "Registra progresso de interesse inicial enquanto coleta detalhes.",
+      inputSchema: z.object({ summary: z.string().min(3) }),
+      execute: async ({ summary }: { summary: string }) => {
+        actionTaken = "record_progress";
+        actionSummary = `Progresso registrado: ${summary}`;
+        return { success: true, message: "Progresso anotado. Faça apenas 1 pergunta curta e aguarde." };
+      },
+    } as any),
+    qualify_b2b_prospect: tool({
+      description: "Qualifica o lead no Funil de Vendas quando já informou demanda concreta ou pediu orçamento/humano.",
+      inputSchema: z.object({ summary: z.string().min(3) }),
+      execute: async ({ summary }: { summary: string }) => {
+        actionTaken = "qualify_to_pipeline";
+        actionSummary = `Qualificado no Funil: ${summary}`;
+        return {
+          success: true,
+          message: "Lead qualificado no Funil de Vendas. Escreva resposta final curta e natural confirmando o retorno do consultor.",
+        };
+      },
+    } as any),
+    dismiss_b2b_prospect: tool({
+      description: "Marca como Sem Interesse / Fora de Região e encerra sem insistir.",
+      inputSchema: z.object({ reason: z.string().min(3) }),
+      execute: async ({ reason }: { reason: string }) => {
+        actionTaken = "dismiss_prospect";
+        actionSummary = `Encerrado (${reason})`;
+        return { success: true, message: "Despedida cordial breve em 1 frase." };
+      },
+    } as any),
+  };
+
+  if (merged.portfolioFiles.length > 0 && (!portfolioAlreadySent || explicitResend)) {
+    simTools.send_b2b_portfolio_pdf = tool({
+      description: "Envia o PDF do portfólio da empresa para o prospect (apenas 1 vez).",
+      inputSchema: z.object({ fileId: z.string().optional() }),
+      execute: async () => {
+        toolRequestedPdf = true;
+        return {
+          queuedForDelivery: true,
+          message: "PDF pronto para envio junto com sua resposta. Escreva 1 a 2 frases curtas confirmando o envio.",
+        };
+      },
+    } as any);
+  }
+
+  const googleInstance = createGoogleGenerativeAI({ apiKey: apiKey.trim() });
+  const targetModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  const aiResult = await generateText({
+    model: googleInstance(targetModel),
+    system: systemInstruction,
+    messages: historyMessages,
+    tools: simTools,
+    stopWhen: isStepCount(4),
+  });
+
+  let replyText = formatHumanizedWhatsappReply(aiResult.text || "", {
+    responseLength: merged.responseLength || "curto",
+    autoGreeting: merged.autoGreeting !== false,
+    now: simNow,
+  });
+
+  let wouldSendPortfolioPdf = false;
+  if (
+    merged.portfolioFiles.length > 0 &&
+    (toolRequestedPdf || triggerCheck.matched) &&
+    !isSimpleAcknowledgement(input.prospectMessage)
+  ) {
+    if (portfolioAlreadySent && !explicitResend) {
+      blockedDuplicatePdf = true;
+    } else {
+      wouldSendPortfolioPdf = true;
+      if (actionTaken === "continue_conversation") {
+        actionTaken = "send_portfolio_pdf";
+        actionSummary = `Enviar PDF "${merged.portfolioFiles[0].fileName}"`;
+      }
+    }
+  } else if (portfolioAlreadySent && isSimpleAcknowledgement(input.prospectMessage)) {
+    blockedDuplicatePdf = true;
+  }
+
+  let usedFallbackReason: string | null = null;
+  if (!replyText) {
+    usedFallbackReason = "Resposta textual vazia após ferramenta; aplicado pitch seguro da empresa.";
+    const identity = resolveB2bIdentityLabel(merged);
+    replyText = merged.elevatorPitch
+      ? `${clock.greeting}! Sou ${identity}. ${merged.elevatorPitch}`
+      : `${clock.greeting}! Sou ${identity}. Como posso te ajudar por aí?`;
+  }
+
+  return {
+    replyText,
+    actionTaken,
+    actionSummary,
+    wouldSendPortfolioPdf,
+    portfolioFileName: wouldSendPortfolioPdf ? merged.portfolioFiles[0]?.fileName ?? null : null,
+    detectedAutoReply: autoReply.isAutoReply,
+    blockedDuplicatePdf,
+    brasiliaClockLabel: clock.dateTimeBr,
+    brasiliaGreeting: clock.greeting,
+    charCount: replyText.length,
+    usedFallbackReason,
+  };
 }
 
 export async function uploadProspectingPortfolioPdf(

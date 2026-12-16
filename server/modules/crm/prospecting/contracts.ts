@@ -196,6 +196,14 @@ export const prospectingAiProfileSchema = z.object({
     .default(""),
   companyWebsite: z.string().trim().max(500).optional().default(""),
   companySummary: z.string().trim().max(3000).optional().default(""),
+  attendantName: z.string().trim().max(120).optional().default(""),
+  attendantRole: z.string().trim().max(120).optional().default(""),
+  elevatorPitch: z.string().trim().max(1500).optional().default(""),
+  productsAndServices: z.string().trim().max(3000).optional().default(""),
+  whatWeDoNotDo: z.string().trim().max(2000).optional().default(""),
+  serviceRegion: z.string().trim().max(255).optional().default(""),
+  faqAndObjections: z.string().trim().max(3000).optional().default(""),
+  instagramOrSocial: z.string().trim().max(255).optional().default(""),
   portfolioTriggers: z
     .string()
     .trim()
@@ -205,6 +213,55 @@ export const prospectingAiProfileSchema = z.object({
 });
 
 export type ProspectingAiProfileInput = z.infer<typeof prospectingAiProfileSchema>;
+
+export const simulateB2bReplyInputSchema = z.object({
+  profileDraft: prospectingAiProfileSchema.partial().optional(),
+  prospectName: z.string().trim().min(1).max(160).default("Empresa Exemplo Eventos"),
+  prospectCityState: z.string().trim().max(120).optional().default("Curitiba/PR"),
+  prospectNiche: z.string().trim().max(120).optional().default("Organizadores de Eventos"),
+  initialOutreachMessage: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .default(
+      "Boa tarde! Tudo bem? Vi sua empresa em Curitiba e gostaria de apresentar uma solução para ajudar na operação de eventos. Podemos conversar rapidamente?"
+    ),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["prospect", "bot"]),
+        text: z.string().trim().min(1).max(4000),
+        sentPortfolioPdf: z.boolean().optional(),
+      })
+    )
+    .max(20)
+    .optional()
+    .default([]),
+  prospectMessage: z.string().trim().min(1, "Digite uma mensagem do lead para testar.").max(2000),
+  simulatedHourBrasilia: z.number().int().min(0).max(23).optional(),
+});
+
+export type SimulateB2bReplyInput = z.infer<typeof simulateB2bReplyInputSchema>;
+
+export interface SimulateB2bReplyResult {
+  replyText: string;
+  actionTaken:
+    | "continue_conversation"
+    | "record_progress"
+    | "send_portfolio_pdf"
+    | "qualify_to_pipeline"
+    | "dismiss_prospect";
+  actionSummary: string;
+  wouldSendPortfolioPdf: boolean;
+  portfolioFileName: string | null;
+  detectedAutoReply: boolean;
+  blockedDuplicatePdf: boolean;
+  brasiliaClockLabel: string;
+  brasiliaGreeting: string;
+  charCount: number;
+  usedFallbackReason: string | null;
+}
 
 export const uploadPortfolioPdfInputSchema = z.object({
   fileName: z.string().trim().min(5).max(255),

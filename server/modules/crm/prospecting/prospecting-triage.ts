@@ -29,6 +29,14 @@ export interface B2bProspectingAiProfile {
   companyEmail?: string;
   companyWebsite?: string;
   companySummary?: string;
+  attendantName?: string;
+  attendantRole?: string;
+  elevatorPitch?: string;
+  productsAndServices?: string;
+  whatWeDoNotDo?: string;
+  serviceRegion?: string;
+  faqAndObjections?: string;
+  instagramOrSocial?: string;
   portfolioTriggers?: string;
   portfolioFiles?: ProspectingPortfolioFileMeta[];
 }
@@ -222,6 +230,14 @@ export async function loadB2bProspectingContext(
            company_email AS companyEmail,
            company_website AS companyWebsite,
            company_summary AS companySummary,
+           attendant_name AS attendantName,
+           attendant_role AS attendantRole,
+           elevator_pitch AS elevatorPitch,
+           products_and_services AS productsAndServices,
+           what_we_do_not_do AS whatWeDoNotDo,
+           service_region AS serviceRegion,
+           faq_and_objections AS faqAndObjections,
+           instagram_or_social AS instagramOrSocial,
            portfolio_triggers AS portfolioTriggers,
            portfolio_files_json AS portfolioFilesJson
          FROM megadesk_crm_prospecting_ai_profiles
@@ -260,6 +276,14 @@ export async function loadB2bProspectingContext(
           companyEmail: String(row.companyEmail || "").trim(),
           companyWebsite: String(row.companyWebsite || "").trim(),
           companySummary: String(row.companySummary || "").trim(),
+          attendantName: String(row.attendantName || "").trim(),
+          attendantRole: String(row.attendantRole || "").trim(),
+          elevatorPitch: String(row.elevatorPitch || "").trim(),
+          productsAndServices: String(row.productsAndServices || "").trim(),
+          whatWeDoNotDo: String(row.whatWeDoNotDo || "").trim(),
+          serviceRegion: String(row.serviceRegion || "").trim(),
+          faqAndObjections: String(row.faqAndObjections || "").trim(),
+          instagramOrSocial: String(row.instagramOrSocial || "").trim(),
           portfolioTriggers:
             String(row.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS,
           portfolioFiles: parsePortfolioFilesJson(row.portfolioFilesJson),
