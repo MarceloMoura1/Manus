@@ -354,9 +354,58 @@ function normalizeBrazilCheckDigits(raw: string): string {
   return digits;
 }
 
+const WHATSAPP_NUMBER_CHECK_BATCH_SIZE = 12;
+const WHATSAPP_NUMBER_CHECK_BATCH_DELAY_MS = 800;
+const WHATSAPP_NUMBER_CHECK_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const WHATSAPP_NUMBER_CHECK_CACHE_MAX_ENTRIES = 10_000;
+
+interface CachedWhatsappNumberCheck {
+  result: EvolutionWhatsappNumberCheckResult;
+  expiresAt: number;
+}
+
+const whatsappNumberCheckCache = new Map<string, CachedWhatsappNumberCheck>();
+
+export function __clearWhatsappNumbersCacheForTests(): void {
+  whatsappNumberCheckCache.clear();
+}
+
+function readCachedWhatsappNumberCheck(
+  instanceName: string,
+  phone: string,
+  nowMs: number
+): EvolutionWhatsappNumberCheckResult | null {
+  const key = `${instanceName}:${phone}`;
+  const entry = whatsappNumberCheckCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= nowMs) {
+    whatsappNumberCheckCache.delete(key);
+    return null;
+  }
+  return entry.result;
+}
+
+function writeCachedWhatsappNumberCheck(
+  instanceName: string,
+  phone: string,
+  result: EvolutionWhatsappNumberCheckResult,
+  nowMs: number
+): void {
+  if (whatsappNumberCheckCache.size >= WHATSAPP_NUMBER_CHECK_CACHE_MAX_ENTRIES) {
+    const oldestKey = whatsappNumberCheckCache.keys().next().value;
+    if (oldestKey) whatsappNumberCheckCache.delete(oldestKey);
+  }
+  whatsappNumberCheckCache.set(`${instanceName}:${phone}`, {
+    result,
+    expiresAt: nowMs + WHATSAPP_NUMBER_CHECK_CACHE_TTL_MS,
+  });
+}
+
 /**
  * Valida em lote quais números possuem conta ativa no WhatsApp.
  * Evolution API v2: POST /chat/whatsappNumbers/{instance}
+ * Usa lotes reduzidos (12 números) com pausa leve entre lotes e cache 24h por instância
+ * para evitar consultas em rajada na Meta.
  */
 export async function evoCheckWhatsappNumbers(
   instanceName: string,
@@ -368,9 +417,22 @@ export async function evoCheckWhatsappNumbers(
   const resultMap: Record<string, EvolutionWhatsappNumberCheckResult> = {};
   if (uniqueNumbers.length === 0) return resultMap;
 
-  const BATCH_SIZE = 50;
-  for (let i = 0; i < uniqueNumbers.length; i += BATCH_SIZE) {
-    const batch = uniqueNumbers.slice(i, i + BATCH_SIZE);
+  const nowMs = Date.now();
+  const toQuery: string[] = [];
+  for (const num of uniqueNumbers) {
+    const cached = readCachedWhatsappNumberCheck(instanceName, num, nowMs);
+    if (cached) {
+      resultMap[num] = cached;
+    } else {
+      toQuery.push(num);
+    }
+  }
+
+  for (let i = 0; i < toQuery.length; i += WHATSAPP_NUMBER_CHECK_BATCH_SIZE) {
+    if (i > 0 && process.env.NODE_ENV !== "test") {
+      await new Promise((resolve) => setTimeout(resolve, WHATSAPP_NUMBER_CHECK_BATCH_DELAY_MS));
+    }
+    const batch = toQuery.slice(i, i + WHATSAPP_NUMBER_CHECK_BATCH_SIZE);
     const response = await request<any>(
       "POST",
       `/chat/whatsappNumbers/${encodeURIComponent(instanceName)}`,
@@ -403,21 +465,25 @@ export async function evoCheckWhatsappNumbers(
 
       const key = matchedInput || rawNumber || jidDigits;
       if (key) {
-        resultMap[key] = {
+        const res: EvolutionWhatsappNumberCheckResult = {
           hasWhatsapp: exists,
           jid: exists ? jid : null,
           canonicalPhone: exists ? (canonicalPhone || key) : key,
         };
+        resultMap[key] = res;
+        writeCachedWhatsappNumberCheck(instanceName, key, res, nowMs);
       }
     }
 
     for (const num of batch) {
       if (!resultMap[num]) {
-        resultMap[num] = {
+        const fallbackRes: EvolutionWhatsappNumberCheckResult = {
           hasWhatsapp: false,
           jid: null,
           canonicalPhone: num,
         };
+        resultMap[num] = fallbackRes;
+        writeCachedWhatsappNumberCheck(instanceName, num, fallbackRes, nowMs);
       }
     }
   }

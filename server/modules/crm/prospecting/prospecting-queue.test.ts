@@ -1,16 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { megadeskDomainConversations } from "../../../../drizzle/schema";
-import { evoCheckWhatsappNumbers } from "../../../evolution/client";
 import {
+  __clearWhatsappNumbersCacheForTests,
+  evoCheckWhatsappNumbers,
+} from "../../../evolution/client";
+import {
+  cleanDuplicatedCityPhrase,
+  computeHumanTypingDelayMs,
   computeStaggeredScheduleDates,
   ensureOutreachConversation,
   getBrasiliaParts,
   interpolateOutreachTemplate,
   isWithinBusinessWindow,
   makeBrasiliaDate,
+  MAX_OUTREACH_COOLDOWN_SECONDS,
+  MIN_OUTREACH_COOLDOWN_SECONDS,
   nextBusinessWindowStart,
   processPendingProspectingQueueOnce,
   resolveCanonicalOutreachPhone,
+  resolveSimpleSpintax,
 } from "./prospecting-queue-worker";
 import {
   cancelPendingProspectingQueue,
@@ -22,6 +30,7 @@ import {
 
 describe("Phase 2 — Evolution WhatsApp Number Validation", () => {
   afterEach(() => {
+    __clearWhatsappNumbersCacheForTests();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -492,5 +501,161 @@ describe("Fix origin column — prospeccao_b2b conversation creation & dispatch"
     expect(convInsert?.sql).toContain("'prospeccao_b2b'");
     expect(convInsert?.values).toContain("contact-cris-existing");
     expect(convInsert?.values).toContain("5541999926530");
+  });
+
+  it("enforces 2-4 min real cooldown per tenant (prevents 1-second bursts) and sends composing presence", async () => {
+    const deferredUpdates: Array<{ scheduledFor: string; id: string }> = [];
+    const fakeConnection = {
+      async beginTransaction() {},
+      async commit() {},
+      async rollback() {},
+      release() {},
+      async execute(sql: string) {
+        if (/SELECT contact_id AS contactId\s+FROM megadesk_conversation_contacts/i.test(sql)) {
+          return [[{ contactId: "contact-cooldown-1" }], []] as any;
+        }
+        if (/SELECT contact_id AS contactId/i.test(sql)) return [[], []] as any;
+        if (/SELECT conversation_id AS conversationId/i.test(sql)) return [[], []] as any;
+        return [{ affectedRows: 1 }, []] as any;
+      },
+    };
+    const fakePool = {
+      async getConnection() {
+        return fakeConnection;
+      },
+      async execute(sql: string, values: unknown[] = []) {
+        if (/SELECT\s+id,\s+client_id AS clientId/i.test(sql)) {
+          return [
+            [
+              {
+                id: "pq-burst-1",
+                clientId: "tenant-cooldown",
+                userId: "usr-1",
+                leadId: "lead-1",
+                companyName: "Buffet em Curitiba",
+                phone: "5541999991111",
+                messageText: "Boa tarde! Vi a Buffet em Curitiba em Curitiba. {Tudo bem?|Como vai?}",
+                dailyLimit: 40,
+                windowStart: "08:30",
+                windowEnd: "18:30",
+                allowSaturdayMorning: 0,
+                scheduledFor: "2026-12-16 14:00:00",
+              },
+              {
+                id: "pq-burst-2",
+                clientId: "tenant-cooldown",
+                userId: "usr-1",
+                leadId: "lead-2",
+                companyName: "Eventos Sul",
+                phone: "5541999992222",
+                messageText: "Boa tarde! Tudo bem?",
+                dailyLimit: 40,
+                windowStart: "08:30",
+                windowEnd: "18:30",
+                allowSaturdayMorning: 0,
+                scheduledFor: "2026-12-16 14:00:05",
+              },
+            ],
+            [],
+          ] as any;
+        }
+        if (/SELECT COUNT\(\*\) AS sentToday/i.test(sql)) {
+          return [[{ sentToday: 0, lastSentAt: null }], []] as any;
+        }
+        if (/UPDATE megadesk_crm_prospecting_queue\s+SET scheduled_for = \?/i.test(sql)) {
+          deferredUpdates.push({ scheduledFor: String(values[0]), id: String(values[1]) });
+          return [{ affectedRows: 1 }, []] as any;
+        }
+        if (/SELECT id FROM megadesk_crm_prospecting_queue/i.test(sql)) return [[], []] as any;
+        if (/SELECT auto_greeting/i.test(sql)) return [[{ autoGreeting: 1 }], []] as any;
+        if (/SELECT tags FROM megadesk_crm_clients/i.test(sql)) return [[{ tags: "" }], []] as any;
+        return [{ affectedRows: 1 }, []] as any;
+      },
+    };
+
+    const sessionStoreMod = await import("../../../evolution/session-store");
+    vi.spyOn(sessionStoreMod, "getSession").mockResolvedValue({
+      instanceName: "megadesk-tenant-cooldown",
+      status: "connected",
+    } as any);
+
+    const evoMod = await import("../../../evolution/client");
+    const presenceSpy = vi.spyOn(evoMod, "evoSendPresence").mockResolvedValue(undefined);
+
+    const outboundMod = await import("../../../conversation-outbound");
+    const outboundSpy = vi
+      .spyOn(outboundMod, "executeOutboundAttempt")
+      .mockResolvedValue({ messageId: "msg-1", externalMessageId: "evo-1" } as any);
+
+    const wsMod = await import("../../whatsapp/socket/whatsapp.socket");
+    vi.spyOn(wsMod, "emitOperationalTenantEventAsync").mockResolvedValue(undefined as any);
+
+    const nowInWindow = makeBrasiliaDate(2026, 12, 16, 14, 0, 0);
+    const stats = await processPendingProspectingQueueOnce(fakePool as any, nowInWindow);
+
+    // 1º item enviado com composing + limpeza de cidade duplicada; 2º item adiado 2–4 min (zero rajada!)
+    expect(stats).toEqual({ sent: 1, skipped: 0, deferred: 1, failed: 0 });
+    expect(presenceSpy).toHaveBeenCalledTimes(1);
+    expect(presenceSpy.mock.calls[0][2]).toBe("composing");
+    expect(outboundSpy).toHaveBeenCalledTimes(1);
+    const sentPayload = outboundSpy.mock.calls[0][1] as any;
+    expect(sentPayload.text).not.toContain("em Curitiba em Curitiba");
+    expect(sentPayload.text).not.toContain("|");
+
+    expect(deferredUpdates).toHaveLength(1);
+    expect(deferredUpdates[0].id).toBe("pq-burst-2");
+    const nextMs = new Date(`${deferredUpdates[0].scheduledFor.replace(" ", "T")}Z`).getTime();
+    const gapSec = (nextMs - nowInWindow.getTime()) / 1000;
+    expect(gapSec).toBeGreaterThanOrEqual(MIN_OUTREACH_COOLDOWN_SECONDS);
+    expect(gapSec).toBeLessThanOrEqual(MAX_OUTREACH_COOLDOWN_SECONDS);
+  });
+
+  it("limpa duplicação 'em Curitiba em Curitiba', resolve spintax simples e calcula tempo de digitação humano", () => {
+    expect(cleanDuplicatedCityPhrase("Vi a Salgemma Buffet em Curitiba em Curitiba hoje")).toBe(
+      "Vi a Salgemma Buffet em Curitiba hoje"
+    );
+    expect(resolveSimpleSpintax("{Olá|Oi}! {Tudo bem?|Como vai?}", () => 0)).toBe("Olá! Tudo bem?");
+    expect(resolveSimpleSpintax("{Olá|Oi}! {Tudo bem?|Como vai?}", () => 0.99)).toBe("Oi! Como vai?");
+    const delayMs = computeHumanTypingDelayMs("Boa tarde! Tudo bem? Podemos conversar?", () => 0.5);
+    expect(delayMs).toBeGreaterThanOrEqual(2500);
+    expect(delayMs).toBeLessThanOrEqual(5800);
+  });
+
+  it("valida números em lotes reduzidos de 12 e reutiliza cache de 24h por instância", async () => {
+    __clearWhatsappNumbersCacheForTests();
+    vi.stubEnv("EVOLUTION_API_URL", "https://evo.example.test");
+    vi.stubEnv("EVOLUTION_API_KEY", "test-evo-key");
+
+    const fetchMock = vi.fn().mockImplementation(async (_url: string, init: any) => {
+      const body = JSON.parse(String(init.body));
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify(
+            body.numbers.map((num: string) => ({
+              exists: true,
+              number: num,
+              jid: `${num}@s.whatsapp.net`,
+            }))
+          ),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const phones25 = Array.from({ length: 25 }, (_, i) => `554199990${String(i).padStart(4, "0")}`);
+    const first = await evoCheckWhatsappNumbers("megadesk-tenant-cache", phones25);
+    expect(Object.keys(first)).toHaveLength(25);
+    // 25 números em lotes de 12 = 3 requisições (12 + 12 + 1) em vez de 1 rajada grande
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // 2ª chamada para a mesma instância e mesmos números -> 100% cache, ZERO chamadas extras à Meta!
+    const second = await evoCheckWhatsappNumbers("megadesk-tenant-cache", phones25.slice(0, 10));
+    expect(Object.keys(second)).toHaveLength(10);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // Instância de outro tenant é isolada e faz sua própria consulta
+    await evoCheckWhatsappNumbers("megadesk-tenant-outro", phones25.slice(0, 5));
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

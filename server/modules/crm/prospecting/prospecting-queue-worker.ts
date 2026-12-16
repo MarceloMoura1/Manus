@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolConnection } from "mysql2/promise";
 import { getPool } from "../../../db";
-import { evoGetStatus, evoSendText } from "../../../evolution/client";
+import { evoGetStatus, evoSendPresence, evoSendText } from "../../../evolution/client";
 import { getSession, instanceNameFor } from "../../../evolution/session-store";
 import { executeOutboundAttempt } from "../../../conversation-outbound";
 import { withPublicCodeRetry } from "../../../conversation-public-code";
@@ -19,6 +19,57 @@ import {
 const BRASILIA_TZ = "America/Sao_Paulo";
 const WORKER_INTERVAL_MS = 15_000;
 const MAX_DAILY_LIMIT = 100;
+/** Cooldown real por tenant entre disparos frios consecutivos (2 a 4 minutos). */
+export const MIN_OUTREACH_COOLDOWN_SECONDS = 120;
+export const MAX_OUTREACH_COOLDOWN_SECONDS = 240;
+
+export function pickTenantOutreachCooldownSeconds(
+  randomFn: () => number = Math.random
+): number {
+  const span = MAX_OUTREACH_COOLDOWN_SECONDS - MIN_OUTREACH_COOLDOWN_SECONDS;
+  return MIN_OUTREACH_COOLDOWN_SECONDS + Math.floor(randomFn() * (span + 1));
+}
+
+export function computeHumanTypingDelayMs(
+  messageText: string,
+  randomFn: () => number = Math.random
+): number {
+  const chars = String(messageText || "").trim().length;
+  // ~2.5s para textos curtos até ~5.5s para mensagens maiores, com leve variação orgânica
+  const base = Math.min(5000, Math.max(2500, 1800 + chars * 16));
+  const jitter = Math.floor(randomFn() * 700);
+  return Math.min(5800, base + jitter);
+}
+
+/**
+ * Resolve variações simples no formato {opção1|opção2} sem afetar variáveis nomeadas
+ * ({saudacao}, {empresa}, {cidade}, {nicho}).
+ */
+export function resolveSimpleSpintax(
+  text: string,
+  randomFn: () => number = Math.random
+): string {
+  return String(text || "").replace(/\{([^{}]+\|[^{}]+)\}/g, (_match, group: string) => {
+    const options = group
+      .split("|")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (options.length === 0) return "";
+    const idx = Math.min(options.length - 1, Math.floor(randomFn() * options.length));
+    return options[idx];
+  });
+}
+
+/**
+ * Remove duplicação acidental de cidade causada quando o nome da empresa no Google Maps
+ * já termina com "em Curitiba" e o template adiciona "em {cidade}".
+ */
+export function cleanDuplicatedCityPhrase(text: string): string {
+  return String(text || "").replace(
+    /\b(em\s+[\p{L}][\p{L}\s-]{1,40}?)(?:\s+\1)\b/giu,
+    "$1"
+  );
+}
 
 export interface BrasiliaDateParts {
   year: number;
@@ -166,6 +217,7 @@ export function interpolateOutreachTemplate(
     cidade?: string | null;
     nicho?: string | null;
     scheduledAt: Date;
+    randomFn?: () => number;
   }
 ): string {
   const saudacao = resolveGreetingForDate(vars.scheduledAt);
@@ -173,11 +225,15 @@ export function interpolateOutreachTemplate(
   const cidade = vars.cidade?.trim() || "sua região";
   const nicho = vars.nicho?.trim() || "seu segmento";
 
-  return template
+  const interpolated = template
     .replace(/\{saudacao\}/gi, saudacao)
     .replace(/\{empresa\}/gi, empresa)
     .replace(/\{cidade\}/gi, cidade)
     .replace(/\{nicho\}/gi, nicho);
+
+  return cleanDuplicatedCityPhrase(
+    resolveSimpleSpintax(interpolated, vars.randomFn)
+  );
 }
 
 export function toMysqlTimestamp(date: Date): string {
@@ -597,6 +653,8 @@ export async function processPendingProspectingQueueOnce(
     return stats;
   }
 
+  const sentInThisTickByTenant = new Map<string, Date>();
+
   for (const item of pendingRows) {
     const itemWindowStart = item.windowStart || "08:30";
     const itemWindowEnd = item.windowEnd || "18:30";
@@ -615,17 +673,17 @@ export async function processPendingProspectingQueueOnce(
       continue;
     }
 
-    // 2. Limite diário por tenant
+    // 2. Limite diário + cooldown mínimo real (2 a 4 minutos) por tenant contra rajadas
     const p = getBrasiliaParts(now);
     const dayStartUtc = makeBrasiliaDate(p.year, p.month, p.day, 0, 0, 0);
     const [countRows] = (await pool.execute(
-      `SELECT COUNT(*) AS sentToday
+      `SELECT COUNT(*) AS sentToday, MAX(sent_at) AS lastSentAt
        FROM megadesk_crm_prospecting_queue
        WHERE client_id = ?
          AND status = 'sent'
          AND sent_at >= ?`,
       [item.clientId, toMysqlTimestamp(dayStartUtc)]
-    )) as [Array<{ sentToday: number }>, unknown];
+    )) as [Array<{ sentToday: number; lastSentAt?: Date | string | null }>, unknown];
 
     const sentToday = Number(countRows?.[0]?.sentToday ?? 0);
     const effectiveLimit = Math.min(MAX_DAILY_LIMIT, Math.max(1, item.dailyLimit || 40));
@@ -644,6 +702,50 @@ export async function processPendingProspectingQueueOnce(
       );
       stats.deferred++;
       continue;
+    }
+
+    // Trava real de intervalo (2 a 4 min): impede rajadas de 1s quando vários itens vencem juntos
+    const dbLastSentRaw = countRows?.[0]?.lastSentAt;
+    const dbLastSentDate =
+      dbLastSentRaw instanceof Date
+        ? dbLastSentRaw
+        : typeof dbLastSentRaw === "string" && dbLastSentRaw.trim()
+          ? new Date(dbLastSentRaw.includes("T") ? dbLastSentRaw : `${dbLastSentRaw.replace(" ", "T")}Z`)
+          : null;
+    const tickLastSentDate = sentInThisTickByTenant.get(item.clientId) ?? null;
+    const effectiveLastSent =
+      tickLastSentDate && dbLastSentDate
+        ? tickLastSentDate.getTime() >= dbLastSentDate.getTime()
+          ? tickLastSentDate
+          : dbLastSentDate
+        : tickLastSentDate || dbLastSentDate;
+
+    if (effectiveLastSent && !Number.isNaN(effectiveLastSent.getTime())) {
+      const elapsedSeconds = (now.getTime() - effectiveLastSent.getTime()) / 1000;
+      if (tickLastSentDate || elapsedSeconds < MIN_OUTREACH_COOLDOWN_SECONDS) {
+        const cooldownSec = pickTenantOutreachCooldownSeconds();
+        const candidateNext = new Date(
+          Math.max(now.getTime(), effectiveLastSent.getTime()) + cooldownSec * 1000
+        );
+        const safeNext = isWithinBusinessWindow(
+          candidateNext,
+          itemAllowSat,
+          itemWindowStart,
+          itemWindowEnd
+        )
+          ? candidateNext
+          : nextBusinessWindowStart(candidateNext, itemAllowSat, itemWindowStart, itemWindowEnd);
+        await pool.execute(
+          `UPDATE megadesk_crm_prospecting_queue
+           SET scheduled_for = ?
+           WHERE id = ? AND client_id = ? AND status = 'pending'`,
+          [toMysqlTimestamp(safeNext), item.id, item.clientId]
+        );
+        // Atualiza cursor em memória para escalonar demais itens pendentes do mesmo tenant
+        sentInThisTickByTenant.set(item.clientId, safeNext);
+        stats.deferred++;
+        continue;
+      }
     }
 
     // 3. Trava anti-duplicidade (30 dias para mesmo telefone no tenant)
@@ -717,14 +819,26 @@ export async function processPendingProspectingQueueOnce(
         // Retrocompatibilidade caso a coluna ainda não exista em testes mockados
       }
 
-      const finalMessageText = refreshMessageGreetingForNow(
-        item.messageText,
-        now,
-        autoGreeting
+      const finalMessageText = cleanDuplicatedCityPhrase(
+        resolveSimpleSpintax(
+          refreshMessageGreetingForNow(item.messageText, now, autoGreeting)
+        )
       );
       const timeLabel = formatBrasiliaTimeLabel(now);
       const messageId = `msg-${randomUUID()}`;
       const attemptId = `prospect-${item.id}`;
+
+      // Simulação de presença humana ("digitando...") antes do envio real
+      const typingDelayMs = computeHumanTypingDelayMs(finalMessageText);
+      try {
+        await evoSendPresence(instanceName, canonicalPhone, "composing", typingDelayMs);
+      } catch {
+        // Best-effort: nunca impede o envio caso a instância não suporte presence
+      }
+      if (process.env.NODE_ENV !== "test") {
+        await new Promise((resolve) => setTimeout(resolve, typingDelayMs));
+      }
+
       const sent = await executeOutboundAttempt(
         pool,
         {
@@ -789,6 +903,7 @@ export async function processPendingProspectingQueueOnce(
         }
       ).catch(() => {});
 
+      sentInThisTickByTenant.set(item.clientId, now);
       stats.sent++;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : "Erro desconhecido ao enviar mensagem.";
