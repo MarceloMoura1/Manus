@@ -34,6 +34,7 @@ import type {
   ProspectingAiProfileInput,
   ProspectingConversationStyle,
   ProspectingResponseLength,
+  ProspectingUserIdentityInput,
   SimulateB2bReplyResult,
 } from "../../../../server/modules/crm/prospecting/contracts";
 
@@ -56,6 +57,8 @@ interface SimulatorTurn {
     | "brasiliaGreeting"
     | "charCount"
     | "usedFallbackReason"
+    | "resolvedSpeakerName"
+    | "resolvedSpeakerRole"
   >;
 }
 
@@ -168,23 +171,62 @@ const inputCls =
 const labelCls =
   "block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1";
 
+export function shouldHydratePlaybookFromQuery(params: {
+  activeClientId: string | null;
+  profile: { clientId?: string; updatedAt?: string | null; configured?: boolean } | undefined;
+  isFetching: boolean;
+  hydratedSignature: string | null;
+  dirty: boolean;
+}): { hydrate: boolean; signature: string | null } {
+  if (!params.activeClientId || !params.profile) {
+    return { hydrate: false, signature: null };
+  }
+  if (params.profile.clientId && params.profile.clientId !== params.activeClientId) {
+    return { hydrate: false, signature: null };
+  }
+  // Evita travar o formulário com cache antigo/vazio enquanto a primeira busca real está em curso
+  if (params.isFetching && !params.hydratedSignature && !params.profile.configured) {
+    return { hydrate: false, signature: null };
+  }
+  const signature = `${params.activeClientId}:${params.profile.updatedAt ?? "none"}:${params.profile.configured ? "1" : "0"}`;
+  if (params.hydratedSignature === signature) {
+    return { hydrate: false, signature };
+  }
+  if (params.dirty && params.hydratedSignature !== null) {
+    return { hydrate: false, signature };
+  }
+  return { hydrate: true, signature };
+}
+
 export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps) {
   const utils = trpc.useUtils();
   const portfolioFileInputRef = useRef<HTMLInputElement | null>(null);
   const simEndRef = useRef<HTMLDivElement | null>(null);
 
+  const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000, retry: false });
+  const currentUserId = useMemo(() => {
+    const me = meQuery.data as
+      | { userId?: string | null; user?: { id?: string | null; userId?: string | null; email?: string | null } | null }
+      | null
+      | undefined;
+    return String(me?.userId ?? me?.user?.userId ?? me?.user?.id ?? me?.user?.email ?? "").trim();
+  }, [meQuery.data]);
+
   const aiProfileQuery = trpc.crm.prospecting.getAiProfile.useQuery(undefined, {
     enabled: Boolean(activeClientId),
     staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
     retry: false,
   });
 
   // ─── Estado do formulário estruturado ─────────────────────────────────────
-  const [hydratedClientId, setHydratedClientId] = useState<string | null>(null);
+  const [hydratedSignature, setHydratedSignature] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
 
   const [attendantName, setAttendantName] = useState("");
   const [attendantRole, setAttendantRole] = useState("");
+  const [userIdentities, setUserIdentities] = useState<ProspectingUserIdentityInput[]>([]);
   const [elevatorPitch, setElevatorPitch] = useState("");
   const [companyPresentation, setCompanyPresentation] = useState("");
   const [productsAndServices, setProductsAndServices] = useState("");
@@ -208,25 +250,63 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
   const [portfolioTriggers, setPortfolioTriggers] = useState(DEFAULT_TRIGGERS);
 
   // ─── Estado do Simulador Prático ao Vivo ──────────────────────────────────
-  const [simProspectName, setSimProspectName] = useState("Produtora Exemplo Eventos");
+  const [simProspectName, setSimProspectName] = useState("Empresa Prospectada");
   const [simCityState, setSimCityState] = useState("Curitiba/PR");
   const [simHour, setSimHour] = useState<number>(14);
+  const [simUserId, setSimUserId] = useState<string>("");
   const [simInput, setSimInput] = useState("");
   const [simTurns, setSimTurns] = useState<SimulatorTurn[]>([]);
 
   // Reset estrito ao trocar de tenant
   useEffect(() => {
-    setHydratedClientId(null);
+    setHydratedSignature(null);
     setDirty(false);
+    setAttendantName("");
+    setAttendantRole("");
+    setUserIdentities([]);
+    setElevatorPitch("");
+    setCompanyPresentation("");
+    setProductsAndServices("");
+    setWhatWeDoNotDo("");
+    setServiceRegion("");
+    setFaqAndObjections("");
+    setOutreachObjective("");
+    setToneAndRules("");
+    setQualificationCriteria("");
+    setHandoffMessage("");
+    setConversationStyle("natural_consultivo");
+    setResponseLength("curto");
+    setAutoGreeting(true);
+    setCompanyPhone("");
+    setCompanyEmail("");
+    setCompanyWebsite("");
+    setInstagramOrSocial("");
+    setCompanySummary("");
+    setPortfolioTriggers(DEFAULT_TRIGGERS);
+    setSimUserId("");
     setSimTurns([]);
     setSimInput("");
   }, [activeClientId]);
 
   useEffect(() => {
     const p = aiProfileQuery.data;
-    if (p && activeClientId && hydratedClientId !== activeClientId) {
+    const decision = shouldHydratePlaybookFromQuery({
+      activeClientId,
+      profile: p,
+      isFetching: aiProfileQuery.isFetching,
+      hydratedSignature,
+      dirty,
+    });
+    if (decision.hydrate && p && decision.signature) {
       setAttendantName(p.attendantName || "");
       setAttendantRole(p.attendantRole || "");
+      setUserIdentities(
+        (p.userIdentities ?? []).map((item) => ({
+          userId: item.userId,
+          displayName: item.displayName || "",
+          roleTitle: item.roleTitle || "",
+        }))
+      );
       setElevatorPitch(p.elevatorPitch || "");
       setCompanyPresentation(p.companyPresentation || "");
       setProductsAndServices(p.productsAndServices || "");
@@ -246,10 +326,32 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
       setInstagramOrSocial(p.instagramOrSocial || "");
       setCompanySummary(p.companySummary || "");
       setPortfolioTriggers(p.portfolioTriggers || DEFAULT_TRIGGERS);
-      setHydratedClientId(activeClientId);
+      setHydratedSignature(decision.signature);
       setDirty(false);
+      // Reinicia o simulador ao hidratar perfil novo/diferente para nunca exibir conversa fantasma
+      setSimTurns([]);
+      setSimInput("");
+      const team = p.teamMembers ?? [];
+      if (team.length > 0 && !simUserId) {
+        const matchedMe = team.find(
+          (m) =>
+            m.userId === currentUserId ||
+            (m.email && m.email.toLowerCase() === currentUserId.toLowerCase())
+        );
+        if (matchedMe) {
+          setSimUserId(matchedMe.userId);
+        }
+      }
     }
-  }, [aiProfileQuery.data, activeClientId, hydratedClientId]);
+  }, [
+    aiProfileQuery.data,
+    aiProfileQuery.isFetching,
+    activeClientId,
+    hydratedSignature,
+    dirty,
+    currentUserId,
+    simUserId,
+  ]);
 
   useEffect(() => {
     simEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -278,6 +380,7 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
       faqAndObjections,
       instagramOrSocial,
       portfolioTriggers,
+      userIdentities,
     }),
     [
       companyPresentation,
@@ -301,8 +404,33 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
       faqAndObjections,
       instagramOrSocial,
       portfolioTriggers,
+      userIdentities,
     ]
   );
+
+  const updateUserIdentityField = (
+    userId: string,
+    field: "displayName" | "roleTitle",
+    value: string
+  ) => {
+    setDirty(true);
+    setUserIdentities((prev) => {
+      const idx = prev.findIndex((item) => item.userId === userId);
+      if (idx === -1) {
+        return [
+          ...prev,
+          {
+            userId,
+            displayName: field === "displayName" ? value : "",
+            roleTitle: field === "roleTitle" ? value : "",
+          },
+        ];
+      }
+      const next = [...prev];
+      next[idx] = { ...next[idx], [field]: value };
+      return next;
+    });
+  };
 
   // Score de prontidão do playbook comercial (0 a 100%)
   const readiness = useMemo(() => {
@@ -462,6 +590,7 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
         })),
         prospectMessage: trimmed,
         simulatedHourBrasilia: nextHour,
+        simulatedUserId: simUserId || null,
       });
 
       const botTurn: SimulatorTurn = {
@@ -478,6 +607,8 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
           brasiliaGreeting: res.brasiliaGreeting,
           charCount: res.charCount,
           usedFallbackReason: res.usedFallbackReason,
+          resolvedSpeakerName: res.resolvedSpeakerName,
+          resolvedSpeakerRole: res.resolvedSpeakerRole,
         },
       };
       setSimTurns((prev) => [...prev, botTurn]);
@@ -487,6 +618,30 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
   };
 
   const portfolioFiles = aiProfileQuery.data?.portfolioFiles ?? [];
+  const teamMembers = aiProfileQuery.data?.teamMembers ?? [];
+  const isWaitingInitialHydration =
+    !activeClientId ||
+    aiProfileQuery.isLoading ||
+    (aiProfileQuery.isFetching && !hydratedSignature) ||
+    (Boolean(aiProfileQuery.data?.clientId) &&
+      aiProfileQuery.data?.clientId !== activeClientId);
+
+  if (isWaitingInitialHydration) {
+    return (
+      <div
+        data-testid="prospecting-ai-studio-loading"
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-10 text-center shadow-sm space-y-3"
+      >
+        <Loader2 className="mx-auto h-7 w-7 animate-spin text-indigo-500" />
+        <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+          Carregando Playbook da IA Comercial...
+        </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Sincronizando configurações exclusivas desta conta e preparando o Simulador.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -603,29 +758,88 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className={labelCls}>Nome de quem fala (Consultor ou Equipe) *</label>
+                <label className={labelCls}>Nome padrão de apresentação (fallback)</label>
                 <input
                   type="text"
                   value={attendantName}
                   onChange={(e) => markDirty(setAttendantName)(e.target.value)}
-                  placeholder="Ex.: Marcelo, Ana ou Equipe Comercial"
                   className={inputCls}
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Usado quando o lead perguntar &quot;Qual é seu nome?&quot; ou ao se apresentar.
+                  Usado quando a conversa não estiver vinculada a um usuário específico da equipe.
                 </p>
               </div>
 
               <div>
-                <label className={labelCls}>Cargo / Função</label>
+                <label className={labelCls}>Cargo / Função padrão</label>
                 <input
                   type="text"
                   value={attendantRole}
                   onChange={(e) => markDirty(setAttendantRole)(e.target.value)}
-                  placeholder="Ex.: Gerente Comercial, Consultor de Locação"
                   className={inputCls}
                 />
               </div>
+
+              {teamMembers.length > 0 && (
+                <div className="sm:col-span-2 rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5 space-y-3">
+                  <div>
+                    <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                      Identidade Dinâmica por Usuário da Equipe
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      O playbook continua único para toda a empresa, mas o bot responde usando o nome e o cargo do usuário que disparou a prospecção ou assumiu a conversa.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {teamMembers.map((member) => {
+                      const override = userIdentities.find((u) => u.userId === member.userId);
+                      return (
+                        <div
+                          key={member.userId}
+                          className="grid gap-2 sm:grid-cols-[1.1fr_1fr_1fr] items-center rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/80 px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                              {member.name}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {member.email}
+                            </p>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                              Nome na conversa
+                            </label>
+                            <input
+                              type="text"
+                              value={override?.displayName ?? ""}
+                              onChange={(e) =>
+                                updateUserIdentityField(member.userId, "displayName", e.target.value)
+                              }
+                              placeholder={member.name}
+                              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">
+                              Cargo / Função
+                            </label>
+                            <input
+                              type="text"
+                              value={override?.roleTitle ?? ""}
+                              onChange={(e) =>
+                                updateUserIdentityField(member.userId, "roleTitle", e.target.value)
+                              }
+                              placeholder={attendantRole || "Cargo padrão"}
+                              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="sm:col-span-2">
                 <label className={labelCls}>
@@ -635,7 +849,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   rows={2}
                   value={elevatorPitch}
                   onChange={(e) => markDirty(setElevatorPitch)(e.target.value)}
-                  placeholder="Ex.: Trabalhamos com locação de estruturas BoxTruss Q15 e organizadores de fila (Unifilas) com entrega e montagem aqui em Curitiba. Vocês costumam utilizar esse tipo de estrutura nos eventos?"
                   className={inputCls}
                 />
               </div>
@@ -646,7 +859,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   rows={3}
                   value={productsAndServices}
                   onChange={(e) => markDirty(setProductsAndServices)(e.target.value)}
-                  placeholder="Liste claramente o que sua empresa vende ou aluga (ex.: Locação de BoxTruss Q15 metálica para backdrops/pórticos, Unifilas com fita retrátil preta, entrega, montagem e retirada programada)."
                   className={inputCls}
                 />
               </div>
@@ -657,7 +869,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   rows={3}
                   value={whatWeDoNotDo}
                   onChange={(e) => markDirty(setWhatWeDoNotDo)(e.target.value)}
-                  placeholder="Ex.: Não organizamos festas/buffet, não vendemos equipamentos (apenas locação), não fazemos sonorização."
                   className={inputCls}
                 />
               </div>
@@ -673,7 +884,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   rows={3}
                   value={serviceRegion}
                   onChange={(e) => markDirty(setServiceRegion)(e.target.value)}
-                  placeholder="Ex.: Curitiba e Região Metropolitana (PR). Não atendemos outros estados."
                   className={inputCls}
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -687,7 +897,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   rows={2}
                   value={companyPresentation}
                   onChange={(e) => markDirty(setCompanyPresentation)(e.target.value)}
-                  placeholder="Contexto geral adicional da empresa, tempo de mercado e diferenciais."
                   className={inputCls}
                 />
               </div>
@@ -759,7 +968,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                 rows={2}
                 value={outreachObjective}
                 onChange={(e) => markDirty(setOutreachObjective)(e.target.value)}
-                placeholder="Ex.: Descobrir se a empresa realiza eventos/feiras e apresentar nossa locação para orçamentos atuais ou parcerias de indicação. Em URAs escolher Comercial, Eventos, Produção ou Compras."
                 className={inputCls}
               />
             </div>
@@ -775,9 +983,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                 rows={4}
                 value={faqAndObjections}
                 onChange={(e) => markDirty(setFaqAndObjections)(e.target.value)}
-                placeholder={
-                  "Ex.:\n- Preço/Valor: Varia conforme medidas, quantidade e local; coletamos esses dados para nosso consultor passar orçamento exato.\n- Montagem: Sim, fazemos entrega, montagem e retirada programada.\n- Parceria/Indicação: Trabalhamos muito com cerimonialistas e organizadores que indicam para clientes; enviamos portfólio em PDF."
-                }
                 className={inputCls}
               />
             </div>
@@ -788,7 +993,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                 rows={2}
                 value={toneAndRules}
                 onChange={(e) => markDirty(setToneAndRules)(e.target.value)}
-                placeholder="Ex.: Nunca passar preço fechado sem confirmar data/local; se o lead disser que não precisa agora, perguntar se há previsão futura sem insistir."
                 className={inputCls}
               />
             </div>
@@ -814,7 +1018,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                 rows={3}
                 value={qualificationCriteria}
                 onChange={(e) => markDirty(setQualificationCriteria)(e.target.value)}
-                placeholder="Ex.: Qualificar quando o lead confirmar interesse em orçamento informando ao menos o item/equipamento desejado e data ou local, ou pedir para falar com um consultor."
                 className={inputCls}
               />
             </div>
@@ -825,9 +1028,11 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                 rows={2}
                 value={handoffMessage}
                 onChange={(e) => markDirty(setHandoffMessage)(e.target.value)}
-                placeholder="Deixe vazio para a própria IA finalizar de forma natural com base na conversa, ou defina uma frase fixa usando {empresa} e {contato}."
                 className={inputCls}
               />
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                Se ficar vazio, a IA finaliza de forma natural conforme a conversa. Suporta {"{empresa}"} e {"{contato}"}.
+              </p>
             </div>
           </section>
 
@@ -857,7 +1062,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   type="text"
                   value={companyPhone}
                   onChange={(e) => markDirty(setCompanyPhone)(e.target.value)}
-                  placeholder="Ex.: (41) 99756-5985"
                   className={inputCls}
                 />
               </div>
@@ -873,7 +1077,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   type="email"
                   value={companyEmail}
                   onChange={(e) => markDirty(setCompanyEmail)(e.target.value)}
-                  placeholder="Ex.: comercial@suaempresa.com.br"
                   className={inputCls}
                 />
               </div>
@@ -889,7 +1092,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   type="text"
                   value={companyWebsite}
                   onChange={(e) => markDirty(setCompanyWebsite)(e.target.value)}
-                  placeholder="Ex.: https://suaempresa.com.br"
                   className={inputCls}
                 />
               </div>
@@ -905,7 +1107,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   type="text"
                   value={instagramOrSocial}
                   onChange={(e) => markDirty(setInstagramOrSocial)(e.target.value)}
-                  placeholder="Ex.: @suaempresa"
                   className={inputCls}
                 />
               </div>
@@ -916,7 +1117,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   rows={2}
                   value={companySummary}
                   onChange={(e) => markDirty(setCompanySummary)(e.target.value)}
-                  placeholder="Ex.: Formas de pagamento (Pix, faturamento corporativo), prazos de reserva, diferenciais técnicos."
                   className={inputCls}
                 />
               </div>
@@ -1063,7 +1263,27 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
           </div>
 
           {/* Parâmetros rápidos do lead simulado */}
-          <div className="grid grid-cols-3 gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3">
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                Simular como
+              </label>
+              <select
+                value={simUserId}
+                onChange={(e) => {
+                  setSimUserId(e.target.value);
+                  setSimTurns([]);
+                }}
+                className="mt-0.5 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-800 dark:text-slate-100"
+              >
+                <option value="">Padrão do Playbook</option>
+                {teamMembers.map((member) => (
+                  <option key={member.userId} value={member.userId}>
+                    {member.name}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
                 Lead simulado
@@ -1167,6 +1387,9 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-gradient-to-br from-indigo-600 to-violet-600 px-3.5 py-2.5 text-xs text-white shadow-sm space-y-2">
                     <p className="text-[10px] font-semibold text-indigo-200">
                       Resposta do Bot B2B
+                      {turn.meta?.resolvedSpeakerName
+                        ? ` · ${turn.meta.resolvedSpeakerName}${turn.meta.resolvedSpeakerRole ? ` (${turn.meta.resolvedSpeakerRole})` : ""}`
+                        : ""}
                     </p>
                     {turn.sentPortfolioPdf && (
                       <div className="flex items-center gap-2 rounded-lg bg-black/20 px-2.5 py-1.5 text-[11px] font-medium">
@@ -1234,7 +1457,7 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                     void runSimulation(simInput);
                   }
                 }}
-                placeholder="Digite como um lead (ex.: 'Vocês fazem montagem?')..."
+                placeholder="Digite uma mensagem do lead para testar..."
                 className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
               />
               <Button

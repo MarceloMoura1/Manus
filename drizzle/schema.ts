@@ -4852,6 +4852,7 @@ export const megadeskCrmProspectingAiProfiles = mysqlTable(
     instagramOrSocial: varchar("instagram_or_social", { length: 255 }),
     portfolioTriggers: text("portfolio_triggers"),
     portfolioFilesJson: longtext("portfolio_files_json"),
+    userIdentitiesJson: longtext("user_identities_json"),
     updatedAt: timestamp("updated_at", { mode: "string" })
       .defaultNow()
       .onUpdateNow()

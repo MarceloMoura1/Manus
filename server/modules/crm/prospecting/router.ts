@@ -195,7 +195,11 @@ export const prospectingRouter = router({
     .input(simulateB2bReplyInputSchema)
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
-      return service.simulateB2bProspectingReply(tenantId, input);
+      return service.simulateB2bProspectingReply(tenantId, input, {
+        userId: ctx.operationalUserId || null,
+        userName: ctx.userName || null,
+        email: ctx.userEmail || null,
+      });
     }),
 });
 

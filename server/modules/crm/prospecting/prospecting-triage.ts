@@ -12,6 +12,11 @@ import {
   parsePortfolioFilesJson,
   type ProspectingPortfolioFileMeta,
 } from "./portfolio-storage";
+import {
+  parseUserIdentitiesJson,
+  resolveDynamicB2bSpeakerIdentity,
+  type B2bUserIdentityOverride,
+} from "./b2b-prompt-builder";
 
 export const DEFAULT_B2B_HANDOFF_MESSAGE =
   "Perfeito! Já anotei as informações aqui e passei para o nosso time comercial preparar seu orçamento. Em instantes um consultor já te chama por aqui!";
@@ -39,6 +44,7 @@ export interface B2bProspectingAiProfile {
   instagramOrSocial?: string;
   portfolioTriggers?: string;
   portfolioFiles?: ProspectingPortfolioFileMeta[];
+  userIdentities?: B2bUserIdentityOverride[];
 }
 
 export function formatB2bHandoffMessage(
@@ -62,6 +68,8 @@ export interface B2bProspectingContext {
   niche: string;
   cityState: string;
   initialOutreachMessage: string | null;
+  speakerUserId?: string | null;
+  speakerUserName?: string | null;
   aiProfile: B2bProspectingAiProfile | null;
 }
 
@@ -102,7 +110,9 @@ export async function loadB2bProspectingContext(
        c.crm_client_id AS crmClientId,
        c.phone,
        c.company,
-       c.customer_name AS customerName
+       c.customer_name AS customerName,
+       c.assigned_user_id AS assignedUserId,
+       c.assigned_user_name AS assignedUserName
      FROM megadesk_domain_conversations c
      WHERE c.client_id = ? AND c.conversation_id = ?
      LIMIT 1`,
@@ -114,6 +124,8 @@ export async function loadB2bProspectingContext(
       phone: string | null;
       company: string | null;
       customerName: string | null;
+      assignedUserId?: string | null;
+      assignedUserName?: string | null;
     }>,
     unknown,
   ];
@@ -169,18 +181,19 @@ export async function loadB2bProspectingContext(
     leadRow = rows?.[0];
   }
 
-  // Busca última mensagem enviada pela fila de prospecção B2B
+  // Busca última mensagem enviada pela fila de prospecção B2B (incluindo user_id de quem prospectou)
   let queueRow:
     | {
         leadId: string;
         companyName: string;
         messageText: string;
+        userId?: string | null;
       }
     | undefined;
 
   if (leadRow?.crmClientId) {
     const [qRows] = (await pool.execute(
-      `SELECT lead_id AS leadId, company_name AS companyName, message_text AS messageText
+      `SELECT lead_id AS leadId, company_name AS companyName, message_text AS messageText, user_id AS userId
        FROM megadesk_crm_prospecting_queue
        WHERE client_id = ? AND lead_id = ? AND status = 'sent'
        ORDER BY sent_at DESC
@@ -190,7 +203,7 @@ export async function loadB2bProspectingContext(
     queueRow = qRows?.[0];
   } else if (suffix8) {
     const [qRows] = (await pool.execute(
-      `SELECT lead_id AS leadId, company_name AS companyName, message_text AS messageText
+      `SELECT lead_id AS leadId, company_name AS companyName, message_text AS messageText, user_id AS userId
        FROM megadesk_crm_prospecting_queue
        WHERE client_id = ? AND RIGHT(phone, 8) = ? AND status = 'sent'
        ORDER BY sent_at DESC
@@ -198,6 +211,61 @@ export async function loadB2bProspectingContext(
       [tenantId, suffix8]
     )) as [Array<typeof queueRow>, unknown];
     queueRow = qRows?.[0];
+  }
+
+  // Resolve o usuário responsável pela prospecção/conversa (isolado estritamente ao tenantId)
+  const isHumanAssignee = (id: string | null | undefined): boolean => {
+    const clean = String(id || "").trim();
+    return Boolean(clean && clean !== "bot_system" && clean !== "system" && clean !== "operator");
+  };
+
+  let speakerUserId: string | null = isHumanAssignee(conv.assignedUserId)
+    ? String(conv.assignedUserId).trim()
+    : isHumanAssignee(queueRow?.userId)
+      ? String(queueRow?.userId).trim()
+      : null;
+  let speakerUserName: string | null = isHumanAssignee(conv.assignedUserId)
+    ? String(conv.assignedUserName || "").trim() || null
+    : null;
+  let speakerUserEmail: string | null = null;
+
+  if (!speakerUserId) {
+    try {
+      const [evRows] = (await pool.execute(
+        `SELECT operator_user_id AS operatorUserId
+         FROM megadesk_conversation_events
+         WHERE client_id = ? AND conversation_id = ? AND event_type = 'created_outbound'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [tenantId, conversationId]
+      )) as [Array<{ operatorUserId?: string | null }>, unknown];
+      const opId = evRows?.[0]?.operatorUserId;
+      if (isHumanAssignee(opId)) {
+        speakerUserId = String(opId).trim();
+      }
+    } catch {
+      // Tabela/mock opcional em testes
+    }
+  }
+
+  if (speakerUserId) {
+    try {
+      const [uRows] = (await pool.execute(
+        `SELECT user_id AS userId, name, email
+         FROM megadesk_domain_client_users
+         WHERE client_id = ? AND (user_id = ? OR LOWER(email) = LOWER(?))
+         LIMIT 1`,
+        [tenantId, speakerUserId, speakerUserId]
+      )) as [Array<{ userId?: string; name?: string; email?: string }>, unknown];
+      const matchedUser = uRows?.[0];
+      if (matchedUser) {
+        if (matchedUser.userId) speakerUserId = String(matchedUser.userId).trim();
+        if (matchedUser.name) speakerUserName = String(matchedUser.name).trim();
+        if (matchedUser.email) speakerUserEmail = String(matchedUser.email).trim();
+      }
+    } catch {
+      // Fallback seguro caso o mock não implemente lookup de usuários
+    }
   }
 
   const tagsLower = String(leadRow?.tags || "").toLowerCase();
@@ -239,7 +307,8 @@ export async function loadB2bProspectingContext(
            faq_and_objections AS faqAndObjections,
            instagram_or_social AS instagramOrSocial,
            portfolio_triggers AS portfolioTriggers,
-           portfolio_files_json AS portfolioFilesJson
+           portfolio_files_json AS portfolioFilesJson,
+           user_identities_json AS userIdentitiesJson
          FROM megadesk_crm_prospecting_ai_profiles
          WHERE client_id = ?
          LIMIT 1`,
@@ -250,6 +319,22 @@ export async function loadB2bProspectingContext(
       if (row) {
         const styleRaw = row.conversationStyle;
         const lengthRaw = row.responseLength;
+        const userIdentities = parseUserIdentitiesJson(row.userIdentitiesJson);
+        const resolvedIdentity = resolveDynamicB2bSpeakerIdentity({
+          profile: {
+            attendantName: String(row.attendantName || "").trim(),
+            attendantRole: String(row.attendantRole || "").trim(),
+            userIdentities,
+          },
+          speakerUser:
+            speakerUserId || speakerUserName || speakerUserEmail
+              ? {
+                  userId: speakerUserId,
+                  userName: speakerUserName,
+                  email: speakerUserEmail,
+                }
+              : null,
+        });
         aiProfile = {
           companyPresentation: String(row.companyPresentation || ""),
           outreachObjective: String(row.outreachObjective || ""),
@@ -276,8 +361,8 @@ export async function loadB2bProspectingContext(
           companyEmail: String(row.companyEmail || "").trim(),
           companyWebsite: String(row.companyWebsite || "").trim(),
           companySummary: String(row.companySummary || "").trim(),
-          attendantName: String(row.attendantName || "").trim(),
-          attendantRole: String(row.attendantRole || "").trim(),
+          attendantName: resolvedIdentity.attendantName,
+          attendantRole: resolvedIdentity.attendantRole,
           elevatorPitch: String(row.elevatorPitch || "").trim(),
           productsAndServices: String(row.productsAndServices || "").trim(),
           whatWeDoNotDo: String(row.whatWeDoNotDo || "").trim(),
@@ -287,6 +372,7 @@ export async function loadB2bProspectingContext(
           portfolioTriggers:
             String(row.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS,
           portfolioFiles: parsePortfolioFilesJson(row.portfolioFilesJson),
+          userIdentities,
         };
       }
     } catch {
@@ -306,6 +392,8 @@ export async function loadB2bProspectingContext(
     niche: extractNicheFromTags(leadRow?.tags),
     cityState,
     initialOutreachMessage: queueRow?.messageText || null,
+    speakerUserId,
+    speakerUserName,
     aiProfile,
   };
 }

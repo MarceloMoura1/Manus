@@ -216,6 +216,8 @@ export function interpolateOutreachTemplate(
     empresa: string;
     cidade?: string | null;
     nicho?: string | null;
+    consultor?: string | null;
+    cargo?: string | null;
     scheduledAt: Date;
     randomFn?: () => number;
   }
@@ -224,12 +226,16 @@ export function interpolateOutreachTemplate(
   const empresa = vars.empresa.trim() || "parceiro";
   const cidade = vars.cidade?.trim() || "sua região";
   const nicho = vars.nicho?.trim() || "seu segmento";
+  const consultor = vars.consultor?.trim() || "";
+  const cargo = vars.cargo?.trim() || "";
 
   const interpolated = template
     .replace(/\{saudacao\}/gi, saudacao)
     .replace(/\{empresa\}/gi, empresa)
     .replace(/\{cidade\}/gi, cidade)
-    .replace(/\{nicho\}/gi, nicho);
+    .replace(/\{nicho\}/gi, nicho)
+    .replace(/\{consultor\}/gi, consultor)
+    .replace(/\{cargo\}/gi, cargo);
 
   return cleanDuplicatedCityPhrase(
     resolveSimpleSpintax(interpolated, vars.randomFn)

@@ -29,7 +29,9 @@ import {
   detectProspectAutoReply,
   isExplicitPdfResendRequest,
   isSimpleAcknowledgement,
+  parseUserIdentitiesJson,
   resolveB2bIdentityLabel,
+  resolveDynamicB2bSpeakerIdentity,
 } from "./b2b-prompt-builder";
 import { getTenantCompanyName } from "../../ai-memory/tenant-ai-memory";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
@@ -1766,6 +1768,7 @@ export const DEFAULT_PROSPECTING_AI_PROFILE: ProspectingAiProfileInput = {
   faqAndObjections: "",
   instagramOrSocial: "",
   portfolioTriggers: DEFAULT_PORTFOLIO_TRIGGERS,
+  userIdentities: [],
 };
 
 function normalizeCompanyPhoneInput(raw: string | null | undefined): string {
@@ -1804,54 +1807,89 @@ function normalizeResponseLength(
   return "curto";
 }
 
+async function listActiveTenantTeamMembers(
+  tenantId: string
+): Promise<Array<{ userId: string; name: string; email: string; role: string }>> {
+  try {
+    const pool = getPool();
+    const [rows] = (await pool.query(
+      `SELECT user_id AS userId, name, email, role
+       FROM megadesk_domain_client_users
+       WHERE client_id = ? AND status = 'active'
+       ORDER BY name ASC`,
+      [tenantId]
+    )) as any[];
+    return (rows ?? []).map((row: any) => ({
+      userId: String(row.userId || "").trim(),
+      name: String(row.name || "").trim(),
+      email: String(row.email || "").trim(),
+      role: String(row.role || "agent").trim(),
+    })).filter((u: any) => Boolean(u.userId));
+  } catch {
+    return [];
+  }
+}
+
 export async function getProspectingAiProfile(
   clientId: string
 ): Promise<ProspectingAiProfileView> {
   const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
-  const [rows] = (await pool.query(
-    `SELECT
-       company_presentation AS companyPresentation,
-       outreach_objective AS outreachObjective,
-       tone_and_rules AS toneAndRules,
-       qualification_criteria AS qualificationCriteria,
-       handoff_message AS handoffMessage,
-       conversation_style AS conversationStyle,
-       response_length AS responseLength,
-       auto_greeting AS autoGreeting,
-       company_phone AS companyPhone,
-       company_email AS companyEmail,
-       company_website AS companyWebsite,
-       company_summary AS companySummary,
-       attendant_name AS attendantName,
-       attendant_role AS attendantRole,
-       elevator_pitch AS elevatorPitch,
-       products_and_services AS productsAndServices,
-       what_we_do_not_do AS whatWeDoNotDo,
-       service_region AS serviceRegion,
-       faq_and_objections AS faqAndObjections,
-       instagram_or_social AS instagramOrSocial,
-       portfolio_triggers AS portfolioTriggers,
-       portfolio_files_json AS portfolioFilesJson,
-       updated_at AS updatedAt
-     FROM megadesk_crm_prospecting_ai_profiles
-     WHERE client_id = ?
-     LIMIT 1`,
-    [tenantId]
-  )) as any[];
+  const [[rows], teamMembers] = await Promise.all([
+    pool.query(
+      `SELECT
+         company_presentation AS companyPresentation,
+         outreach_objective AS outreachObjective,
+         tone_and_rules AS toneAndRules,
+         qualification_criteria AS qualificationCriteria,
+         handoff_message AS handoffMessage,
+         conversation_style AS conversationStyle,
+         response_length AS responseLength,
+         auto_greeting AS autoGreeting,
+         company_phone AS companyPhone,
+         company_email AS companyEmail,
+         company_website AS companyWebsite,
+         company_summary AS companySummary,
+         attendant_name AS attendantName,
+         attendant_role AS attendantRole,
+         elevator_pitch AS elevatorPitch,
+         products_and_services AS productsAndServices,
+         what_we_do_not_do AS whatWeDoNotDo,
+         service_region AS serviceRegion,
+         faq_and_objections AS faqAndObjections,
+         instagram_or_social AS instagramOrSocial,
+         portfolio_triggers AS portfolioTriggers,
+         portfolio_files_json AS portfolioFilesJson,
+         user_identities_json AS userIdentitiesJson,
+         updated_at AS updatedAt
+       FROM megadesk_crm_prospecting_ai_profiles
+       WHERE client_id = ?
+       LIMIT 1`,
+      [tenantId]
+    ) as Promise<[any[], unknown]>,
+    listActiveTenantTeamMembers(tenantId),
+  ]);
 
   const row = rows?.[0];
   if (!row) {
     return {
+      clientId: tenantId,
       ...DEFAULT_PROSPECTING_AI_PROFILE,
       configured: false,
       updatedAt: null,
       portfolioFiles: [],
+      teamMembers,
     };
   }
 
   const parsedFiles = parsePortfolioFilesJson(row.portfolioFilesJson);
+  const parsedUserIdentities = parseUserIdentitiesJson(row.userIdentitiesJson).map((item) => ({
+    userId: item.userId,
+    displayName: item.displayName || "",
+    roleTitle: item.roleTitle || "",
+  }));
   return {
+    clientId: tenantId,
     companyPresentation: String(row.companyPresentation || ""),
     outreachObjective: String(row.outreachObjective || ""),
     toneAndRules: String(row.toneAndRules || ""),
@@ -1877,6 +1915,7 @@ export async function getProspectingAiProfile(
     instagramOrSocial: String(row.instagramOrSocial || "").trim(),
     portfolioTriggers:
       String(row.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS,
+    userIdentities: parsedUserIdentities,
     portfolioFiles: parsedFiles.map((file) => ({
       id: file.id,
       fileName: file.fileName,
@@ -1885,6 +1924,7 @@ export async function getProspectingAiProfile(
       uploadedAt: file.uploadedAt,
       downloadUrl: buildPortfolioDownloadUrl(file.id),
     })),
+    teamMembers,
     configured: true,
     updatedAt:
       row.updatedAt instanceof Date ? row.updatedAt.toISOString() : String(row.updatedAt || ""),
@@ -1916,6 +1956,11 @@ export async function saveProspectingAiProfile(
   const instagramOrSocial = String(input.instagramOrSocial || "").trim();
   const portfolioTriggers =
     String(input.portfolioTriggers || "").trim() || DEFAULT_PORTFOLIO_TRIGGERS;
+  const sanitizedUserIdentities = parseUserIdentitiesJson(input.userIdentities ?? []).filter(
+    (entry) => Boolean(entry.displayName || entry.roleTitle)
+  );
+  const userIdentitiesJson =
+    sanitizedUserIdentities.length > 0 ? JSON.stringify(sanitizedUserIdentities) : null;
 
   await pool.query(
     `INSERT INTO megadesk_crm_prospecting_ai_profiles (
@@ -1924,8 +1969,8 @@ export async function saveProspectingAiProfile(
        auto_greeting, company_phone, company_email, company_website, company_summary,
        attendant_name, attendant_role, elevator_pitch, products_and_services,
        what_we_do_not_do, service_region, faq_and_objections, instagram_or_social,
-       portfolio_triggers
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       portfolio_triggers, user_identities_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        company_presentation = VALUES(company_presentation),
        outreach_objective = VALUES(outreach_objective),
@@ -1948,6 +1993,7 @@ export async function saveProspectingAiProfile(
        faq_and_objections = VALUES(faq_and_objections),
        instagram_or_social = VALUES(instagram_or_social),
        portfolio_triggers = VALUES(portfolio_triggers),
+       user_identities_json = VALUES(user_identities_json),
        updated_at = NOW()`,
     [
       id,
@@ -1973,6 +2019,7 @@ export async function saveProspectingAiProfile(
       faqAndObjections || null,
       instagramOrSocial || null,
       portfolioTriggers,
+      userIdentitiesJson,
     ]
   );
 
@@ -1985,7 +2032,8 @@ export async function saveProspectingAiProfile(
  */
 export async function simulateB2bProspectingReply(
   clientId: string,
-  input: SimulateB2bReplyInput
+  input: SimulateB2bReplyInput,
+  actorUser?: { userId?: string | null; userName?: string | null; email?: string | null } | null
 ): Promise<SimulateB2bReplyResult> {
   const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
@@ -1996,11 +2044,43 @@ export async function simulateB2bProspectingReply(
     getClientGeminiToken(tenantId).catch(() => null),
   ]);
 
-  const merged = {
+  const rawMerged = {
     ...savedProfile,
     ...(input.profileDraft ?? {}),
     companyName,
     portfolioFiles: savedProfile.portfolioFiles,
+  };
+
+  const requestedUserId =
+    input.simulatedUserId === undefined
+      ? actorUser?.userId || null
+      : input.simulatedUserId?.trim() || null;
+
+  const matchedMember = requestedUserId
+    ? (savedProfile.teamMembers ?? []).find(
+        (m) =>
+          m.userId === requestedUserId ||
+          (m.email && m.email.toLowerCase() === requestedUserId.toLowerCase())
+      )
+    : null;
+
+  const speakerIdentity = resolveDynamicB2bSpeakerIdentity({
+    profile: {
+      attendantName: rawMerged.attendantName,
+      attendantRole: rawMerged.attendantRole,
+      userIdentities: rawMerged.userIdentities,
+    },
+    speakerUser: matchedMember
+      ? { userId: matchedMember.userId, userName: matchedMember.name, email: matchedMember.email }
+      : requestedUserId && actorUser?.userId === requestedUserId
+        ? actorUser
+        : null,
+  });
+
+  const merged = {
+    ...rawMerged,
+    attendantName: speakerIdentity.attendantName,
+    attendantRole: speakerIdentity.attendantRole,
   };
 
   let simNow = new Date();
@@ -2159,6 +2239,8 @@ export async function simulateB2bProspectingReply(
     brasiliaGreeting: clock.greeting,
     charCount: replyText.length,
     usedFallbackReason,
+    resolvedSpeakerName: speakerIdentity.attendantName,
+    resolvedSpeakerRole: speakerIdentity.attendantRole,
   };
 }
 
@@ -2830,6 +2912,32 @@ export async function enqueueOutreachCampaign(
     cadenceMode,
   });
 
+  // Resolve nome/cargo dinâmicos do usuário que disparou a campanha para placeholders {consultor}/{cargo}
+  let speakerNameForTemplate = "";
+  let speakerRoleForTemplate = "";
+  try {
+    const aiProf = await getProspectingAiProfile(clientId);
+    const member = (aiProf.teamMembers ?? []).find(
+      (m) =>
+        m.userId === userId ||
+        (m.email && m.email.toLowerCase() === String(userId || "").toLowerCase())
+    );
+    const resolvedSpeaker = resolveDynamicB2bSpeakerIdentity({
+      profile: {
+        attendantName: aiProf.attendantName,
+        attendantRole: aiProf.attendantRole,
+        userIdentities: aiProf.userIdentities,
+      },
+      speakerUser: member
+        ? { userId: member.userId, userName: member.name, email: member.email }
+        : null,
+    });
+    speakerNameForTemplate = resolvedSpeaker.attendantName;
+    speakerRoleForTemplate = resolvedSpeaker.attendantRole;
+  } catch {
+    // Fallback silencioso em testes com pool parcial
+  }
+
   for (let i = 0; i < eligibleLeads.length; i++) {
     const lead = eligibleLeads[i];
     const scheduledAt = scheduledDates[i];
@@ -2839,6 +2947,8 @@ export async function enqueueOutreachCampaign(
       empresa: lead.companyName,
       cidade: lead.city,
       nicho: lead.niche,
+      consultor: speakerNameForTemplate,
+      cargo: speakerRoleForTemplate,
       scheduledAt,
     });
 

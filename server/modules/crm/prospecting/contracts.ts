@@ -172,6 +172,21 @@ export interface ProspectingPortfolioFileView {
   downloadUrl: string;
 }
 
+export const prospectingUserIdentitySchema = z.object({
+  userId: z.string().trim().min(1).max(120),
+  displayName: z.string().trim().max(120).optional().default(""),
+  roleTitle: z.string().trim().max(120).optional().default(""),
+});
+
+export type ProspectingUserIdentityInput = z.infer<typeof prospectingUserIdentitySchema>;
+
+export interface ProspectingTeamMemberOption {
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
 export const prospectingAiProfileSchema = z.object({
   companyPresentation: z.string().trim().max(3000).default(""),
   outreachObjective: z.string().trim().max(2000).default(""),
@@ -210,6 +225,7 @@ export const prospectingAiProfileSchema = z.object({
     .max(1000)
     .optional()
     .default("portfolio, portfólio, catálogo, catalogo, apresentação, apresentacao, pdf, materiais"),
+  userIdentities: z.array(prospectingUserIdentitySchema).max(200).optional().default([]),
 });
 
 export type ProspectingAiProfileInput = z.infer<typeof prospectingAiProfileSchema>;
@@ -240,6 +256,7 @@ export const simulateB2bReplyInputSchema = z.object({
     .default([]),
   prospectMessage: z.string().trim().min(1, "Digite uma mensagem do lead para testar.").max(2000),
   simulatedHourBrasilia: z.number().int().min(0).max(23).optional(),
+  simulatedUserId: z.string().trim().max(120).nullable().optional(),
 });
 
 export type SimulateB2bReplyInput = z.infer<typeof simulateB2bReplyInputSchema>;
@@ -261,6 +278,8 @@ export interface SimulateB2bReplyResult {
   brasiliaGreeting: string;
   charCount: number;
   usedFallbackReason: string | null;
+  resolvedSpeakerName?: string;
+  resolvedSpeakerRole?: string;
 }
 
 export const uploadPortfolioPdfInputSchema = z.object({
@@ -274,9 +293,11 @@ export const deletePortfolioPdfInputSchema = z.object({
 });
 
 export interface ProspectingAiProfileView extends ProspectingAiProfileInput {
+  clientId: string;
   configured: boolean;
   updatedAt: string | null;
   portfolioFiles: ProspectingPortfolioFileView[];
+  teamMembers?: ProspectingTeamMemberOption[];
 }
 
 export type ProspectingStopReason =

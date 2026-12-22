@@ -22,10 +22,17 @@ import {
 } from "./brasilia-greeting";
 import type { ProspectingPortfolioFileMeta } from "./portfolio-storage";
 
+export interface B2bUserIdentityOverride {
+  userId: string;
+  displayName?: string;
+  roleTitle?: string;
+}
+
 export interface B2bStructuredProfile {
   companyName: string;
   attendantName?: string;
   attendantRole?: string;
+  userIdentities?: B2bUserIdentityOverride[];
   elevatorPitch?: string;
   companyPresentation?: string;
   productsAndServices?: string;
@@ -136,6 +143,86 @@ export function isSimpleAcknowledgement(inboundText: string): boolean {
   return /^(obrigad[oa]|muito obrigad[oa]|valeu|ok|okay|certo|perfeito|beleza|blz|show|combinado|recebi|recebido|maravilha|excelente|show de bola|agradeco|grato|grata|tmj)$/.test(
     norm
   );
+}
+
+export function parseUserIdentitiesJson(raw: unknown): B2bUserIdentityOverride[] {
+  if (!raw) return [];
+  let parsed: unknown = raw;
+  if (typeof parsed === "string") {
+    const trimmed = parsed.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  const seen = new Set<string>();
+  const out: B2bUserIdentityOverride[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const userId = String(rec.userId || "").trim().slice(0, 120);
+    if (!userId || seen.has(userId)) continue;
+    seen.add(userId);
+    out.push({
+      userId,
+      displayName: String(rec.displayName || "").trim().slice(0, 120),
+      roleTitle: String(rec.roleTitle || "").trim().slice(0, 120),
+    });
+  }
+  return out;
+}
+
+/**
+ * Resolve dinamicamente o Nome e o Cargo/Função de quem fala na conversa B2B,
+ * mantendo 1 playbook único por cliente e respeitando o usuário que prospectou
+ * ou assumiu a conversa (ex.: Christyan -> responde como Christyan, não como Marcelo).
+ *
+ * Prioridade:
+ * 1. Override configurado no playbook para o `speakerUser.userId` (displayName / roleTitle);
+ * 2. Nome real do usuário cadastrado no tenant (`speakerUser.userName`) + cargo padrão do playbook;
+ * 3. Fallback para `profile.attendantName` / `profile.attendantRole` quando não há usuário vinculado.
+ */
+export function resolveDynamicB2bSpeakerIdentity(params: {
+  profile: Pick<B2bStructuredProfile, "attendantName" | "attendantRole" | "userIdentities">;
+  speakerUser?: { userId?: string | null; userName?: string | null; email?: string | null } | null;
+}): { attendantName: string; attendantRole: string; source: "user_override" | "user_profile" | "playbook_default" } {
+  const defaultName = String(params.profile.attendantName || "").trim();
+  const defaultRole = String(params.profile.attendantRole || "").trim();
+  const speakerId = String(params.speakerUser?.userId || "").trim();
+  const speakerEmail = String(params.speakerUser?.email || "").trim().toLowerCase();
+  const speakerName = String(params.speakerUser?.userName || "").trim();
+
+  if (speakerId || speakerEmail || speakerName) {
+    const overrides = params.profile.userIdentities ?? [];
+    const matched = overrides.find((entry) => {
+      const id = String(entry.userId || "").trim();
+      if (!id) return false;
+      return (
+        (speakerId && id === speakerId) ||
+        (speakerEmail && id.toLowerCase() === speakerEmail)
+      );
+    });
+
+    const overrideName = String(matched?.displayName || "").trim();
+    const overrideRole = String(matched?.roleTitle || "").trim();
+    const resolvedName = overrideName || speakerName || defaultName;
+    const resolvedRole = overrideRole || defaultRole;
+
+    return {
+      attendantName: resolvedName,
+      attendantRole: resolvedRole,
+      source: overrideName || overrideRole ? "user_override" : speakerName ? "user_profile" : "playbook_default",
+    };
+  }
+
+  return {
+    attendantName: defaultName,
+    attendantRole: defaultRole,
+    source: "playbook_default",
+  };
 }
 
 /**

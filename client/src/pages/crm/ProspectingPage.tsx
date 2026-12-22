@@ -182,6 +182,7 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
   });
 
   // Isolamento rigoroso em memória ao trocar de tenant na mesma aba/navegador
+  const prevClientIdRef = useRef<string | null>(null);
   useEffect(() => {
     setResults([]);
     setSearchMeta(null);
@@ -189,6 +190,10 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
     setActiveSearchId(null);
     setHydratedSearchId(null);
     setSelectedPlaceIds([]);
+    if (prevClientIdRef.current && prevClientIdRef.current !== activeClientId) {
+      queryClient.removeQueries({ queryKey: [["crm", "prospecting"]] });
+    }
+    prevClientIdRef.current = activeClientId;
     if (activeClientId) {
       void queryClient.invalidateQueries({ queryKey: [["crm", "prospecting"]] });
     }
@@ -968,7 +973,10 @@ export function ProspectingPage({ onNavigate, onClientNavigate }: ProspectingPag
       </div>
 
       {activeTab === "ai_profile" ? (
-        <ProspectingAiStudio activeClientId={activeClientId} />
+        <ProspectingAiStudio
+          key={activeClientId ?? "no-tenant"}
+          activeClientId={activeClientId}
+        />
       ) : activeTab === "queue" ? (
         (() => {
           const queueData = queueListQuery.data;

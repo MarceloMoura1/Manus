@@ -1,0 +1,1 @@
+ALTER TABLE `megadesk_crm_prospecting_ai_profiles` ADD `user_identities_json` longtext;
