@@ -213,22 +213,63 @@ export async function loadB2bProspectingContext(
     queueRow = qRows?.[0];
   }
 
-  // Resolve o usuário responsável pela prospecção/conversa (isolado estritamente ao tenantId)
+  // Resolve centralizadamente QUEM enviou/prospectou/assumiu esta conversa (estritamente no tenantId):
+  // 1) Responsável humano atribuído à conversa (assigned_user_id)
+  // 2) Autor humano da última mensagem outbound enviada nesta conversa (sender_user_id em megadesk_domain_conversations_messages)
+  // 3) Usuário que enfileirou/enviou a prospecção B2B (user_id em megadesk_crm_prospecting_queue)
+  // 4) Operador registrado no evento created_outbound (operator_user_id em megadesk_conversation_events)
   const isHumanAssignee = (id: string | null | undefined): boolean => {
     const clean = String(id || "").trim();
-    return Boolean(clean && clean !== "bot_system" && clean !== "system" && clean !== "operator");
+    if (!clean) return false;
+    const lower = clean.toLowerCase();
+    return (
+      lower !== "bot_system" &&
+      lower !== "system" &&
+      lower !== "operator" &&
+      lower !== "bot" &&
+      lower !== "prospeccao_b2b"
+    );
   };
 
   let speakerUserId: string | null = isHumanAssignee(conv.assignedUserId)
     ? String(conv.assignedUserId).trim()
-    : isHumanAssignee(queueRow?.userId)
-      ? String(queueRow?.userId).trim()
-      : null;
+    : null;
   let speakerUserName: string | null = isHumanAssignee(conv.assignedUserId)
     ? String(conv.assignedUserName || "").trim() || null
     : null;
   let speakerUserEmail: string | null = null;
 
+  // 2) Último usuário humano que enviou mensagem outbound na conversa
+  if (!speakerUserId) {
+    try {
+      const [msgRows] = (await pool.execute(
+        `SELECT sender_user_id AS senderUserId, sender_name_snapshot AS senderNameSnapshot
+         FROM megadesk_domain_conversations_messages
+         WHERE client_id = ? AND conversation_id = ? AND direction = 'outbound'
+           AND sender_user_id IS NOT NULL AND TRIM(sender_user_id) <> ''
+         ORDER BY timestamp DESC
+         LIMIT 5`,
+        [tenantId, conversationId]
+      )) as [Array<{ senderUserId?: string | null; senderNameSnapshot?: string | null }>, unknown];
+      const humanMsg = (msgRows || []).find((m) => isHumanAssignee(m.senderUserId));
+      if (humanMsg?.senderUserId) {
+        speakerUserId = String(humanMsg.senderUserId).trim();
+        const snap = String(humanMsg.senderNameSnapshot || "").trim();
+        if (snap && snap.toLowerCase() !== "prospecção b2b" && snap.toLowerCase() !== "bot virtual") {
+          speakerUserName = snap;
+        }
+      }
+    } catch {
+      // Tabela/mock opcional em testes
+    }
+  }
+
+  // 3) Usuário que disparou a campanha na fila de prospecção B2B
+  if (!speakerUserId && isHumanAssignee(queueRow?.userId)) {
+    speakerUserId = String(queueRow?.userId).trim();
+  }
+
+  // 4) Operador que criou a conversa outbound
   if (!speakerUserId) {
     try {
       const [evRows] = (await pool.execute(
@@ -248,6 +289,7 @@ export async function loadB2bProspectingContext(
     }
   }
 
+  // Lookup canônico do usuário estritamente no mesmo client_id
   if (speakerUserId) {
     try {
       const [uRows] = (await pool.execute(
@@ -262,6 +304,11 @@ export async function loadB2bProspectingContext(
         if (matchedUser.userId) speakerUserId = String(matchedUser.userId).trim();
         if (matchedUser.name) speakerUserName = String(matchedUser.name).trim();
         if (matchedUser.email) speakerUserEmail = String(matchedUser.email).trim();
+      } else {
+        // Se o ID não pertence a nenhum usuário deste tenant, zera para não vazar identidade inválida
+        speakerUserId = null;
+        speakerUserName = null;
+        speakerUserEmail = null;
       }
     } catch {
       // Fallback seguro caso o mock não implemente lookup de usuários

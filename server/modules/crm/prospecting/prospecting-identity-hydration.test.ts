@@ -281,6 +281,162 @@ describe("Prospecção B2B — Identidade dinâmica por usuário, isolamento e h
     expect(source).toContain('data-testid="prospecting-ai-studio-loading"');
     expect(source).toContain("simulatedUserId");
     expect(source).toContain("Identidade ativa neste teste:");
+    expect(source).toContain("aiProfileQuery.data?.currentUserId");
+    expect(source).toContain("Assinando como");
+    expect(source).toContain("Identidade por Usuário da Equipe (quem enviou / prospectou / assumiu)");
+    expect(source).toContain("Padrão Geral da Empresa (fallback opcional — sem usuário vinculado)");
+    // A identidade por usuário deve aparecer antes do fallback geral da empresa no formulário
+    expect(
+      source.indexOf("Identidade por Usuário da Equipe (quem enviou / prospectou / assumiu)")
+    ).toBeLessThan(
+      source.indexOf("Padrão Geral da Empresa (fallback opcional — sem usuário vinculado)")
+    );
+  });
+
+  it("prioriza quem enviou a última mensagem outbound (sender_user_id) sobre user_id antigo da fila e rejeita user_id cross-tenant", async () => {
+    const buildFakePool = (opts: {
+      latestOutboundSenderId: string | null;
+      queueUserId: string | null;
+      validTenantUsers: Record<string, { userId: string; name: string; email: string }>;
+      attendantName?: string;
+    }) => ({
+      async execute(sql: string, params: unknown[] = []) {
+        if (sql.includes("FROM megadesk_domain_conversations c")) {
+          return [
+            [
+              {
+                origin: "prospeccao_b2b",
+                crmClientId: "lead-200",
+                phone: "5541999992222",
+                company: "Agência Beta",
+                customerName: "Agência Beta",
+                assignedUserId: "bot_system",
+                assignedUserName: "Prospecção B2B",
+              },
+            ],
+            [],
+          ];
+        }
+        if (sql.includes("FROM megadesk_crm_clients")) {
+          return [
+            [
+              {
+                crmClientId: "lead-200",
+                companyName: "Agência Beta",
+                city: "Curitiba",
+                state: "PR",
+                tags: "prospeccao:eventos",
+                origin: "prospeccao_b2b",
+              },
+            ],
+            [],
+          ];
+        }
+        if (sql.includes("FROM megadesk_domain_conversations_messages")) {
+          return [
+            opts.latestOutboundSenderId
+              ? [{ senderUserId: opts.latestOutboundSenderId, senderNameSnapshot: "Prospecção B2B" }]
+              : [],
+            [],
+          ];
+        }
+        if (sql.includes("FROM megadesk_crm_prospecting_queue")) {
+          return [
+            opts.queueUserId
+              ? [
+                  {
+                    leadId: "lead-200",
+                    companyName: "Agência Beta",
+                    messageText: "Boa tarde!",
+                    userId: opts.queueUserId,
+                  },
+                ]
+              : [],
+            [],
+          ];
+        }
+        if (sql.includes("FROM megadesk_conversation_events")) {
+          return [[], []];
+        }
+        if (sql.includes("FROM megadesk_domain_client_users")) {
+          const tenantId = String(params[0] || "");
+          const lookupKey = String(params[1] || "");
+          if (tenantId === "tenant-a" && opts.validTenantUsers[lookupKey]) {
+            return [[opts.validTenantUsers[lookupKey]], []];
+          }
+          return [[], []];
+        }
+        if (sql.includes("FROM megadesk_crm_prospecting_ai_profiles")) {
+          return [
+            [
+              {
+                companyPresentation: "Locação de estruturas",
+                outreachObjective: "Apresentar solução",
+                toneAndRules: "",
+                qualificationCriteria: "",
+                handoffMessage: "",
+                attendantName: opts.attendantName ?? "",
+                attendantRole: "Comercial",
+                userIdentitiesJson: JSON.stringify([
+                  { userId: "user-christyan", displayName: "Christyan", roleTitle: "Consultor" },
+                  { userId: "user-marcelo", displayName: "Marcelo", roleTitle: "Diretor" },
+                ]),
+              },
+            ],
+            [],
+          ];
+        }
+        return [[], []];
+      },
+    });
+
+    const tenantUsers = {
+      "user-christyan": { userId: "user-christyan", name: "Christyan Camargo", email: "c@a.com" },
+      "user-marcelo": { userId: "user-marcelo", name: "Marcelo Anderson", email: "m@a.com" },
+    };
+
+    // 1. Fila era de Christyan, mas Marcelo enviou a última mensagem outbound -> bot responde como Marcelo
+    const ctxMarcelo = await loadB2bProspectingContext(
+      "tenant-a",
+      "conv-200",
+      buildFakePool({
+        latestOutboundSenderId: "user-marcelo",
+        queueUserId: "user-christyan",
+        validTenantUsers: tenantUsers,
+      }) as any
+    );
+    expect(ctxMarcelo.speakerUserId).toBe("user-marcelo");
+    expect(ctxMarcelo.aiProfile?.attendantName).toBe("Marcelo");
+    expect(ctxMarcelo.aiProfile?.attendantRole).toBe("Diretor");
+
+    // 2. Conversa sem usuário humano vinculado e fallback vazio -> neutro (nunca pega Christyan ou Marcelo)
+    const ctxNeutral = await loadB2bProspectingContext(
+      "tenant-a",
+      "conv-201",
+      buildFakePool({
+        latestOutboundSenderId: null,
+        queueUserId: null,
+        validTenantUsers: tenantUsers,
+        attendantName: "",
+      }) as any
+    );
+    expect(ctxNeutral.speakerUserId).toBeNull();
+    expect(ctxNeutral.aiProfile?.attendantName).toBe("");
+
+    // 3. user_id cross-tenant (não pertence ao tenant-a) -> rejeitado e cai para fallback seguro
+    const ctxCrossTenant = await loadB2bProspectingContext(
+      "tenant-a",
+      "conv-202",
+      buildFakePool({
+        latestOutboundSenderId: "user-de-outro-tenant",
+        queueUserId: null,
+        validTenantUsers: tenantUsers,
+        attendantName: "",
+      }) as any
+    );
+    expect(ctxCrossTenant.speakerUserId).toBeNull();
+    expect(ctxCrossTenant.speakerUserName).toBeNull();
+    expect(ctxCrossTenant.aiProfile?.attendantName).toBe("");
   });
 
   it("nunca inventa nome próprio ('Matheus') quando fallback e usuário estão vazios, tanto no prompt quanto no guarda determinístico", () => {

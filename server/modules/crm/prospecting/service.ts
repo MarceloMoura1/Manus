@@ -1832,7 +1832,8 @@ async function listActiveTenantTeamMembers(
 }
 
 export async function getProspectingAiProfile(
-  clientId: string
+  clientId: string,
+  actor?: { userId?: string | null; email?: string | null } | null
 ): Promise<ProspectingAiProfileView> {
   const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
@@ -1871,10 +1872,23 @@ export async function getProspectingAiProfile(
     listActiveTenantTeamMembers(tenantId),
   ]);
 
+  const actorIdRaw = String(actor?.userId || "").trim();
+  const actorEmailRaw = String(actor?.email || "").trim().toLowerCase();
+  const matchedActor =
+    actorIdRaw || actorEmailRaw
+      ? teamMembers.find(
+          (m) =>
+            (actorIdRaw && m.userId === actorIdRaw) ||
+            (actorEmailRaw && m.email.toLowerCase() === actorEmailRaw)
+        )
+      : undefined;
+  const currentUserId = matchedActor?.userId ?? null;
+
   const row = rows?.[0];
   if (!row) {
     return {
       clientId: tenantId,
+      currentUserId,
       ...DEFAULT_PROSPECTING_AI_PROFILE,
       configured: false,
       updatedAt: null,
@@ -1891,6 +1905,7 @@ export async function getProspectingAiProfile(
   }));
   return {
     clientId: tenantId,
+    currentUserId,
     companyPresentation: String(row.companyPresentation || ""),
     outreachObjective: String(row.outreachObjective || ""),
     toneAndRules: String(row.toneAndRules || ""),
@@ -1934,7 +1949,8 @@ export async function getProspectingAiProfile(
 
 export async function saveProspectingAiProfile(
   clientId: string,
-  input: ProspectingAiProfileInput
+  input: ProspectingAiProfileInput,
+  actor?: { userId?: string | null; email?: string | null } | null
 ): Promise<ProspectingAiProfileView> {
   const tenantId = assertValidProspectingTenantId(clientId);
   const pool = getPool();
@@ -2024,7 +2040,7 @@ export async function saveProspectingAiProfile(
     ]
   );
 
-  return getProspectingAiProfile(tenantId);
+  return getProspectingAiProfile(tenantId, actor);
 }
 
 /**
@@ -2917,8 +2933,10 @@ export async function enqueueOutreachCampaign(
   });
 
   // Resolve nome/cargo dinâmicos do usuário que disparou a campanha para placeholders {consultor}/{cargo}
+  // e garante que user_id gravado na fila seja sempre o user_id canônico do tenant
   let speakerNameForTemplate = "";
   let speakerRoleForTemplate = "";
+  let effectiveQueueUserId = userId;
   try {
     const aiProf = await getProspectingAiProfile(clientId);
     const member = (aiProf.teamMembers ?? []).find(
@@ -2926,6 +2944,9 @@ export async function enqueueOutreachCampaign(
         m.userId === userId ||
         (m.email && m.email.toLowerCase() === String(userId || "").toLowerCase())
     );
+    if (member?.userId) {
+      effectiveQueueUserId = member.userId;
+    }
     const resolvedSpeaker = resolveDynamicB2bSpeakerIdentity({
       profile: {
         attendantName: aiProf.attendantName,
@@ -2963,7 +2984,7 @@ export async function enqueueOutreachCampaign(
       [
         `pq-${randomUUID()}`,
         clientId,
-        userId,
+        effectiveQueueUserId,
         lead.crmClientId,
         lead.companyName.slice(0, 255),
         lead.phone.slice(0, 32),

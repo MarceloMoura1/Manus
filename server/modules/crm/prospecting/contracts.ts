@@ -294,6 +294,7 @@ export const deletePortfolioPdfInputSchema = z.object({
 
 export interface ProspectingAiProfileView extends ProspectingAiProfileInput {
   clientId: string;
+  currentUserId?: string | null;
   configured: boolean;
   updatedAt: string | null;
   portfolioFiles: ProspectingPortfolioFileView[];

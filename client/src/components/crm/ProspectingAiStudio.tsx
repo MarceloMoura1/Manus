@@ -202,15 +202,9 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
   const utils = trpc.useUtils();
   const portfolioFileInputRef = useRef<HTMLInputElement | null>(null);
   const simEndRef = useRef<HTMLDivElement | null>(null);
+  const simUserTouchedRef = useRef<boolean>(false);
 
   const meQuery = trpc.auth.me.useQuery(undefined, { staleTime: 60_000, retry: false });
-  const currentUserId = useMemo(() => {
-    const me = meQuery.data as
-      | { userId?: string | null; user?: { id?: string | null; userId?: string | null; email?: string | null } | null }
-      | null
-      | undefined;
-    return String(me?.userId ?? me?.user?.userId ?? me?.user?.id ?? me?.user?.email ?? "").trim();
-  }, [meQuery.data]);
 
   const aiProfileQuery = trpc.crm.prospecting.getAiProfile.useQuery(undefined, {
     enabled: Boolean(activeClientId),
@@ -219,6 +213,18 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
     refetchOnMount: "always",
     retry: false,
   });
+
+  // Resolve o usuário autenticado a partir da sessão operacional (getAiProfile.currentUserId),
+  // com fallback para auth.me caso esteja preenchido.
+  const currentUserId = useMemo(() => {
+    const fromProfile = String(aiProfileQuery.data?.currentUserId ?? "").trim();
+    if (fromProfile) return fromProfile;
+    const me = meQuery.data as
+      | { userId?: string | null; user?: { id?: string | null; userId?: string | null; email?: string | null } | null }
+      | null
+      | undefined;
+    return String(me?.userId ?? me?.user?.userId ?? me?.user?.id ?? me?.user?.email ?? "").trim();
+  }, [aiProfileQuery.data?.currentUserId, meQuery.data]);
 
   // ─── Estado do formulário estruturado ─────────────────────────────────────
   const [hydratedSignature, setHydratedSignature] = useState<string | null>(null);
@@ -283,6 +289,7 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
     setInstagramOrSocial("");
     setCompanySummary("");
     setPortfolioTriggers(DEFAULT_TRIGGERS);
+    simUserTouchedRef.current = false;
     setSimUserId("");
     setSimTurns([]);
     setSimInput("");
@@ -331,17 +338,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
       // Reinicia o simulador ao hidratar perfil novo/diferente para nunca exibir conversa fantasma
       setSimTurns([]);
       setSimInput("");
-      const team = p.teamMembers ?? [];
-      if (team.length > 0 && !simUserId) {
-        const matchedMe = team.find(
-          (m) =>
-            m.userId === currentUserId ||
-            (m.email && m.email.toLowerCase() === currentUserId.toLowerCase())
-        );
-        if (matchedMe) {
-          setSimUserId(matchedMe.userId);
-        }
-      }
     }
   }, [
     aiProfileQuery.data,
@@ -349,9 +345,23 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
     activeClientId,
     hydratedSignature,
     dirty,
-    currentUserId,
-    simUserId,
   ]);
+
+  // Seleciona automaticamente o usuário logado no Simulador assim que a equipe hidratar,
+  // sem sobrescrever escolha manual posterior do operador (incluindo "Padrão Geral da Empresa").
+  useEffect(() => {
+    if (simUserTouchedRef.current) return;
+    const team = aiProfileQuery.data?.teamMembers ?? [];
+    if (team.length === 0 || !currentUserId) return;
+    const matchedMe = team.find(
+      (m) =>
+        m.userId === currentUserId ||
+        (m.email && m.email.toLowerCase() === currentUserId.toLowerCase())
+    );
+    if (matchedMe && simUserId !== matchedMe.userId) {
+      setSimUserId(matchedMe.userId);
+    }
+  }, [aiProfileQuery.data?.teamMembers, currentUserId, simUserId]);
 
   useEffect(() => {
     simEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -432,10 +442,17 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
     });
   };
 
+  const portfolioFiles = aiProfileQuery.data?.portfolioFiles ?? [];
+  const teamMembers = aiProfileQuery.data?.teamMembers ?? [];
+
   // Score de prontidão do playbook comercial (0 a 100%)
   const readiness = useMemo(() => {
+    const hasIdentityConfigured =
+      attendantName.trim().length >= 2 ||
+      teamMembers.some((m) => m.name.trim().length >= 2) ||
+      userIdentities.some((u) => (u.displayName || "").trim().length >= 2);
     const checks = [
-      { key: "consultor", label: "Nome do consultor", ok: attendantName.trim().length >= 2 },
+      { key: "consultor", label: "Identidade da equipe", ok: hasIdentityConfigured },
       {
         key: "pitch",
         label: "Pitch rápido",
@@ -455,7 +472,7 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
       {
         key: "portfolio",
         label: "Portfólio PDF",
-        ok: (aiProfileQuery.data?.portfolioFiles?.length ?? 0) > 0,
+        ok: portfolioFiles.length > 0,
       },
     ];
     const done = checks.filter((c) => c.ok).length;
@@ -465,6 +482,8 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
     };
   }, [
     attendantName,
+    teamMembers,
+    userIdentities,
     elevatorPitch,
     companyPresentation,
     productsAndServices,
@@ -472,7 +491,7 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
     companyPhone,
     companyEmail,
     companyWebsite,
-    aiProfileQuery.data?.portfolioFiles?.length,
+    portfolioFiles.length,
   ]);
 
   const saveMutation = trpc.crm.prospecting.saveAiProfile.useMutation({
@@ -617,9 +636,6 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
     }
   };
 
-  const portfolioFiles = aiProfileQuery.data?.portfolioFiles ?? [];
-  const teamMembers = aiProfileQuery.data?.teamMembers ?? [];
-
   const effectiveSimIdentity = useMemo(() => {
     const cleanDefaultName = attendantName.trim();
     const cleanDefaultRole = attendantRole.trim();
@@ -635,29 +651,29 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
           name: resolvedName,
           role: resolvedRole,
           originLabel: overrideName
-            ? "Identidade dinâmica (personalizada do usuário)"
+            ? "Usuário da equipe (nome personalizado)"
             : member?.name
-              ? "Identidade dinâmica (cadastro do usuário)"
-              : "Fallback padrão do playbook",
+              ? "Usuário da equipe (cadastro)"
+              : "Fallback geral da empresa",
         };
       }
       return {
         name: "",
         role: resolvedRole,
-        originLabel: "Equipe comercial (neutro — sem nome próprio)",
+        originLabel: "Equipe comercial da empresa (neutro — sem nome próprio)",
       };
     }
     if (cleanDefaultName) {
       return {
         name: cleanDefaultName,
         role: cleanDefaultRole,
-        originLabel: "Fallback padrão do playbook",
+        originLabel: "Fallback geral da empresa (sem usuário vinculado)",
       };
     }
     return {
       name: "",
       role: cleanDefaultRole,
-      originLabel: "Equipe comercial (neutro — sem nome próprio)",
+      originLabel: "Equipe comercial da empresa (neutro — sem nome próprio)",
     };
   }, [simUserId, teamMembers, userIdentities, attendantName, attendantRole]);
   const isWaitingInitialHydration =
@@ -798,51 +814,40 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className={labelCls}>Nome padrão de apresentação (fallback)</label>
-                <input
-                  type="text"
-                  value={attendantName}
-                  onChange={(e) => markDirty(setAttendantName)(e.target.value)}
-                  className={inputCls}
-                />
-                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Prioridade: 1) Usuário que prospectou/assumiu → 2) Nome padrão acima → 3) Equipe comercial da empresa (sem inventar nome).
-                </p>
-              </div>
-
-              <div>
-                <label className={labelCls}>Cargo / Função padrão</label>
-                <input
-                  type="text"
-                  value={attendantRole}
-                  onChange={(e) => markDirty(setAttendantRole)(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
               {teamMembers.length > 0 && (
                 <div className="sm:col-span-2 rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5 space-y-3">
                   <div>
                     <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                      Identidade Dinâmica por Usuário da Equipe
+                      Identidade por Usuário da Equipe (quem enviou / prospectou / assumiu)
                     </p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      O playbook continua único para toda a empresa, mas o bot responde usando o nome e o cargo do usuário que disparou a prospecção ou assumiu a conversa.
+                      O playbook é único para toda a empresa, mas cada conversa é assinada automaticamente com o nome e o cargo do usuário que disparou a prospecção ou enviou a última mensagem.
                     </p>
                   </div>
                   <div className="space-y-2">
                     {teamMembers.map((member) => {
                       const override = userIdentities.find((u) => u.userId === member.userId);
+                      const isCurrentUser =
+                        Boolean(currentUserId) &&
+                        (member.userId === currentUserId ||
+                          (member.email &&
+                            member.email.toLowerCase() === currentUserId.toLowerCase()));
                       return (
                         <div
                           key={member.userId}
                           className="grid gap-2 sm:grid-cols-[1.1fr_1fr_1fr] items-center rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/80 px-3 py-2"
                         >
                           <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                              {member.name}
-                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                {member.name}
+                              </p>
+                              {isCurrentUser && (
+                                <span className="shrink-0 rounded-full bg-indigo-100 dark:bg-indigo-900/60 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                  Você
+                                </span>
+                              )}
+                            </div>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               {member.email}
                             </p>
@@ -881,6 +886,38 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   </div>
                 </div>
               )}
+
+              <div className="sm:col-span-2 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 space-y-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Padrão Geral da Empresa (fallback opcional — sem usuário vinculado)
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Usado somente quando uma conversa não tiver nenhum usuário da equipe vinculado. Deixe em branco para responder de forma neutra pela equipe comercial da empresa, sem inventar nomes.
+                  </p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelCls}>Nome geral da empresa (opcional)</label>
+                    <input
+                      type="text"
+                      value={attendantName}
+                      onChange={(e) => markDirty(setAttendantName)(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelCls}>Cargo / Função padrão (opcional)</label>
+                    <input
+                      type="text"
+                      value={attendantRole}
+                      onChange={(e) => markDirty(setAttendantRole)(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+              </div>
 
               <div className="sm:col-span-2">
                 <label className={labelCls}>
@@ -1307,22 +1344,31 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3">
             <div>
               <label className="block text-[10px] font-semibold uppercase text-slate-500 dark:text-slate-400">
-                Simular como
+                Assinando como
               </label>
               <select
                 value={simUserId}
                 onChange={(e) => {
+                  simUserTouchedRef.current = true;
                   setSimUserId(e.target.value);
                   setSimTurns([]);
                 }}
                 className="mt-0.5 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs text-slate-800 dark:text-slate-100"
               >
-                <option value="">Padrão do Playbook</option>
-                {teamMembers.map((member) => (
-                  <option key={member.userId} value={member.userId}>
-                    {member.name}
-                  </option>
-                ))}
+                {teamMembers.map((member) => {
+                  const isMe =
+                    Boolean(currentUserId) &&
+                    (member.userId === currentUserId ||
+                      (member.email &&
+                        member.email.toLowerCase() === currentUserId.toLowerCase()));
+                  return (
+                    <option key={member.userId} value={member.userId}>
+                      {member.name}
+                      {isMe ? " (Você)" : ""}
+                    </option>
+                  );
+                })}
+                <option value="">Padrão Geral da Empresa (sem usuário)</option>
               </select>
             </div>
             <div>

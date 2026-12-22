@@ -167,14 +167,20 @@ export const prospectingRouter = router({
 
   getAiProfile: megadeskProcedure.query(async ({ ctx }) => {
     const tenantId = requireCrmLeadAccess(ctx);
-    return service.getProspectingAiProfile(tenantId);
+    return service.getProspectingAiProfile(tenantId, {
+      userId: ctx.operationalUserId || null,
+      email: ctx.userEmail || null,
+    });
   }),
 
   saveAiProfile: megadeskProcedure
     .input(prospectingAiProfileSchema)
     .mutation(async ({ input, ctx }) => {
       const tenantId = requireCrmLeadAccess(ctx);
-      return service.saveProspectingAiProfile(tenantId, input);
+      return service.saveProspectingAiProfile(tenantId, input, {
+        userId: ctx.operationalUserId || null,
+        email: ctx.userEmail || null,
+      });
     }),
 
   uploadPortfolioPdf: megadeskProcedure
