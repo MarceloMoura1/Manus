@@ -87,10 +87,9 @@ export function buildTicketStatusCounts(rows: TicketStatusCountRow[]): TicketSta
   for (const row of rows) {
     const value = Number(row.count) || 0;
 
-    // "Total" means every active status in the already-scoped aggregate. Keep this
-    // independent from the three currently displayed active-status cards so a future
-    // active domain status is not silently omitted.
-    if (row.status !== 'closed') counts.total += value;
+    // "Total" representa todos os tickets do escopo/modo filtrado (incluindo fechados/entregues),
+    // evitando que o card Total fique zerado enquanto Fechados/Entregue exibem registros.
+    counts.total += value;
 
     if (row.status === 'open' || row.status === 'in_progress' || row.status === 'waiting' || row.status === 'closed') {
       counts[row.status] = value;
@@ -142,8 +141,7 @@ function validateStatus(status: string): asserts status is typeof VALID_STATUSES
 
 /** Resolves the canonical list/count filter selected by a status card. */
 export function ticketStatusCondition(status?: string) {
-  if (!status) return null;
-  if (status === 'total') return ne(megadeskDomainChamados.status, 'closed');
+  if (!status || status === 'total') return null;
 
   validateStatus(status);
   return eq(megadeskDomainChamados.status, status);

@@ -255,7 +255,18 @@ export function isRestaurantMotoboySession(session: MegaDeskSession | null | und
   );
 }
 
-export type RouteId = "home" | "active-attendance" | "conversations" | "tickets" | "tracking" | "motoboy-deliveries" | "motoboy-earnings" | "erp-summary" | "erp-clients" | "erp-products" | "erp-services" | "erp-stock" | "erp-suppliers" | "erp-purchases" | "erp-sales" | "erp-finance" | "erp-fiscal" | "erp-reports" | "crm-summary" | "crm-pipeline" | "crm-leads" | "crm-prospecting" | "crm-clients" | "crm-activities" | "crm-proposals" | "crm-automations" | "crm-reports" | "settings" | "bot-config" | "ai-assistant" | "ai-token-usage" | "notifications" | "whatsapp-config" | "admin-settings";
+export type RouteId = "home" | "active-attendance" | "conversations" | "tickets" | "tickets-restaurant" | "tracking" | "motoboy-deliveries" | "motoboy-earnings" | "erp-summary" | "erp-clients" | "erp-products" | "erp-services" | "erp-stock" | "erp-suppliers" | "erp-purchases" | "erp-sales" | "erp-finance" | "erp-fiscal" | "erp-reports" | "crm-summary" | "crm-pipeline" | "crm-leads" | "crm-prospecting" | "crm-clients" | "crm-activities" | "crm-proposals" | "crm-automations" | "crm-reports" | "settings" | "bot-config" | "ai-assistant" | "ai-token-usage" | "notifications" | "whatsapp-config" | "admin-settings";
+
+export function getTicketsSidebarItems(enabledModules: unknown): Array<{ id: "tickets" | "tickets-restaurant"; label: "Tickets"; path: "/tickets" | "/tickets-restaurante"; ticketMode: TicketMode }> {
+  const items: Array<{ id: "tickets" | "tickets-restaurant"; label: "Tickets"; path: "/tickets" | "/tickets-restaurante"; ticketMode: TicketMode }> = [];
+  if (isModuleEnabled(enabledModules, "chamados")) {
+    items.push({ id: "tickets", label: "Tickets", path: "/tickets", ticketMode: "standard" });
+  }
+  if (isModuleEnabled(enabledModules, "chamados_restaurante")) {
+    items.push({ id: "tickets-restaurant", label: "Tickets", path: "/tickets-restaurante", ticketMode: "restaurant" });
+  }
+  return items;
+}
 
 export function getShellWorkspaceLayout(active: RouteId) {
   if (active === "conversations") {
@@ -284,7 +295,7 @@ export function getShellWorkspaceLayout(active: RouteId) {
 
   // Chamados owns its mobile menu trigger so the shared topbar is not mounted.
   // This removes its 56px structural height on every desktop viewport.
-  if (active === "tickets") {
+  if (active === "tickets" || active === "tickets-restaurant") {
     return {
       moduleTopbar: "none" as const,
       mainContentClassName: "overflow-auto p-4 sm:px-8 sm:pb-8 sm:pt-6",
@@ -306,7 +317,7 @@ type ShellTopbarBoundaryProps = {
 };
 
 export function ShellTopbarBoundary({ active, mode, children }: ShellTopbarBoundaryProps) {
-  if (active === "tickets" || mode === "none") return null;
+  if (active === "tickets" || active === "tickets-restaurant" || mode === "none") return null;
 
   return (
     <div className={`w-full ${mode === "mobile-only" ? "lg:hidden" : ""} ${active === "home" ? "hidden" : ""}`} data-testid="module-topbar-shell">
@@ -3629,7 +3640,38 @@ type TicketActivity = {
 
 // Tipo Ticket já definido acima
 
-export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: { onOpenMobileMenu?: () => void; nicheProfile?: string; enabledModules?: unknown }) {
+const DEFAULT_RESTAURANT_STAGES = [
+  { name: "Novo Pedido", color: "#3b82f6" },
+  { name: "Em Preparo", color: "#f59e0b" },
+  { name: "Pronto p/ Motoboy", color: "#8b5cf6" },
+  { name: "Em Rota com Motoboy", color: "#0ea5e9" },
+  { name: "Entregue", color: "#10b981" },
+] as const;
+
+const RESTAURANT_STAGE_NAME_SET = new Set(
+  DEFAULT_RESTAURANT_STAGES.map((stage) => stage.name.toLowerCase()),
+);
+
+const STANDARD_STATUS_NAME_SET = new Set([
+  "aberto",
+  "abertos",
+  "em progresso",
+  "aguardando",
+  "fechado",
+  "fechados",
+]);
+
+export function TicketsPage({
+  onOpenMobileMenu,
+  nicheProfile,
+  enabledModules,
+  ticketMode,
+}: {
+  onOpenMobileMenu?: () => void;
+  nicheProfile?: string;
+  enabledModules?: unknown;
+  ticketMode?: TicketMode;
+}) {
   // Sessão MegaDesk para obter clientId
   const sessionData = React.useMemo(() => {
     try { return JSON.parse(localStorage.getItem(MEGADESK_SESSION_KEY) || 'null'); } catch { return null; }
@@ -3637,24 +3679,12 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
   const clientId: string = sessionData?.clientId ?? '';
   const resolvedNiche = nicheProfile ?? sessionData?.nicheProfile ?? 'personalizado';
   const resolvedModules = enabledModules ?? sessionData?.enabledModules;
-  const canUseRestaurantTickets = hasRestaurantTicketsFeature(resolvedNiche, resolvedModules);
-  const canUseStandardTickets = resolvedModules == null
-    ? !canUseRestaurantTickets
-    : isModuleEnabled(resolvedModules, 'chamados');
-  const [activeTicketMode, setActiveTicketMode] = React.useState<TicketMode>(() =>
-    canUseRestaurantTickets && !canUseStandardTickets ? 'restaurant' : 'standard'
-  );
-  React.useEffect(() => {
-    if (canUseRestaurantTickets && !canUseStandardTickets && activeTicketMode !== 'restaurant') {
-      setActiveTicketMode('restaurant');
-      setSelectedFilter('total');
-      setCurrentPage(1);
-    } else if (canUseStandardTickets && !canUseRestaurantTickets && activeTicketMode !== 'standard') {
-      setActiveTicketMode('standard');
-      setSelectedFilter('total');
-      setCurrentPage(1);
-    }
-  }, [canUseRestaurantTickets, canUseStandardTickets, activeTicketMode]);
+  const activeTicketMode: TicketMode = ticketMode
+    ? ticketMode
+    : hasRestaurantTicketsFeature(resolvedNiche, resolvedModules) &&
+        !(resolvedModules != null && isModuleEnabled(resolvedModules, 'chamados'))
+      ? 'restaurant'
+      : 'standard';
   const isRestaurantNiche = activeTicketMode === 'restaurant';
   const isAdminUser = sessionData?.role === 'admin' || sessionData?.userRole === 'admin';
   const [searchTerm, setSearchTerm] = React.useState('');
@@ -4350,11 +4380,30 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
   };
   const stageCountMap: Record<string, number> = statusCounts.byStageLabel || {};
 
+  const restaurantStageList = React.useMemo(() => {
+    const customRestaurantStatuses = customStatuses.filter(
+      (cs) => !STANDARD_STATUS_NAME_SET.has(String(cs.name || '').trim().toLowerCase()),
+    );
+    const merged: Array<{ name: string; color: string }> = DEFAULT_RESTAURANT_STAGES.map((stage) => {
+      const matched = customRestaurantStatuses.find(
+        (cs) => String(cs.name || '').trim().toLowerCase() === stage.name.toLowerCase(),
+      );
+      return { name: matched?.name || stage.name, color: matched?.color || stage.color };
+    });
+    for (const cs of customRestaurantStatuses) {
+      const lower = String(cs.name || '').trim().toLowerCase();
+      if (lower && !RESTAURANT_STAGE_NAME_SET.has(lower)) {
+        merged.push({ name: cs.name, color: cs.color });
+      }
+    }
+    return merged;
+  }, [customStatuses]);
+
   const statusCards: Array<{ id: string; label: string; value: number; gradient: string; bgGradient: string; icon: any; iconColor: string; customColor?: string }> =
-    isRestaurantNiche && customStatuses.length > 0
+    isRestaurantNiche
       ? [
-          { id: 'total', label: 'Total Ativos', value: statusCounts.total, gradient: 'from-slate-600 to-slate-900', bgGradient: 'from-slate-50 to-slate-100', icon: Ticket, iconColor: 'text-slate-700' },
-          ...customStatuses.map((cs) => ({
+          { id: 'total', label: 'Total', value: statusCounts.total, gradient: 'from-slate-600 to-slate-900', bgGradient: 'from-slate-50 to-slate-100', icon: Ticket, iconColor: 'text-slate-700' },
+          ...restaurantStageList.map((cs) => ({
             id: `stage:${cs.name}`,
             label: cs.name,
             value: Number(stageCountMap[cs.name] ?? 0),
@@ -4371,16 +4420,6 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
           { id: 'in_progress', label: 'Em Progresso', value: statusCounts.in_progress, gradient: 'from-amber-400 to-amber-600', bgGradient: 'from-amber-50 to-amber-100', icon: Clock, iconColor: 'text-amber-600' },
           { id: 'waiting', label: 'Aguardando', value: statusCounts.waiting, gradient: 'from-orange-400 to-orange-600', bgGradient: 'from-orange-50 to-orange-100', icon: Hourglass, iconColor: 'text-orange-600' },
           { id: 'closed', label: 'Fechados', value: statusCounts.closed, gradient: 'from-emerald-400 to-emerald-600', bgGradient: 'from-emerald-50 to-emerald-100', icon: CheckCircle2, iconColor: 'text-emerald-600' },
-          ...customStatuses.map((cs) => ({
-            id: `stage:${cs.name}`,
-            label: cs.name,
-            value: Number(stageCountMap[cs.name] ?? 0),
-            gradient: 'from-slate-400 to-slate-600',
-            bgGradient: 'from-slate-50 to-slate-100',
-            icon: Tag,
-            iconColor: 'text-slate-600',
-            customColor: cs.color,
-          })),
         ];
 
   const resolveTicketDisplayStatus = (ticket: any): { label: string; color?: string } => {
@@ -6499,6 +6538,8 @@ export function AuthenticatedShell({
     if (window.location.pathname === "/crm/atividades") return "crm-activities";
     if (window.location.pathname === "/crm/propostas" || (window.location.pathname === "/crm" && new URLSearchParams(window.location.search).get("tab") === "proposals")) return "crm-proposals";
     if (window.location.pathname === "/crm/automacoes") return "crm-automations";
+    if (window.location.pathname === "/tickets-restaurante") return "tickets-restaurant";
+    if (window.location.pathname === "/tickets") return "tickets";
     if (window.location.pathname === "/crm/relatorios") return "crm-reports";
     if (window.location.pathname === "/crm") return "crm-summary";
     const stored = localStorage.getItem(MEGADESK_ACTIVE_PAGE_KEY);
@@ -6575,7 +6616,11 @@ export function AuthenticatedShell({
                                       ? "/crm/relatorios"
                                       : targetRoute === "crm-summary"
                                         ? "/crm"
-                                        : "/";
+                                        : targetRoute === "tickets"
+                                          ? "/tickets"
+                                          : targetRoute === "tickets-restaurant"
+                                            ? "/tickets-restaurante"
+                                            : "/";
     window.history[options?.replace ? "replaceState" : "pushState"](null, "", path);
     setActiveCrmClientId(targetRoute === "crm-clients" ? options?.crmClientId ?? null : null);
     setActiveSalePublicId(targetRoute === "erp-sales" || targetRoute === "crm-proposals" ? options?.salePublicId ?? null : null);
@@ -6643,7 +6688,7 @@ export function AuthenticatedShell({
       setActiveCrmClientId(path === "/erp/clientes" || path === "/crm/clientes" ? new URLSearchParams(window.location.search).get("crmClientId") : null);
       const salesRoute = readSalesRoute(path);
       setActiveSalePublicId(salesRoute.matches ? salesRoute.salePublicId : null);
-      setActive(path === "/erp/clientes" ? "erp-clients" : path === "/erp/produtos" ? "erp-products" : path === "/erp/servicos" ? "erp-services" : path === "/erp/estoque" ? "erp-stock" : path === "/erp/fornecedores" ? "erp-suppliers" : path === "/erp/compras" ? "erp-purchases" : salesRoute.matches ? "erp-sales" : path === "/erp/financeiro" ? "erp-finance" : path === "/erp/fiscal" ? "erp-fiscal" : path === "/erp/relatorios" ? "erp-reports" : path === "/erp" ? "erp-summary" : path === "/crm/clientes" ? "crm-clients" : path === "/crm/funil" ? "crm-pipeline" : path === "/crm/leads" ? "crm-leads" : path === "/crm/prospeccao" ? "crm-prospecting" : path === "/crm/atividades" ? "crm-activities" : path === "/crm/propostas" ? "crm-proposals" : path === "/crm/automacoes" ? "crm-automations" : path === "/crm/relatorios" ? "crm-reports" : path === "/crm" ? "crm-summary" : event.state?.megadeskRoute === "conversations" ? "conversations" : "home");
+      setActive(path === "/tickets-restaurante" ? "tickets-restaurant" : path === "/tickets" ? "tickets" : path === "/erp/clientes" ? "erp-clients" : path === "/erp/produtos" ? "erp-products" : path === "/erp/servicos" ? "erp-services" : path === "/erp/estoque" ? "erp-stock" : path === "/erp/fornecedores" ? "erp-suppliers" : path === "/erp/compras" ? "erp-purchases" : salesRoute.matches ? "erp-sales" : path === "/erp/financeiro" ? "erp-finance" : path === "/erp/fiscal" ? "erp-fiscal" : path === "/erp/relatorios" ? "erp-reports" : path === "/erp" ? "erp-summary" : path === "/crm/clientes" ? "crm-clients" : path === "/crm/funil" ? "crm-pipeline" : path === "/crm/leads" ? "crm-leads" : path === "/crm/prospeccao" ? "crm-prospecting" : path === "/crm/atividades" ? "crm-activities" : path === "/crm/propostas" ? "crm-proposals" : path === "/crm/automacoes" ? "crm-automations" : path === "/crm/relatorios" ? "crm-reports" : path === "/crm" ? "crm-summary" : event.state?.megadeskRoute === "conversations" ? "conversations" : "home");
       window.setTimeout(() => mainContentRef.current?.focus(), 0);
     };
     window.addEventListener("popstate", restoreFromHistory);
@@ -6723,8 +6768,19 @@ export function AuthenticatedShell({
       return;
     }
 
-    if (active === "tickets" && !hasAnyTicketsEnabled(enabledModules)) {
-      navigateToRoute("home", { replace: true });
+    if (active === "tickets" && !isModuleEnabled(enabledModules, "chamados")) {
+      navigateToRoute(
+        isModuleEnabled(enabledModules, "chamados_restaurante") ? "tickets-restaurant" : "home",
+        { replace: true },
+      );
+      return;
+    }
+
+    if (active === "tickets-restaurant" && !isModuleEnabled(enabledModules, "chamados_restaurante")) {
+      navigateToRoute(
+        isModuleEnabled(enabledModules, "chamados") ? "tickets" : "home",
+        { replace: true },
+      );
       return;
     }
 
@@ -6788,6 +6844,7 @@ export function AuthenticatedShell({
     { id: "home" as RouteId, label: "Home", icon: HomeIcon },
     { id: "conversations" as RouteId, label: "Atendimento", icon: MessageCircle },
     { id: "tickets" as RouteId, label: "Tickets", icon: ClipboardList },
+    { id: "tickets-restaurant" as RouteId, label: "Tickets", icon: ClipboardList },
     { id: "tracking" as RouteId, label: "Rastreamento", icon: MapPin },
     { id: "crm-summary" as RouteId, label: "CRM", icon: Users },
     { id: "erp-summary" as RouteId, label: "ERP", icon: PackageSearch },
@@ -6818,7 +6875,10 @@ export function AuthenticatedShell({
       return isModuleEnabled(enabledModules, "atendimento");
     }
     if (item.id === "tickets") {
-      return hasAnyTicketsEnabled(enabledModules);
+      return isModuleEnabled(enabledModules, "chamados");
+    }
+    if (item.id === "tickets-restaurant") {
+      return isModuleEnabled(enabledModules, "chamados_restaurante");
     }
     if (item.id === "tracking") {
       return isModuleEnabled(enabledModules, "delivery") || isModuleEnabled(enabledModules, "rastreamento");
@@ -7135,7 +7195,8 @@ export function AuthenticatedShell({
                 setAttendanceIntent(current => consumeAttendanceLaunchIntent(current, launch));
               }}
             />}
-            {active === "tickets" && <TicketsPage nicheProfile={session.nicheProfile} enabledModules={enabledModules} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
+            {active === "tickets" && <TicketsPage key="tickets-standard" ticketMode="standard" nicheProfile={session.nicheProfile} enabledModules={enabledModules} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
+            {active === "tickets-restaurant" && <TicketsPage key="tickets-restaurant" ticketMode="restaurant" nicheProfile={session.nicheProfile} enabledModules={enabledModules} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
             {active === "tracking" && (hasDeliveryFeature(session.nicheProfile, enabledModules) ? <RestaurantTrackingWorkspace /> : <TrackingPage />)}
             {active.startsWith("crm-") && <CRMWorkspace section={crmSection} onNavigate={navigateToCrmSection} canAccessClients={canAccessCrmClients(session)} initialCrmClientId={activeCrmClientId ?? undefined} initialSalePublicId={activeSalePublicId ?? undefined} onClientNavigate={handleClientNavigate} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onNavigateToSale={salePublicId => navigateToRoute("crm-proposals", { salePublicId })} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} canPermanentlyDeleteClients={session.userRole === "admin"} enabledModules={enabledModules} />}
             {active.startsWith("erp-") && <ERPWorkspace section={erpSection} onNavigate={navigateToErpSection} canAccessClients={canAccessClients} canAccessSales={canAccessSales} canAccessFinance={canAccessFinance} canAccessFiscal={canAccessFiscal} canAccessReports={canAccessReports} canPermanentlyDeleteClients={session.userRole === "admin"} initialCrmClientId={activeCrmClientId ?? undefined} initialSalePublicId={activeSalePublicId ?? undefined} onClientNavigate={handleClientNavigate} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onNavigateToSale={salePublicId => navigateToRoute("erp-sales", { salePublicId })} onNavigateToProposals={() => navigateToRoute("crm-proposals")} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} enabledModules={enabledModules} />}
@@ -7266,7 +7327,15 @@ export function AuthenticatedShell({
             ]
           : [
               { id: "conversations" as RouteId, testId: "bottom-nav-conversations", label: "Atendimento", icon: MessageCircle, match: (r: string) => r === "conversations" || r === "active-attendance" },
-              { id: "tickets" as RouteId, testId: "bottom-nav-tickets", label: "Tickets", icon: ClipboardList, match: (r: string) => r === "tickets" },
+              {
+                id: (!isModuleEnabled(enabledModules, "chamados") && isModuleEnabled(enabledModules, "chamados_restaurante")
+                  ? "tickets-restaurant"
+                  : "tickets") as RouteId,
+                testId: "bottom-nav-tickets",
+                label: "Tickets",
+                icon: ClipboardList,
+                match: (r: string) => r === "tickets" || r === "tickets-restaurant",
+              },
               { id: "crm-summary" as RouteId, testId: "bottom-nav-crm-summary", label: "CRM", icon: Users, match: (r: string) => r.startsWith("crm-") },
               { id: "erp-summary" as RouteId, testId: "bottom-nav-erp-summary", label: "ERP", icon: PackageSearch, match: (r: string) => r.startsWith("erp-") },
               { id: "ai-assistant" as RouteId, testId: "bottom-nav-ai-assistant", label: "IA Copilot", icon: Sparkles, match: (r: string) => r === "ai-assistant" },

@@ -6,7 +6,8 @@ import { ThemeProvider } from "@/contexts/ThemeContext";
 
 const ticketState = vi.hoisted(() => ({
   tickets: [] as Array<Record<string, unknown>>,
-  statusCounts: { total: 0, open: 0, in_progress: 0, waiting: 0, closed: 0 },
+  statusCounts: { total: 0, open: 0, in_progress: 0, waiting: 0, closed: 0, byStageLabel: {} as Record<string, number> },
+  customStatuses: [] as Array<{ statusId: string; name: string; color: string; order: number }>,
 }));
 
 vi.mock("./RestaurantTrackingWorkspace", () => ({
@@ -53,13 +54,13 @@ vi.mock("@/lib/trpc", () => {
         searchCustomerByCompany: { fetch: async () => [] },
       },
       megadeskSettings: {
-        listTicketStatuses: { useQuery: () => query([]) },
+        listTicketStatuses: { useQuery: () => query(ticketState.customStatuses) },
       },
     },
   };
 });
 
-import { filterTicketsByScope, getTicketAssignees, nextTicketSort, TicketsPage } from "./Home";
+import { filterTicketsByScope, getTicketAssignees, getTicketsSidebarItems, nextTicketSort, TicketsPage } from "./Home";
 
 function createStorage() {
   const values = new Map<string, string>();
@@ -90,7 +91,8 @@ beforeEach(() => {
     },
   });
   ticketState.tickets = [];
-  ticketState.statusCounts = { total: 0, open: 0, in_progress: 0, waiting: 0, closed: 0 };
+  ticketState.statusCounts = { total: 0, open: 0, in_progress: 0, waiting: 0, closed: 0, byStageLabel: {} };
+  ticketState.customStatuses = [];
 });
 
 describe("Chamados visual workspace", () => {
@@ -228,14 +230,81 @@ describe("Chamados visual workspace", () => {
     expect(markup).not.toContain('data-testid="module-topbar-shell"');
   });
 
-  it("keeps the MegaDesk user-facing navigation label strictly as Tickets while supporting chamados_restaurante", () => {
+  it("keeps the MegaDesk user-facing navigation label strictly as Tickets and duplicates routes cleanly when both modes are enabled", () => {
     const source = readFileSync(new URL("./Home.tsx", import.meta.url), "utf8");
 
     expect(source).toContain('{ id: "tickets" as RouteId, label: "Tickets", icon: ClipboardList }');
-    expect(source).toContain('{ id: "tickets" as RouteId, testId: "bottom-nav-tickets", label: "Tickets", icon: ClipboardList');
-    expect(source).toContain("hasAnyTicketsEnabled(enabledModules)");
-    expect(source).toContain("hasRestaurantTicketsFeature(resolvedNiche, resolvedModules)");
+    expect(source).toContain('{ id: "tickets-restaurant" as RouteId, label: "Tickets", icon: ClipboardList }');
     expect(source).not.toContain('label: "Tickets - Restaurante"');
+
+    // Apenas chamados -> 1 item "Tickets" (/tickets, standard)
+    expect(getTicketsSidebarItems(["atendimento", "chamados"])).toEqual([
+      { id: "tickets", label: "Tickets", path: "/tickets", ticketMode: "standard" },
+    ]);
+
+    // Apenas chamados_restaurante -> 1 item "Tickets" (/tickets-restaurante, restaurant)
+    expect(getTicketsSidebarItems(["atendimento", "chamados_restaurante"])).toEqual([
+      { id: "tickets-restaurant", label: "Tickets", path: "/tickets-restaurante", ticketMode: "restaurant" },
+    ]);
+
+    // Ambos habilitados -> 2 itens distintos com label "Tickets" apontando para rotas/modos independentes
+    expect(getTicketsSidebarItems(["atendimento", "chamados", "chamados_restaurante"])).toEqual([
+      { id: "tickets", label: "Tickets", path: "/tickets", ticketMode: "standard" },
+      { id: "tickets-restaurant", label: "Tickets", path: "/tickets-restaurante", ticketMode: "restaurant" },
+    ]);
+  });
+
+  it("isolates standard and restaurant status cards completely without mixing all 10 cards", () => {
+    ticketState.customStatuses = [
+      { statusId: "st-1", name: "Novo Pedido", color: "#3b82f6", order: 1 },
+      { statusId: "st-2", name: "Em Preparo", color: "#f59e0b", order: 2 },
+      { statusId: "st-3", name: "Pronto p/ Motoboy", color: "#8b5cf6", order: 3 },
+      { statusId: "st-4", name: "Em Rota com Motoboy", color: "#0ea5e9", order: 4 },
+      { statusId: "st-5", name: "Entregue", color: "#10b981", order: 5 },
+    ];
+    ticketState.statusCounts = {
+      total: 2,
+      open: 0,
+      in_progress: 0,
+      waiting: 0,
+      closed: 2,
+      byStageLabel: { Entregue: 2 },
+    };
+
+    localStorage.setItem("megadesk_theme", "light");
+    const standardMarkup = renderToStaticMarkup(
+      React.createElement(
+        ThemeProvider,
+        { defaultTheme: "light" },
+        React.createElement(TicketsPage, { ticketMode: "standard", enabledModules: ["atendimento", "chamados", "chamados_restaurante"] }),
+      ),
+    );
+    expect(standardMarkup).toContain("Total");
+    expect(standardMarkup).toContain("Abertos");
+    expect(standardMarkup).toContain("Fechados");
+    expect(standardMarkup).not.toContain("Novo Pedido");
+    expect(standardMarkup).not.toContain("Em Preparo");
+    expect(standardMarkup).not.toContain("Pronto p/ Motoboy");
+    expect(standardMarkup).not.toContain("Em Rota com Motoboy");
+    expect(standardMarkup).not.toContain("Entregue");
+
+    const restaurantMarkup = renderToStaticMarkup(
+      React.createElement(
+        ThemeProvider,
+        { defaultTheme: "light" },
+        React.createElement(TicketsPage, { ticketMode: "restaurant", enabledModules: ["atendimento", "chamados", "chamados_restaurante"] }),
+      ),
+    );
+    expect(restaurantMarkup).toContain("Total");
+    expect(restaurantMarkup).toContain("Novo Pedido");
+    expect(restaurantMarkup).toContain("Em Preparo");
+    expect(restaurantMarkup).toContain("Pronto p/ Motoboy");
+    expect(restaurantMarkup).toContain("Em Rota com Motoboy");
+    expect(restaurantMarkup).toContain("Entregue");
+    expect(restaurantMarkup).not.toContain(">Abertos</p>");
+    expect(restaurantMarkup).not.toContain(">Em Progresso</p>");
+    expect(restaurantMarkup).not.toContain(">Aguardando</p>");
+    expect(restaurantMarkup).not.toContain(">Fechados</p>");
   });
 
 });
