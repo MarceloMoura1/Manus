@@ -505,7 +505,7 @@ export function resolveUserPermissions(
         }
         if (isTenantModuleKey(perm)) {
           if (perm === "atendimento") return normalizedModules.includes("conversations") || normalizedModules.includes("active-attendance");
-          if (perm === "chamados") return normalizedModules.includes("tickets");
+          if (perm === "chamados" || perm === "chamados_restaurante") return normalizedModules.includes("tickets");
           if (perm === "assistente_ia") return normalizedModules.includes("ai-assistant");
           if (perm === "rastreamento" || perm === "delivery") return normalizedModules.includes("tracking");
           if (perm.startsWith("crm.")) return normalizedModules.includes("crm");

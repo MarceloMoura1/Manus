@@ -197,6 +197,7 @@ export const chamadosRouter = router({
       z.object({
         status: z.enum(["total", "open", "in_progress", "waiting", "closed"]).optional(),
         stageLabel: z.string().trim().max(80).optional(),
+        ticketMode: z.enum(["standard", "restaurant", "all"]).optional(),
         limit: z.number().int().min(1).max(100).default(10),
         offset: z.number().int().min(0).default(0),
         scope: z.enum(['all', 'mine']).default('all'),
@@ -231,6 +232,7 @@ export const chamadosRouter = router({
             scope: input.scope as TicketScope,
             operationalUserId: ctx.operationalUserId ?? '',
             search: input.search,
+            ticketMode: input.ticketMode,
             sortBy: input.sortBy as TicketSortKey,
             sortDirection: input.sortDirection as TicketSortDirection,
           }),
@@ -238,6 +240,7 @@ export const chamadosRouter = router({
             scope: input.scope as TicketScope,
             operationalUserId: ctx.operationalUserId ?? '',
             search: input.search,
+            ticketMode: input.ticketMode,
           }),
         ]);
 
@@ -356,6 +359,7 @@ export const chamadosRouter = router({
         title: StringFieldSchema,
         observations: ObservationsSchema.optional().default(""),
         priority: PrioritySchema.default("media"),
+        ticketMode: z.enum(["standard", "restaurant"]).optional(),
         assignedToUserId: z.string().max(80).optional(),
         delivery: z
           .object({
@@ -423,6 +427,10 @@ export const chamadosRouter = router({
           });
         }
 
+        const effectiveTicketMode = input.delivery
+          ? "restaurant"
+          : (input.ticketMode ?? "standard");
+
         const chamado = await createChamadoWithActivity({
           clientId,
           customerId: customer.crmClientId,
@@ -431,6 +439,7 @@ export const chamadosRouter = router({
           title: input.title,
           observations: input.observations,
           priority: input.priority,
+          ticketMode: effectiveTicketMode,
           assignedTo: creator.userName,
           assignedToUserId: creator.userId,
           customerPhone: customer.phone ?? null,
@@ -905,7 +914,14 @@ export const chamadosRouter = router({
    * Obter contadores de chamados por status
    */
   getStatusCounts: megadeskProcedure
-    .input(z.object({ scope: z.enum(['all', 'mine']).default('all') }).default({ scope: 'all' }))
+    .input(
+      z
+        .object({
+          scope: z.enum(['all', 'mine']).default('all'),
+          ticketMode: z.enum(['standard', 'restaurant', 'all']).optional(),
+        })
+        .default({ scope: 'all' })
+    )
     .query(async ({ ctx, input }) => {
       try {
         const clientId = ctx.tenantId || String(ctx.user?.id ?? "unknown");
@@ -917,10 +933,23 @@ export const chamadosRouter = router({
           });
         }
 
-        const counts = await getStatusCounts(clientId, input.scope as TicketScope, ctx.operationalUserId ?? '');
+        const counts = await getStatusCounts(
+          clientId,
+          input.scope as TicketScope,
+          ctx.operationalUserId ?? '',
+          input.ticketMode,
+        );
         const byStageLabel: Record<string, number> = {};
         try {
           const pool = getPool();
+          const modeFilterSql =
+            input.ticketMode === 'standard' || input.ticketMode === 'restaurant'
+              ? ' AND c.ticket_mode = ?'
+              : '';
+          const stageParams =
+            input.ticketMode === 'standard' || input.ticketMode === 'restaurant'
+              ? [clientId, input.ticketMode]
+              : [clientId];
           const [stageRows] = (await pool.execute(
             `SELECT COALESCE(d.stage_label,
                       CASE c.status
@@ -934,9 +963,9 @@ export const chamadosRouter = router({
              FROM megadesk_domain_chamados c
              LEFT JOIN megadesk_delivery_orders d
                ON d.ticket_id = c.chamadoId AND d.client_id = c.clientId
-             WHERE c.clientId = ?
+             WHERE c.clientId = ?${modeFilterSql}
              GROUP BY stage_name`,
-            [clientId]
+            stageParams
           )) as any[];
           for (const r of stageRows || []) {
             if (r.stage_name) {

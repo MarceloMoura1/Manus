@@ -9,6 +9,14 @@ const ticketState = vi.hoisted(() => ({
   statusCounts: { total: 0, open: 0, in_progress: 0, waiting: 0, closed: 0 },
 }));
 
+vi.mock("./RestaurantTrackingWorkspace", () => ({
+  RestaurantTrackingWorkspace: () => null,
+}));
+
+vi.mock("./MotoboyWorkspace", () => ({
+  MotoboyWorkspace: () => null,
+}));
+
 vi.mock("@/_core/hooks/useAuth", () => ({
   useAuth: () => ({ user: { user: { id: "user-1", name: "Ana Operadora" } } }),
 }));
@@ -34,6 +42,11 @@ vi.mock("@/lib/trpc", () => {
         updateCollaborators: { useMutation: mutation },
         registerActivity: { useMutation: mutation },
         uploadAttachment: { useMutation: mutation },
+      },
+      delivery: {
+        updateStage: { useMutation: mutation },
+        getByTicket: { useQuery: () => query({ order: null }) },
+        menuCatalog: { useQuery: () => query({ items: [] }) },
       },
       megadesk: {
         getClientUsers: { useQuery: () => query([]) },
@@ -133,12 +146,12 @@ describe("Chamados visual workspace", () => {
     expect(markup).toContain("from-emerald-50 to-emerald-100");
     expect(markup).toContain("hover:scale-102 hover:-translate-y-1");
     expect(markup).toContain("group-hover:scale-110");
-    expect(markup).not.toContain("dark:from-slate-900");
+    expect(markup).toContain("dark:from-slate-900/95");
     expect(markup).toContain("h-11 rounded-[10px] border-slate-200 bg-white pl-10");
     expect(markup).toContain("h-11 rounded-[10px] bg-blue-600 px-4");
-    expect(markup).toContain('class="overflow-hidden rounded-[14px] border border-slate-200/80 bg-white"');
+    expect(markup).toContain('overflow-hidden rounded-[14px] border border-slate-200/80 bg-white');
     expect(markup).toContain('class="w-full min-w-[1080px] table-fixed"');
-    expect(markup).toContain('class="border-b border-slate-200/80 bg-slate-50/70"');
+    expect(markup).toContain('border-b border-slate-200/80 bg-slate-50/70');
     expect(markup).toContain("Nome e cliente");
     expect(markup).toContain("Prioridade");
     expect(markup).toContain("h-8 w-8 shrink-0");
@@ -150,7 +163,7 @@ describe("Chamados visual workspace", () => {
     expect(markup).toContain("Alta");
     expect(markup).toContain("hover:bg-slate-50/70");
     expect(markup).toContain("border-blue-200/80 bg-blue-50 text-blue-700");
-    expect(markup).toContain("flex items-center justify-between mt-6 px-6 py-4 bg-slate-50");
+    expect(markup).toContain('data-testid="tickets-premium-pagination"');
     expect(markup).toContain('aria-sort="descending"');
     expect(markup).toContain('aria-label="Ordenar por ID"');
   });
@@ -213,6 +226,16 @@ describe("Chamados visual workspace", () => {
     expect(markup).toContain('aria-label="Abrir menu principal"');
     expect(markup).toContain("lg:hidden");
     expect(markup).not.toContain('data-testid="module-topbar-shell"');
+  });
+
+  it("keeps the MegaDesk user-facing navigation label strictly as Tickets while supporting chamados_restaurante", () => {
+    const source = readFileSync(new URL("./Home.tsx", import.meta.url), "utf8");
+
+    expect(source).toContain('{ id: "tickets" as RouteId, label: "Tickets", icon: ClipboardList }');
+    expect(source).toContain('{ id: "tickets" as RouteId, testId: "bottom-nav-tickets", label: "Tickets", icon: ClipboardList');
+    expect(source).toContain("hasAnyTicketsEnabled(enabledModules)");
+    expect(source).toContain("hasRestaurantTicketsFeature(resolvedNiche, resolvedModules)");
+    expect(source).not.toContain('label: "Tickets - Restaurante"');
   });
 
 });

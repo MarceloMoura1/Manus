@@ -416,6 +416,13 @@
       "when": 1797453186455,
       "tag": "0058_needy_iron_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "5",
+      "when": 1797959466730,
+      "tag": "0059_outgoing_magik",
+      "breakpoints": true
     }
   ]
 }

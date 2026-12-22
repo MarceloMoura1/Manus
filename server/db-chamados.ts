@@ -36,6 +36,7 @@ export type ChamadoWithActivities = {
   observations: string | null;
   status: string;
   priority?: string;
+  ticketMode?: 'standard' | 'restaurant';
   assignedTo?: string;
   assignedToUserId?: string;
   collaborators: Array<{
@@ -57,6 +58,7 @@ export type ChamadoWithActivities = {
 export type ChamadoCollaborator = ChamadoWithActivities['collaborators'][number];
 
 export type TicketScope = 'all' | 'mine';
+export type TicketModeFilter = 'standard' | 'restaurant' | 'all';
 export type TicketSortKey = 'number' | 'createdAt' | 'customer' | 'title' | 'assignee' | 'priority' | 'status';
 export type TicketSortDirection = 'asc' | 'desc';
 
@@ -64,6 +66,7 @@ export type TicketListOptions = {
   scope: TicketScope;
   operationalUserId: string;
   search?: string;
+  ticketMode?: TicketModeFilter;
   sortBy: TicketSortKey;
   sortDirection: TicketSortDirection;
 };
@@ -144,6 +147,12 @@ export function ticketStatusCondition(status?: string) {
 
   validateStatus(status);
   return eq(megadeskDomainChamados.status, status);
+}
+
+/** Isola estruturalmente tickets padrão e tickets de restaurante. */
+export function ticketModeCondition(ticketMode?: TicketModeFilter) {
+  if (!ticketMode || ticketMode === 'all') return null;
+  return eq(megadeskDomainChamados.ticketMode, ticketMode);
 }
 
 /**
@@ -621,6 +630,8 @@ export async function listChamados(
     const conditions = [await ticketScopeCondition(clientId, options.scope, options.operationalUserId)];
     const statusCondition = ticketStatusCondition(status);
     if (statusCondition) conditions.push(statusCondition);
+    const modeCondition = ticketModeCondition(options.ticketMode);
+    if (modeCondition) conditions.push(modeCondition);
     const searchCondition = ticketSearchCondition(options.search);
     if (searchCondition) conditions.push(searchCondition);
 
@@ -711,6 +722,7 @@ export async function listChamados(
       observations: c.observations ?? "",
       status: c.status,
       priority: c.priority,
+      ticketMode: c.ticketMode === 'restaurant' ? 'restaurant' : 'standard',
       assignedTo: c.assignedTo,
       assignedToUserId: c.assignedToUserId || (c.assignedTo ? legacyPrimaryAssigneeIds.get(c.assignedTo) : undefined),
       collaborators: collaboratorsByChamado[c.chamadoId] || [],
@@ -1163,7 +1175,7 @@ export async function registerActivity(
 export async function countChamados(
   clientId: string,
   status?: string,
-  options: Pick<TicketListOptions, 'scope' | 'operationalUserId' | 'search'> = {
+  options: Pick<TicketListOptions, 'scope' | 'operationalUserId' | 'search' | 'ticketMode'> = {
     scope: 'all',
     operationalUserId: '',
   },
@@ -1174,6 +1186,8 @@ export async function countChamados(
     const conditions = [await ticketScopeCondition(clientId, options.scope, options.operationalUserId)];
     const statusCondition = ticketStatusCondition(status);
     if (statusCondition) conditions.push(statusCondition);
+    const modeCondition = ticketModeCondition(options.ticketMode);
+    if (modeCondition) conditions.push(modeCondition);
     const searchCondition = ticketSearchCondition(options.search);
     if (searchCondition) conditions.push(searchCondition);
     const result = await db
@@ -1194,10 +1208,15 @@ export async function getStatusCounts(
   clientId: string,
   scope: TicketScope,
   operationalUserId: string,
+  ticketMode?: TicketModeFilter,
 ): Promise<TicketStatusCounts> {
   const db = getDb();
   
   try {
+    const conditions = [await ticketScopeCondition(clientId, scope, operationalUserId)];
+    const modeCondition = ticketModeCondition(ticketMode);
+    if (modeCondition) conditions.push(modeCondition);
+
     // A agregação é feita no banco para representar o conjunto inteiro, não a página atual.
     const rows = await db
       .select({
@@ -1205,7 +1224,7 @@ export async function getStatusCounts(
         count: sql<number>`count(*)`,
       })
       .from(megadeskDomainChamados)
-      .where(await ticketScopeCondition(clientId, scope, operationalUserId))
+      .where(and(...conditions))
       .groupBy(megadeskDomainChamados.status);
 
     const counts = buildTicketStatusCounts(rows);

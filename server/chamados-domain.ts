@@ -188,6 +188,7 @@ export async function createChamadoWithActivity(
     title: string;
     observations: string;
     priority: "baixa" | "media" | "alta" | "critica";
+    ticketMode?: "standard" | "restaurant";
     assignedTo?: string;
     assignedToUserId?: string;
     customerPhone?: string | null;
@@ -216,10 +217,11 @@ export async function createChamadoWithActivity(
       [number + 1, input.clientId],
     );
     const chamadoId = randomUUID();
+    const ticketMode = input.ticketMode === "restaurant" ? "restaurant" : "standard";
     await connection.execute(
       `INSERT INTO megadesk_domain_chamados
-       (chamadoId, clientId, chamadoNumber, customerId, customerName, customer_phone, customer_email, customer_cnpj, company, title, observations, status, priority, assignedTo, assigned_to_user_id, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, NOW(), NOW())`,
+       (chamadoId, clientId, chamadoNumber, customerId, customerName, customer_phone, customer_email, customer_cnpj, company, title, observations, status, priority, ticket_mode, assignedTo, assigned_to_user_id, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, NOW(), NOW())`,
       [
         chamadoId,
         input.clientId,
@@ -233,6 +235,7 @@ export async function createChamadoWithActivity(
         input.title,
         input.observations,
         input.priority,
+        ticketMode,
         input.assignedTo ?? actor.userName,
         input.assignedToUserId ?? actor.userId,
       ],

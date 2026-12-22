@@ -267,6 +267,7 @@ export const megadeskDomainChamados = mysqlTable(
       "open"
     ),
     priority: mysqlEnum(["baixa", "media", "alta", "critica"]).default("media"),
+    ticketMode: varchar("ticket_mode", { length: 24 }).default("standard").notNull(),
     assignedTo: varchar({ length: 80 }),
     // Snapshot de exibição do responsável. A identidade canônica fica no ID
     // para que escopos e permissões nunca dependam do nome apresentado.
@@ -280,6 +281,7 @@ export const megadeskDomainChamados = mysqlTable(
   table => [
     index("idx_mdc_client").on(table.clientId),
     index("idx_mdc_status").on(table.status),
+    index("idx_mdc_client_mode").on(table.clientId, table.ticketMode),
     index("idx_mdc_client_assigned_user").on(table.clientId, table.assignedToUserId),
     uniqueIndex("uq_chamado_number").on(table.clientId, table.chamadoNumber),
     // Although chamadoId is globally unique, this composite key is the parent

@@ -1386,6 +1386,7 @@ export async function createRestaurantOrderWithTicket(
       title: ticketTitle,
       observations: obsParts.join("\n"),
       priority: input.priority ?? "media",
+      ticketMode: "restaurant",
       customerPhone: input.customerPhone.trim(),
       actor: input.actor,
     },

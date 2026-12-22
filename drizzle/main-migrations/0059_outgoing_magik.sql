@@ -1,0 +1,2 @@
+ALTER TABLE `megadesk_domain_chamados` ADD `ticket_mode` varchar(24) DEFAULT 'standard' NOT NULL;--> statement-breakpoint
+CREATE INDEX `idx_mdc_client_mode` ON `megadesk_domain_chamados` (`clientId`,`ticket_mode`);

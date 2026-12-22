@@ -7,8 +7,12 @@ import {
   isModuleEnabled,
   hasAnyCrmEnabled,
   hasAnyErpEnabled,
+  hasAnyTicketsEnabled,
+  hasRestaurantTicketsFeature,
   hasDeliveryFeature,
   syncLegacyClientModules,
+  extractUserAllowedModules,
+  resolveEffectiveUserModules,
   MODULE_CATALOG,
   CRM_SECTION_MODULES,
   ERP_SECTION_MODULES,
@@ -23,6 +27,8 @@ describe('shared/tenant-modules', () => {
   it('deve ter presets corretos para restaurante', () => {
     const modules = NICHE_PRESETS.restaurante;
     expect(modules).toContain('atendimento');
+    expect(modules).toContain('chamados_restaurante');
+    expect(modules).not.toContain('chamados');
     expect(modules).toContain('delivery');
     expect(modules).toContain('rastreamento');
     expect(modules).toContain('motoboy');
@@ -32,6 +38,39 @@ describe('shared/tenant-modules', () => {
     expect(modules).not.toContain('erp.estoque');
     expect(modules).not.toContain('erp.compras');
     expect(modules).not.toContain('erp.fornecedores');
+  });
+
+  it('separa Tickets e Tickets - Restaurante no catálogo, nichos e permissões de login sem vazar', () => {
+    const standardDef = MODULE_CATALOG.find((m) => m.key === 'chamados');
+    const restaurantDef = MODULE_CATALOG.find((m) => m.key === 'chamados_restaurante');
+    expect(standardDef?.label).toBe('Tickets');
+    expect(restaurantDef?.label).toBe('Tickets - Restaurante');
+
+    // Não vaza chamados_restaurante para prestacao_servicos nem ecommerce
+    expect(NICHE_PRESETS.prestacao_servicos).toContain('chamados');
+    expect(NICHE_PRESETS.prestacao_servicos).not.toContain('chamados_restaurante');
+    expect(NICHE_PRESETS.ecommerce).toContain('chamados');
+    expect(NICHE_PRESETS.ecommerce).not.toContain('chamados_restaurante');
+
+    // Helpers de detecção e isolamento
+    expect(hasAnyTicketsEnabled(['atendimento', 'chamados'])).toBe(true);
+    expect(hasAnyTicketsEnabled(['atendimento', 'chamados_restaurante'])).toBe(true);
+    expect(hasAnyTicketsEnabled(['atendimento'])).toBe(false);
+    expect(hasRestaurantTicketsFeature('restaurante', null)).toBe(true);
+    expect(hasRestaurantTicketsFeature('prestacao_servicos', null)).toBe(false);
+    expect(hasRestaurantTicketsFeature('personalizado', ['atendimento', 'chamados'])).toBe(false);
+    expect(hasRestaurantTicketsFeature('personalizado', ['atendimento', 'chamados_restaurante'])).toBe(true);
+
+    // Login / permissões legadas preservadas para restaurante e padrão
+    const legacyTicketUserModules = extractUserAllowedModules(['conversations', 'tickets']);
+    expect(legacyTicketUserModules).toContain('chamados');
+    expect(legacyTicketUserModules).toContain('chamados_restaurante');
+    expect(resolveEffectiveUserModules(NICHE_PRESETS.restaurante, ['conversations', 'tickets'])).toContain('chamados_restaurante');
+    expect(resolveEffectiveUserModules(NICHE_PRESETS.restaurante, ['conversations', 'tickets'])).not.toContain('chamados');
+    expect(resolveEffectiveUserModules(NICHE_PRESETS.prestacao_servicos, ['conversations', 'tickets'])).toContain('chamados');
+    expect(resolveEffectiveUserModules(NICHE_PRESETS.prestacao_servicos, ['conversations', 'tickets'])).not.toContain('chamados_restaurante');
+    expect(isUserPermissionAllowedByTenant('tickets', ['atendimento', 'chamados_restaurante'])).toBe(true);
+    expect(syncLegacyClientModules(['atendimento', 'chamados_restaurante'], [])).toContain('tickets');
   });
 
   it('deve ter presets corretos para prestacao_servicos', () => {

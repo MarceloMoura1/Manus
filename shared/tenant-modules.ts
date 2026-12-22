@@ -9,7 +9,8 @@ export type TenantNicheProfile = 'restaurante' | 'prestacao_servicos' | 'ecommer
 export const ENABLE_VEHICLE_QUOTE_FIELDS = false;
 
 export type OperationModuleKey = 'atendimento' | 'chamados' | 'assistente_ia';
-export type DeliveryModuleKey = 'delivery' | 'rastreamento' | 'motoboy';
+export type DeliveryModuleKey = 'chamados_restaurante' | 'delivery' | 'rastreamento' | 'motoboy';
+export type TicketMode = 'standard' | 'restaurant';
 export type CrmModuleKey =
   | 'crm.resumo'
   | 'crm.clientes'
@@ -43,10 +44,11 @@ export interface ModuleDefinition {
 export const MODULE_CATALOG: ModuleDefinition[] = [
   // Geral & Atendimento
   { key: 'atendimento', label: 'Atendimento Omnichannel', description: 'Painel de conversas e chat WhatsApp', group: 'operacao' },
-  { key: 'chamados', label: 'Gestão de Tickets', description: 'Tickets e suporte interno/externo', group: 'operacao' },
+  { key: 'chamados', label: 'Tickets', description: 'Tickets padrão de suporte e atendimento interno/externo', group: 'operacao' },
   { key: 'assistente_ia', label: 'Assistente & Bot de IA', description: 'Roteamento e automação inteligente', group: 'operacao' },
 
   // Delivery, Rastreamento & Motoboy
+  { key: 'chamados_restaurante', label: 'Tickets - Restaurante', description: 'Tickets de pedidos delivery, cardápio, preparo e despacho ao motoboy', group: 'delivery' },
   { key: 'delivery', label: 'Delivery & Pedidos', description: 'Fluxo de pedidos delivery, cardápio e código 4D', group: 'delivery' },
   { key: 'rastreamento', label: 'Rastreamento Ao Vivo / Pedidos', description: 'Torre de controle logística e link público /r/:token', group: 'delivery' },
   { key: 'motoboy', label: 'Portal Mobile do Motoboy', description: 'Tela mobile de entregas, GPS ao vivo e extrato', group: 'delivery' },
@@ -79,7 +81,7 @@ export const ALL_MODULE_KEYS: TenantModuleKey[] = MODULE_CATALOG.map((m) => m.ke
 export const NICHE_PRESETS: Record<TenantNicheProfile, TenantModuleKey[]> = {
   restaurante: [
     'atendimento',
-    'chamados',
+    'chamados_restaurante',
     'assistente_ia',
     'delivery',
     'rastreamento',
@@ -114,7 +116,9 @@ export const NICHE_PRESETS: Record<TenantNicheProfile, TenantModuleKey[]> = {
     'erp.fiscal',
     'erp.relatorios',
   ],
-  ecommerce: ALL_MODULE_KEYS.filter((k) => k !== 'delivery' && k !== 'motoboy'),
+  ecommerce: ALL_MODULE_KEYS.filter(
+    (k) => k !== 'delivery' && k !== 'motoboy' && k !== 'chamados_restaurante'
+  ),
   personalizado: [...ALL_MODULE_KEYS],
 };
 
@@ -244,12 +248,47 @@ export function resolveTenantEnabledModules(
 
   const expanded = expandLegacyCrmModules(normalized);
   if (normalizedProfile === 'restaurante') {
-    const missingRestaurantKeys: TenantModuleKey[] = (['delivery', 'rastreamento', 'motoboy'] as const).filter(
-      (key) => !expanded.includes(key)
-    );
+    const missingRestaurantKeys: TenantModuleKey[] = (
+      ['chamados_restaurante', 'delivery', 'rastreamento', 'motoboy'] as const
+    ).filter((key) => !expanded.includes(key));
     return missingRestaurantKeys.length > 0 ? [...expanded, ...missingRestaurantKeys] : expanded;
   }
   return expanded;
+}
+
+/**
+ * Indica se o tenant/usuário possui acesso à aba "Tickets" (seja Tickets padrão ou Tickets - Restaurante).
+ */
+export function hasAnyTicketsEnabled(enabledModules: unknown): boolean {
+  if (enabledModules == null) return true;
+  const normalized = normalizeTenantModules(enabledModules);
+  if (normalized == null) return false;
+  return normalized.includes('chamados') || normalized.includes('chamados_restaurante');
+}
+
+/**
+ * Indica se o fluxo "Tickets - Restaurante" está habilitado para o tenant/sessão.
+ * - Nicho 'restaurante' com módulos não configurados: true.
+ * - Lista explícita de módulos: requer 'chamados_restaurante' (não vaza para outros nichos).
+ * - Retrocompatibilidade: se o nicho for 'restaurante' e vier uma lista legada com 'delivery',
+ *   também ativa 'Tickets - Restaurante' sem quebrar clientes existentes.
+ */
+export function hasRestaurantTicketsFeature(
+  nicheProfile?: TenantNicheProfile | string | null,
+  enabledModules?: unknown
+): boolean {
+  const profile = (nicheProfile || 'personalizado') as TenantNicheProfile;
+  if (isUnconfiguredModulesInput(enabledModules)) {
+    return profile === 'restaurante';
+  }
+  const normalized = normalizeTenantModules(enabledModules);
+  if (normalized === null || normalized.length === 0) {
+    return false;
+  }
+  if (normalized.includes('chamados_restaurante')) {
+    return true;
+  }
+  return profile === 'restaurante' && normalized.includes('delivery');
 }
 
 /**
@@ -273,10 +312,15 @@ export function hasDeliveryFeature(
   if (profile === 'ecommerce') {
     // No e-commerce padrão, 'rastreamento' representa rastreio de encomendas;
     // Delivery/Motoboy exigem ativação explícita no MegaAdmin.
-    return resolved.includes('delivery') || resolved.includes('motoboy');
+    return (
+      resolved.includes('delivery') ||
+      resolved.includes('motoboy') ||
+      resolved.includes('chamados_restaurante')
+    );
   }
 
   return (
+    resolved.includes('chamados_restaurante') ||
     resolved.includes('delivery') ||
     resolved.includes('motoboy') ||
     resolved.includes('rastreamento')
@@ -388,7 +432,7 @@ export function isUserPermissionAllowedByTenant(permission: string, enabledModul
     case 'active-attendance':
       return isModuleEnabled(enabledModules, 'atendimento');
     case 'tickets':
-      return isModuleEnabled(enabledModules, 'chamados');
+      return hasAnyTicketsEnabled(enabledModules);
     case 'tracking':
       return (
         isModuleEnabled(enabledModules, 'rastreamento') ||
@@ -439,7 +483,14 @@ export function extractUserAllowedModules(
     erpModuleKeys.includes(token as TenantModuleKey),
   );
   const hasExplicitGranularDelivery = rawTokens.some(
-    (token) => token === 'rastreamento' || token === 'delivery' || token === 'motoboy',
+    (token) =>
+      token === 'rastreamento' ||
+      token === 'delivery' ||
+      token === 'motoboy' ||
+      token === 'chamados_restaurante',
+  );
+  const hasExplicitGranularTickets = rawTokens.some(
+    (token) => token === 'chamados' || token === 'chamados_restaurante',
   );
 
   const allowed = new Set<TenantModuleKey>();
@@ -457,7 +508,10 @@ export function extractUserAllowedModules(
         allowed.add('atendimento');
         break;
       case 'tickets':
-        allowed.add('chamados');
+        if (!hasExplicitGranularTickets) {
+          allowed.add('chamados');
+          allowed.add('chamados_restaurante');
+        }
         break;
       case 'ai-assistant':
         allowed.add('assistente_ia');
@@ -587,7 +641,7 @@ export function syncLegacyClientModules(
     next.add('conversations');
     next.add('active-attendance');
   }
-  if (resolved.includes('chamados')) {
+  if (resolved.includes('chamados') || resolved.includes('chamados_restaurante')) {
     next.add('tickets');
   }
   if (

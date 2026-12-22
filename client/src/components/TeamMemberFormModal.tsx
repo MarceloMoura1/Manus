@@ -137,6 +137,7 @@ export function getPresetModulesForRole(
       return pick([
         "atendimento",
         "chamados",
+        "chamados_restaurante",
         "assistente_ia",
         ...crmKeys,
         "erp.resumo",
@@ -144,9 +145,9 @@ export function getPresetModulesForRole(
       ]);
     }
     case "agent":
-      return pick(["atendimento", "chamados"]);
+      return pick(["atendimento", "chamados", "chamados_restaurante"]);
     case "viewer":
-      return pick(["chamados", "crm.relatorios", "erp.relatorios"]);
+      return pick(["chamados", "chamados_restaurante", "crm.relatorios", "erp.relatorios"]);
     case "motoboy": {
       const motoboyPicked = pick(["motoboy", "rastreamento", "delivery"]);
       return motoboyPicked.length > 0 ? motoboyPicked : [];

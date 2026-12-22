@@ -25,7 +25,7 @@ import { Users } from "lucide-react";
 import { buildSalesPath, readSalesRoute } from "./erp/sales-navigation";
 import { salesPaginationItems } from "./erp/sales-ux";
 import { NotificationsModernPage } from "./NotificationsModernPage";
-import { hasDeliveryFeature, isModuleEnabled, hasAnyCrmEnabled, hasAnyErpEnabled, isCrmSectionEnabled, isErpSectionEnabled, getFirstEnabledCrmSection, getFirstEnabledErpSection, resolveEffectiveUserModules, type TenantNicheProfile, type TenantModuleKey } from "@shared/tenant-modules";
+import { hasDeliveryFeature, hasAnyTicketsEnabled, hasRestaurantTicketsFeature, isModuleEnabled, hasAnyCrmEnabled, hasAnyErpEnabled, isCrmSectionEnabled, isErpSectionEnabled, getFirstEnabledCrmSection, getFirstEnabledErpSection, resolveEffectiveUserModules, type TenantNicheProfile, type TenantModuleKey, type TicketMode } from "@shared/tenant-modules";
 import type { CrmWhatsAppIntent } from "../../../shared/crm";
 import { normalizeContactPhone } from "../../../shared/contact-phone";
 import { ConversationMedia } from "@/components/ConversationMedia";
@@ -3637,7 +3637,25 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
   const clientId: string = sessionData?.clientId ?? '';
   const resolvedNiche = nicheProfile ?? sessionData?.nicheProfile ?? 'personalizado';
   const resolvedModules = enabledModules ?? sessionData?.enabledModules;
-  const isRestaurantNiche = hasDeliveryFeature(resolvedNiche, resolvedModules);
+  const canUseRestaurantTickets = hasRestaurantTicketsFeature(resolvedNiche, resolvedModules);
+  const canUseStandardTickets = resolvedModules == null
+    ? !canUseRestaurantTickets
+    : isModuleEnabled(resolvedModules, 'chamados');
+  const [activeTicketMode, setActiveTicketMode] = React.useState<TicketMode>(() =>
+    canUseRestaurantTickets && !canUseStandardTickets ? 'restaurant' : 'standard'
+  );
+  React.useEffect(() => {
+    if (canUseRestaurantTickets && !canUseStandardTickets && activeTicketMode !== 'restaurant') {
+      setActiveTicketMode('restaurant');
+      setSelectedFilter('total');
+      setCurrentPage(1);
+    } else if (canUseStandardTickets && !canUseRestaurantTickets && activeTicketMode !== 'standard') {
+      setActiveTicketMode('standard');
+      setSelectedFilter('total');
+      setCurrentPage(1);
+    }
+  }, [canUseRestaurantTickets, canUseStandardTickets, activeTicketMode]);
+  const isRestaurantNiche = activeTicketMode === 'restaurant';
   const isAdminUser = sessionData?.role === 'admin' || sessionData?.userRole === 'admin';
   const [searchTerm, setSearchTerm] = React.useState('');
   const [selectedFilter, setSelectedFilter] = React.useState<string>('total');
@@ -3748,6 +3766,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
     {
       status: selectedCanonicalStatus,
       stageLabel: selectedStageFilter,
+      ticketMode: activeTicketMode,
       limit: pageSize,
       offset: (currentPage - 1) * pageSize,
       scope: chamadoFilter,
@@ -3804,7 +3823,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
 
   // Carregar contadores de status
   const statusCountsQuery = trpc.chamados.getStatusCounts.useQuery(
-    { scope: chamadoFilter },
+    { scope: chamadoFilter, ticketMode: activeTicketMode },
     { enabled: !!clientId }
   );
   // Status personalizados do cliente
@@ -4157,6 +4176,7 @@ export function TicketsPage({ onOpenMobileMenu, nicheProfile, enabledModules }: 
         title: newChamadoForm.title,
         observations: newChamadoForm.observations,
         priority: newChamadoForm.priority,
+        ticketMode: activeTicketMode,
         ...(isRestaurantNiche && newDeliveryForm.deliveryAddress.trim().length >= 3
           ? {
               delivery: {
@@ -6703,7 +6723,7 @@ export function AuthenticatedShell({
       return;
     }
 
-    if (active === "tickets" && !isModuleEnabled(enabledModules, "chamados")) {
+    if (active === "tickets" && !hasAnyTicketsEnabled(enabledModules)) {
       navigateToRoute("home", { replace: true });
       return;
     }
@@ -6798,7 +6818,7 @@ export function AuthenticatedShell({
       return isModuleEnabled(enabledModules, "atendimento");
     }
     if (item.id === "tickets") {
-      return isModuleEnabled(enabledModules, "chamados");
+      return hasAnyTicketsEnabled(enabledModules);
     }
     if (item.id === "tracking") {
       return isModuleEnabled(enabledModules, "delivery") || isModuleEnabled(enabledModules, "rastreamento");
