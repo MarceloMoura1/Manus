@@ -3,8 +3,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildB2bSystemInstruction,
+  enforceB2bIdentityGuard,
   parseUserIdentitiesJson,
   resolveDynamicB2bSpeakerIdentity,
+  sanitizeB2bSpeakerName,
 } from "./b2b-prompt-builder";
 import { loadB2bProspectingContext } from "./prospecting-triage";
 import { interpolateOutreachTemplate } from "./prospecting-queue-worker";
@@ -278,6 +280,75 @@ describe("Prospecção B2B — Identidade dinâmica por usuário, isolamento e h
     expect(source).not.toContain("BoxTruss Q15 metálica para backdrops");
     expect(source).toContain('data-testid="prospecting-ai-studio-loading"');
     expect(source).toContain("simulatedUserId");
+    expect(source).toContain("Identidade ativa neste teste:");
+  });
+
+  it("nunca inventa nome próprio ('Matheus') quando fallback e usuário estão vazios, tanto no prompt quanto no guarda determinístico", () => {
+    expect(sanitizeB2bSpeakerName("   ")).toBe("");
+    expect(sanitizeB2bSpeakerName("12345")).toBe("");
+    expect(sanitizeB2bSpeakerName("bot_system")).toBe("");
+    expect(sanitizeB2bSpeakerName("Christyan Camargo")).toBe("Christyan Camargo");
+
+    // Sem usuário e sem nome padrão -> modo neutro pela equipe
+    const neutral = resolveDynamicB2bSpeakerIdentity({
+      profile: { attendantName: "", attendantRole: "Consultor Comercial", userIdentities: [] },
+      speakerUser: null,
+    });
+    expect(neutral).toEqual({
+      attendantName: "",
+      attendantRole: "Consultor Comercial",
+      source: "neutral_team",
+    });
+
+    // Usuário vinculado sem nome válido -> cai para fallback padrão quando existe, ou neutro quando vazio
+    const userWithoutNameWithFallback = resolveDynamicB2bSpeakerIdentity({
+      profile: { attendantName: "Marcelo", attendantRole: "Gerente", userIdentities: [] },
+      speakerUser: { userId: "u-sem-nome", userName: "" },
+    });
+    expect(userWithoutNameWithFallback).toEqual({
+      attendantName: "Marcelo",
+      attendantRole: "Gerente",
+      source: "playbook_default",
+    });
+
+    const promptNeutral = buildB2bSystemInstruction({
+      profile: {
+        companyName: "JC BoxTruss",
+        attendantName: "",
+        attendantRole: "",
+      },
+      prospectName: "Produtora Alpha",
+      inboundText: "Qual é seu nome por gentileza?",
+      portfolioAlreadySentRecently: false,
+    });
+    expect(promptNeutral).toContain("PROIBIDO INVENTAR NOME");
+    expect(promptNeutral).toContain("da equipe comercial da JC BoxTruss");
+
+    // Guarda determinístico neutraliza eventual alucinação do LLM ("Me chamo Matheus", "Aqui é o Lucas")
+    const guarded1 = enforceB2bIdentityGuard(
+      "Boa tarde! Me chamo Matheus, da JC BoxTruss. Tudo bem?",
+      { companyName: "JC BoxTruss", attendantName: "", attendantRole: "" }
+    );
+    expect(guarded1.strippedInventedName).toBe("Matheus");
+    expect(guarded1.text).not.toContain("Matheus");
+    expect(guarded1.text).toContain("equipe comercial");
+    expect(guarded1.text).toContain("JC BoxTruss");
+
+    const guarded2 = enforceB2bIdentityGuard(
+      "Olá! Aqui é o Lucas, trabalhamos com locação de BoxTruss.",
+      { companyName: "JC BoxTruss", attendantName: "", attendantRole: "" }
+    );
+    expect(guarded2.strippedInventedName).toBe("Lucas");
+    expect(guarded2.text).not.toContain("Lucas");
+    expect(guarded2.text).toContain("equipe comercial da JC BoxTruss");
+
+    // Quando há nome real configurado, preserva intacto
+    const preserved = enforceB2bIdentityGuard(
+      "Boa tarde! Me chamo Christyan, da JC BoxTruss.",
+      { companyName: "JC BoxTruss", attendantName: "Christyan", attendantRole: "Consultor" }
+    );
+    expect(preserved.strippedInventedName).toBeNull();
+    expect(preserved.text).toBe("Boa tarde! Me chamo Christyan, da JC BoxTruss.");
   });
 });
 

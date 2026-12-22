@@ -619,6 +619,47 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
 
   const portfolioFiles = aiProfileQuery.data?.portfolioFiles ?? [];
   const teamMembers = aiProfileQuery.data?.teamMembers ?? [];
+
+  const effectiveSimIdentity = useMemo(() => {
+    const cleanDefaultName = attendantName.trim();
+    const cleanDefaultRole = attendantRole.trim();
+    if (simUserId) {
+      const member = teamMembers.find((m) => m.userId === simUserId);
+      const override = userIdentities.find((u) => u.userId === simUserId);
+      const overrideName = (override?.displayName || "").trim();
+      const overrideRole = (override?.roleTitle || "").trim();
+      const resolvedName = overrideName || (member?.name || "").trim() || cleanDefaultName;
+      const resolvedRole = overrideRole || cleanDefaultRole;
+      if (resolvedName) {
+        return {
+          name: resolvedName,
+          role: resolvedRole,
+          originLabel: overrideName
+            ? "Identidade dinâmica (personalizada do usuário)"
+            : member?.name
+              ? "Identidade dinâmica (cadastro do usuário)"
+              : "Fallback padrão do playbook",
+        };
+      }
+      return {
+        name: "",
+        role: resolvedRole,
+        originLabel: "Equipe comercial (neutro — sem nome próprio)",
+      };
+    }
+    if (cleanDefaultName) {
+      return {
+        name: cleanDefaultName,
+        role: cleanDefaultRole,
+        originLabel: "Fallback padrão do playbook",
+      };
+    }
+    return {
+      name: "",
+      role: cleanDefaultRole,
+      originLabel: "Equipe comercial (neutro — sem nome próprio)",
+    };
+  }, [simUserId, teamMembers, userIdentities, attendantName, attendantRole]);
   const isWaitingInitialHydration =
     !activeClientId ||
     aiProfileQuery.isLoading ||
@@ -766,7 +807,7 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                   className={inputCls}
                 />
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  Usado quando a conversa não estiver vinculada a um usuário específico da equipe.
+                  Prioridade: 1) Usuário que prospectou/assumiu → 2) Nome padrão acima → 3) Equipe comercial da empresa (sem inventar nome).
                 </p>
               </div>
 
@@ -1319,6 +1360,17 @@ export function ProspectingAiStudio({ activeClientId }: ProspectingAiStudioProps
                 <option value={14}>14:15 (Boa tarde)</option>
                 <option value={20}>20:15 (Boa noite)</option>
               </select>
+            </div>
+            <div className="col-span-2 sm:col-span-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-950/30 px-2.5 py-1.5 text-[11px]">
+              <span className="text-slate-700 dark:text-slate-200">
+                <strong>Identidade ativa neste teste:</strong>{" "}
+                {effectiveSimIdentity.name
+                  ? `${effectiveSimIdentity.name}${effectiveSimIdentity.role ? ` (${effectiveSimIdentity.role})` : ""}`
+                  : `Equipe comercial da empresa${effectiveSimIdentity.role ? ` (${effectiveSimIdentity.role})` : ""} — sem nome próprio`}
+              </span>
+              <span className="text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                {effectiveSimIdentity.originLabel}
+              </span>
             </div>
           </div>
 

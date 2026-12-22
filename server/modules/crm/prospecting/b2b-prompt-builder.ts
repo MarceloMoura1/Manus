@@ -175,25 +175,61 @@ export function parseUserIdentitiesJson(raw: unknown): B2bUserIdentityOverride[]
   return out;
 }
 
+const SYSTEM_OR_INVALID_SPEAKER_TOKENS = new Set([
+  "bot_system",
+  "system",
+  "operator",
+  "prospeccao b2b",
+  "prospecção b2b",
+  "assistente virtual",
+  "bot",
+  "ia",
+  "n/a",
+  "na",
+  "none",
+  "null",
+  "undefined",
+]);
+
+/**
+ * Higieniza um nome de apresentacao de consultor.
+ * Rejeita strings vazias, apenas pontuacao/numeros, ou tokens internos de sistema.
+ */
+export function sanitizeB2bSpeakerName(raw: string | null | undefined): string {
+  const clean = String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length < 2) return "";
+  if (!/[A-Za-zÀ-ÖØ-öø-ÿ]/.test(clean)) return "";
+  if (SYSTEM_OR_INVALID_SPEAKER_TOKENS.has(clean.toLowerCase())) return "";
+  return clean.slice(0, 120);
+}
+
 /**
  * Resolve dinamicamente o Nome e o Cargo/Função de quem fala na conversa B2B,
- * mantendo 1 playbook único por cliente e respeitando o usuário que prospectou
- * ou assumiu a conversa (ex.: Christyan -> responde como Christyan, não como Marcelo).
+ * mantendo 1 playbook único por cliente com hierarquia estrita e sem ambiguidade:
  *
- * Prioridade:
- * 1. Override configurado no playbook para o `speakerUser.userId` (displayName / roleTitle);
- * 2. Nome real do usuário cadastrado no tenant (`speakerUser.userName`) + cargo padrão do playbook;
- * 3. Fallback para `profile.attendantName` / `profile.attendantRole` quando não há usuário vinculado.
+ * 1. Identidade dinâmica do usuário vinculado à prospecção/conversa (ou selecionado no simulador):
+ *    usa `override.displayName` ou o `userName` real do cadastro (com `override.roleTitle || defaultRole`);
+ * 2. Caso não haja usuário vinculado com nome válido, usa o fallback padrão do playbook
+ *    (`profile.attendantName` + `profile.attendantRole`);
+ * 3. Se ambos estiverem vazios, retorna `attendantName: ""` e `source: "neutral_team"`,
+ *    instruindo apresentação neutra pela equipe/empresa sem inventar nome de pessoa.
  */
 export function resolveDynamicB2bSpeakerIdentity(params: {
   profile: Pick<B2bStructuredProfile, "attendantName" | "attendantRole" | "userIdentities">;
   speakerUser?: { userId?: string | null; userName?: string | null; email?: string | null } | null;
-}): { attendantName: string; attendantRole: string; source: "user_override" | "user_profile" | "playbook_default" } {
-  const defaultName = String(params.profile.attendantName || "").trim();
-  const defaultRole = String(params.profile.attendantRole || "").trim();
+}): {
+  attendantName: string;
+  attendantRole: string;
+  source: "user_override" | "user_profile" | "playbook_default" | "neutral_team";
+} {
+  const defaultName = sanitizeB2bSpeakerName(params.profile.attendantName);
+  const defaultRole = String(params.profile.attendantRole || "").trim().slice(0, 120);
   const speakerId = String(params.speakerUser?.userId || "").trim();
   const speakerEmail = String(params.speakerUser?.email || "").trim().toLowerCase();
-  const speakerName = String(params.speakerUser?.userName || "").trim();
+  const speakerName = sanitizeB2bSpeakerName(params.speakerUser?.userName);
 
   if (speakerId || speakerEmail || speakerName) {
     const overrides = params.profile.userIdentities ?? [];
@@ -206,22 +242,53 @@ export function resolveDynamicB2bSpeakerIdentity(params: {
       );
     });
 
-    const overrideName = String(matched?.displayName || "").trim();
-    const overrideRole = String(matched?.roleTitle || "").trim();
-    const resolvedName = overrideName || speakerName || defaultName;
+    const overrideName = sanitizeB2bSpeakerName(matched?.displayName);
+    const overrideRole = String(matched?.roleTitle || "").trim().slice(0, 120);
     const resolvedRole = overrideRole || defaultRole;
 
+    if (overrideName) {
+      return {
+        attendantName: overrideName,
+        attendantRole: resolvedRole,
+        source: "user_override",
+      };
+    }
+
+    if (speakerName) {
+      return {
+        attendantName: speakerName,
+        attendantRole: resolvedRole,
+        source: overrideRole ? "user_override" : "user_profile",
+      };
+    }
+
+    if (defaultName) {
+      return {
+        attendantName: defaultName,
+        attendantRole: resolvedRole,
+        source: "playbook_default",
+      };
+    }
+
     return {
-      attendantName: resolvedName,
+      attendantName: "",
       attendantRole: resolvedRole,
-      source: overrideName || overrideRole ? "user_override" : speakerName ? "user_profile" : "playbook_default",
+      source: "neutral_team",
+    };
+  }
+
+  if (defaultName) {
+    return {
+      attendantName: defaultName,
+      attendantRole: defaultRole,
+      source: "playbook_default",
     };
   }
 
   return {
-    attendantName: defaultName,
+    attendantName: "",
     attendantRole: defaultRole,
-    source: "playbook_default",
+    source: "neutral_team",
   };
 }
 
@@ -231,11 +298,84 @@ export function resolveDynamicB2bSpeakerIdentity(params: {
  */
 export function resolveB2bIdentityLabel(profile: B2bStructuredProfile): string {
   const company = profile.companyName?.trim() || "nossa empresa";
-  const name = profile.attendantName?.trim();
+  const name = sanitizeB2bSpeakerName(profile.attendantName);
   const role = profile.attendantRole?.trim();
   if (name && role) return `${name}, ${role} da ${company}`;
   if (name) return `${name}, da ${company}`;
+  if (role) return `da equipe comercial (${role}) da ${company}`;
   return `da equipe comercial da ${company}`;
+}
+
+const NON_PERSON_IDENTITY_WORDS = new Set([
+  "equipe",
+  "time",
+  "comercial",
+  "atendimento",
+  "consultor",
+  "consultora",
+  "consultoria",
+  "suporte",
+  "vendas",
+  "setor",
+  "departamento",
+  "empresa",
+  "representante",
+  "especialista",
+  "responsavel",
+  "responsável",
+]);
+
+/**
+ * Guarda determinístico pós-geração contra alucinação de nomes próprios (ex.: "Matheus", "Lucas").
+ * Atua SOMENTE quando nenhum nome próprio (`attendantName`) foi configurado/resolvido,
+ * substituindo apresentações com nome inventado por apresentação neutra da equipe/empresa.
+ */
+export function enforceB2bIdentityGuard(
+  replyText: string,
+  profile: Pick<B2bStructuredProfile, "companyName" | "attendantName" | "attendantRole">
+): { text: string; strippedInventedName: string | null } {
+  const raw = String(replyText || "");
+  if (!raw.trim()) return { text: raw, strippedInventedName: null };
+
+  // Se há nome próprio configurado/resolvido, não interfere na apresentação configurada
+  if (sanitizeB2bSpeakerName(profile.attendantName)) {
+    return { text: raw, strippedInventedName: null };
+  }
+
+  const company = profile.companyName?.trim() || "nossa empresa";
+  const companyTokens = new Set(
+    normalizeText(company)
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2)
+  );
+  const neutralPhrase = `Sou ${resolveB2bIdentityLabel(profile)}`;
+  let strippedInventedName: string | null = null;
+
+  // Captura padrões clássicos em que o LLM inventa nome próprio ("Me chamo Matheus", "Aqui é o Lucas", "Meu nome é Ana", "Sou o Carlos")
+  const inventedNameRegex =
+    /\b(?:me\s+chamo|meu\s+nome\s+[eé]|eu\s+sou\s+(?:o|a)|sou\s+(?:o|a)|aqui\s+[eé]\s+(?:o|a)|aqui\s+quem\s+fala\s+[eé]\s+(?:o|a)|fala\s+(?:o|a))\s+([A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{2,20})(?:\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]{2,20})?(?=\s*(?:[,!.\-–]|da\b|do\b|de\b|aqui\b|e\b|que\b|pela\b|pelo\b|$))/gi;
+
+  const cleaned = raw.replace(inventedNameRegex, (fullMatch, firstWord: string, offset: number, source: string) => {
+    const normWord = normalizeText(firstWord);
+    if (NON_PERSON_IDENTITY_WORDS.has(normWord) || companyTokens.has(normWord)) {
+      return fullMatch;
+    }
+    strippedInventedName = firstWord;
+    // Evita duplicar "da {empresa}" se o trecho logo seguinte já disser "da {empresa}"
+    const tail = source.slice(offset + fullMatch.length);
+    if (/^\s*,?\s*(?:da|do|de)\s+/i.test(tail)) {
+      return "Sou da equipe comercial";
+    }
+    return neutralPhrase;
+  });
+
+  // Limpa eventual duplicidade leve ("Sou da equipe comercial da X, da X")
+  const normalizedOutput = cleaned
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([,!?.])/g, "$1")
+    .trim();
+
+  return { text: normalizedOutput, strippedInventedName };
 }
 
 export function buildB2bSystemInstruction(params: {
@@ -263,7 +403,20 @@ export function buildB2bSystemInstruction(params: {
   const now = params.now ?? new Date();
   const clock = getBrasiliaClock(now);
   const companyName = profile.companyName?.trim() || "Empresa";
-  const identityLabel = resolveB2bIdentityLabel(profile);
+  const cleanAttendantName = sanitizeB2bSpeakerName(profile.attendantName);
+  const cleanAttendantRole = String(profile.attendantRole || "").trim();
+  const identityLabel = resolveB2bIdentityLabel({
+    ...profile,
+    companyName,
+    attendantName: cleanAttendantName,
+    attendantRole: cleanAttendantRole,
+  });
+  const identityRuleLine = cleanAttendantName
+    ? `- IDENTIDADE DO CONSULTOR (EXATA): Se perguntarem "Qual é seu nome?" ou "Com quem eu falo?", responda usando EXATAMENTE o nome "${cleanAttendantName}" ("${identityLabel}"). NUNCA invente outro nome; é TERMINANTEMENTE PROIBIDO dizer "Meu nome é assistente virtual", "Sou um bot" ou "Sou inteligência artificial".`
+    : `- IDENTIDADE NEUTRA PELA EQUIPE (PROIBIDO INVENTAR NOME): Nenhum nome próprio de pessoa foi configurado para esta conversa. É TERMINANTEMENTE PROIBIDO inventar qualquer nome próprio de pessoa (como "Matheus", "Lucas", "Carlos", "João", "Ana", etc.). Se perguntarem "Qual é seu nome?" ou "Com quem eu falo?", apresente-se de forma natural e neutra como "${identityLabel}" (ex.: "Aqui é ${identityLabel}!" ou "Falo ${identityLabel}!"), sem inventar nome de pessoa; é TERMINANTEMENTE PROIBIDO dizer "Meu nome é assistente virtual", "Sou um bot" ou "Sou inteligência artificial".`;
+  const askNameScenarioLine = cleanAttendantName
+    ? `   - Responda primeiro à pergunta dele de forma natural ("Me chamo ${cleanAttendantName}${cleanAttendantRole ? `, ${cleanAttendantRole} da ${companyName}` : `, da ${companyName}`}") e retome o assunto com leveza em 1 frase.`
+    : `   - NENHUM nome próprio foi configurado: responda de forma natural e neutra representando a equipe ("Aqui é ${identityLabel}!" — JAMAIS invente um nome de pessoa como "Matheus" ou similar) e retome o assunto com leveza em 1 frase.`;
   const style = profile.conversationStyle ?? "natural_consultivo";
   const responseLength = profile.responseLength ?? "curto";
   const autoGreeting = profile.autoGreeting !== false;
@@ -334,7 +487,8 @@ COMO AGIR AGORA (OBRIGATÓRIO):
 - QUEM SOMOS NÓS (VOCÊ): ${identityLabel}. Nós somos o FORNECEDOR / PARCEIRO COMERCIAL que tomou a iniciativa de chamar a empresa "${prospectName}" para apresentar nossa solução.
 - QUEM É O OUTRO LADO (USUÁRIO): "${prospectName}"${prospectCityState ? ` (${prospectCityState})` : ""}${prospectNiche ? ` — nicho: ${prospectNiche}` : ""}. Eles são a empresa PROSPECTADA.
 - JAMAIS INVERTER PAPÉIS: Nós NUNCA somos um cliente querendo contratar "${prospectName}". Nunca invente eventos, datas, quantidades de convidados ou pedidos para responder formulários automáticos deles.
-- IDENTIDADE HUMANA OBRIGATÓRIA: Se perguntarem "Qual é seu nome?" ou "Com quem eu falo?", responda naturalmente como "${identityLabel}". É TERMINANTEMENTE PROIBIDO dizer "Meu nome é assistente virtual", "Sou um bot" ou "Sou inteligência artificial".
+- IDENTIDADE:
+${identityRuleLine}
 
 === CONTEXTO TEMPORAL REAL (BRASÍLIA / AMERICA/SAO_PAULO) ===
 - Data e hora atual: ${clock.dateTimeBr}
@@ -364,7 +518,7 @@ ${autoReplyAlert}
    - AINDA NÃO apresentamos o que fazemos! Apresente-se brevemente (${identityLabel}), explique em 1–2 frases o que oferecemos (usando o Pitch Rápido / Apresentação acima) e faça APENAS 1 pergunta leve para saber se eles usam isso ou têm demanda/interesse.
    - NÃO chame \`qualify_b2b_prospect\` ainda e NÃO peça medidas/orçamento antes de saber se faz sentido para eles!
 2. **Lead perguntou quem você é ("Qual seu nome?", "Com quem falo?"):**
-   - Responda primeiro à pergunta dele de forma natural ("${profile.attendantName?.trim() ? `Me chamo ${profile.attendantName.trim()}, ${profile.attendantRole?.trim() ? `${profile.attendantRole.trim()} da ${companyName}` : `da ${companyName}`}` : `Sou ${identityLabel}`}"...) e retome o assunto com leveza em 1 frase.
+${askNameScenarioLine}
 3. **NAVEGAÇÃO EM MENUS AUTOMÁTICOS (URAs / [Opções do Menu Recebido]):**
    - Se a empresa responder com menu numerado ou lista de setores (ex.: [Opções do Menu Recebido]), responda imediatamente escolhendo apenas o número ou nome exato da opção ligada a Compras, Comercial, Eventos, Produção ou Vendas.
 4. **Lead demonstrou interesse inicial ou abriu espaço para parceria/indicação:**

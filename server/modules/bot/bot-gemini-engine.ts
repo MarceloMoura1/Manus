@@ -40,6 +40,7 @@ import {
 } from "../crm/prospecting/brasilia-greeting";
 import {
   buildB2bSystemInstruction,
+  enforceB2bIdentityGuard,
   isExplicitPdfResendRequest,
   isSimpleAcknowledgement,
   resolveB2bIdentityLabel,
@@ -762,6 +763,13 @@ ${tenantMemoryBlock}${activeScriptsBlock}${restaurantMenuBlock}`;
     }
 
     let replyText = (aiResult.text || "").trim();
+    if (b2bCtx?.isB2bProspecting && replyText) {
+      replyText = enforceB2bIdentityGuard(replyText, {
+        companyName,
+        attendantName: b2bCtx.aiProfile?.attendantName,
+        attendantRole: b2bCtx.aiProfile?.attendantRole,
+      }).text;
+    }
     if (botSettings.botStrictLiteralMode && replyText) {
       replyText = stripEmojisFromText(replyText);
     }

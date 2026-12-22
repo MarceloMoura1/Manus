@@ -27,6 +27,7 @@ import {
 import {
   buildB2bSystemInstruction,
   detectProspectAutoReply,
+  enforceB2bIdentityGuard,
   isExplicitPdfResendRequest,
   isSimpleAcknowledgement,
   parseUserIdentitiesJson,
@@ -2198,6 +2199,9 @@ export async function simulateB2bProspectingReply(
     autoGreeting: merged.autoGreeting !== false,
     now: simNow,
   });
+  if (replyText) {
+    replyText = enforceB2bIdentityGuard(replyText, merged).text;
+  }
 
   let wouldSendPortfolioPdf = false;
   if (
