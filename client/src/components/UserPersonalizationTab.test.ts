@@ -3,6 +3,7 @@ import {
   conversationBackgroundMode,
   conversationBackgroundSaveInput,
   hasUnsavedConversationBackground,
+  mergeConversationAppearanceDraft,
   persistedCustomBackgroundFromUpload,
 } from "./UserPersonalizationTab";
 
@@ -141,5 +142,55 @@ describe("UserPersonalizationTab save flow", () => {
         hasCustomImage: true,
       })
     ).toBe("custom");
+  });
+
+  it("preserva estilo de balão, cores dos balões, cor de notificação e cor de seleção ao enviar imagem de fundo", () => {
+    const existing = {
+      backgroundType: "preset" as const,
+      presetId: "solid-blue",
+      customImageUrl: null,
+      hasCustomImage: false,
+      incomingBubbleColor: "#DBEAFE",
+      outgoingBubbleColor: "#1E293B",
+      bubbleStyle: "glassmorphism" as const,
+      notificationBadgeColor: "#10B981",
+      selectedItemColor: "#EFF6FF",
+    };
+
+    const withUploadedImage = mergeConversationAppearanceDraft(existing, {
+      backgroundType: "custom",
+      presetId: null,
+      customImageUrl: "blob:preview-uploaded",
+      hasCustomImage: true,
+    });
+
+    expect(withUploadedImage).toMatchObject({
+      backgroundType: "custom",
+      presetId: null,
+      customImageUrl: "blob:preview-uploaded",
+      hasCustomImage: true,
+      incomingBubbleColor: "#DBEAFE",
+      outgoingBubbleColor: "#1E293B",
+      bubbleStyle: "glassmorphism",
+      notificationBadgeColor: "#10B981",
+      selectedItemColor: "#EFF6FF",
+    });
+
+    // Também preserva ao mesclar resposta do servidor (que não retorna campos de localStorage)
+    const serverSaved = {
+      backgroundType: "custom" as const,
+      presetId: null,
+      customImageUrl: "/api/user-personalization/background?v=0123456789abcdef",
+      hasCustomImage: true,
+      incomingBubbleColor: "#DBEAFE",
+      outgoingBubbleColor: "#1E293B",
+    };
+    const mergedAfterSave = mergeConversationAppearanceDraft(withUploadedImage, serverSaved);
+    expect(mergedAfterSave).toMatchObject({
+      customImageUrl: "/api/user-personalization/background?v=0123456789abcdef",
+      bubbleStyle: "glassmorphism",
+      notificationBadgeColor: "#10B981",
+      selectedItemColor: "#EFF6FF",
+    });
   });
 });

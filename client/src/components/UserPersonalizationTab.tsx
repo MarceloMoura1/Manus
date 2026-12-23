@@ -112,6 +112,26 @@ const BUBBLE_STYLE_OPTIONS: ReadonlyArray<{
   },
 ];
 
+export function mergeConversationAppearanceDraft(
+  base: ConversationBackgroundPreference,
+  patch: Partial<ConversationBackgroundPreference>
+): ConversationBackgroundPreference {
+  const merged = {
+    ...base,
+    ...patch,
+    bubbleStyle: patch.bubbleStyle ?? base.bubbleStyle ?? "classic_tail",
+    notificationBadgeColor:
+      patch.notificationBadgeColor !== undefined
+        ? patch.notificationBadgeColor
+        : (base.notificationBadgeColor ?? null),
+    selectedItemColor:
+      patch.selectedItemColor !== undefined
+        ? patch.selectedItemColor
+        : (base.selectedItemColor ?? null),
+  };
+  return normalizeConversationBackgroundPreference(merged);
+}
+
 export function hasUnsavedConversationBackground(
   draft: ConversationBackgroundPreference | null,
   saved: ConversationBackgroundPreference,
@@ -295,22 +315,22 @@ export function UserPersonalizationTab() {
     setPendingImage(null);
     setObjectUrl(null);
     setPreview(
-      backgroundType === "preset"
-        ? normalizeConversationBackgroundPreference({
-            backgroundType,
-            presetId: presetId ?? null,
-            customImageUrl: null,
-            hasCustomImage: false,
-            bubbleStyle: visiblePreference.bubbleStyle,
-            incomingBubbleColor: visiblePreference.incomingBubbleColor,
-            outgoingBubbleColor: visiblePreference.outgoingBubbleColor,
-          })
-        : {
-            ...DEFAULT_CONVERSATION_BACKGROUND,
-            bubbleStyle: visiblePreference.bubbleStyle,
-            incomingBubbleColor: visiblePreference.incomingBubbleColor,
-            outgoingBubbleColor: visiblePreference.outgoingBubbleColor,
-          }
+      mergeConversationAppearanceDraft(
+        visiblePreference,
+        backgroundType === "preset"
+          ? {
+              backgroundType,
+              presetId: presetId ?? null,
+              customImageUrl: null,
+              hasCustomImage: false,
+            }
+          : {
+              backgroundType: "default",
+              presetId: null,
+              customImageUrl: null,
+              hasCustomImage: false,
+            }
+      )
     );
     setControlMode(
       backgroundType === "preset"
@@ -321,8 +341,7 @@ export function UserPersonalizationTab() {
 
   const selectBubbleStyle = (style: ConversationBubbleStyle) => {
     setPreview(prev =>
-      normalizeConversationBackgroundPreference({
-        ...(prev ?? personalization.preference),
+      mergeConversationAppearanceDraft(prev ?? personalization.preference, {
         bubbleStyle: style,
       })
     );
@@ -337,15 +356,14 @@ export function UserPersonalizationTab() {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     setObjectUrl(nextUrl);
     setPendingImage(file);
-    setPreview({
-      backgroundType: "custom",
-      presetId: null,
-      customImageUrl: nextUrl,
-      hasCustomImage: true,
-      bubbleStyle: visiblePreference.bubbleStyle,
-      incomingBubbleColor: visiblePreference.incomingBubbleColor,
-      outgoingBubbleColor: visiblePreference.outgoingBubbleColor,
-    });
+    setPreview(
+      mergeConversationAppearanceDraft(visiblePreference, {
+        backgroundType: "custom",
+        presetId: null,
+        customImageUrl: nextUrl,
+        hasCustomImage: true,
+      })
+    );
     setControlMode("custom");
   };
 
@@ -354,8 +372,7 @@ export function UserPersonalizationTab() {
     color: string | null
   ) => {
     setPreview(
-      normalizeConversationBackgroundPreference({
-        ...visiblePreference,
+      mergeConversationAppearanceDraft(visiblePreference, {
         [direction === "incoming"
           ? "incomingBubbleColor"
           : "outgoingBubbleColor"]: color,
@@ -368,8 +385,7 @@ export function UserPersonalizationTab() {
     color: string | null
   ) => {
     setPreview(
-      normalizeConversationBackgroundPreference({
-        ...visiblePreference,
+      mergeConversationAppearanceDraft(visiblePreference, {
         [field]: color,
       })
     );
@@ -416,7 +432,7 @@ export function UserPersonalizationTab() {
           );
         utils.userPersonalization.get.setData(
           personalization.cacheIdentity,
-          saved
+          mergeConversationAppearanceDraft(preview, saved)
         );
         setPreview(null);
         setPendingImage(null);
@@ -440,7 +456,7 @@ export function UserPersonalizationTab() {
       );
       utils.userPersonalization.get.setData(
         personalization.cacheIdentity,
-        saved
+        mergeConversationAppearanceDraft(preview, saved)
       );
       setPreview(null);
       toast.success("Fundo e estilo da conversa salvos.");

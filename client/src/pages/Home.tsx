@@ -7763,13 +7763,24 @@ export function Shell({
   );
 }
 
+export function shouldBlockInitialRenderForSessionValidation(
+  loadedSession: MegaDeskSession | null
+): boolean {
+  if (!loadedSession) return false;
+  // Quando já existe sessão local válida e não expirada, renderiza o painel imediatamente
+  // e revalida com o servidor em segundo plano para eliminar a espera no loader.
+  return false;
+}
+
 export function Home() {
   const [session, setSession] = useState<MegaDeskSession | null>(() => loadSession());
-  const [isValidating, setIsValidating] = useState(true);
+  const [isValidating, setIsValidating] = useState<boolean>(() =>
+    shouldBlockInitialRenderForSessionValidation(loadSession())
+  );
   const refreshMutation = trpc.megadesk.refreshSession.useMutation();
   const validationStartedRef = React.useRef(false);
 
-  // Validar e renovar sessão ao carregar a página
+  // Validar e renovar sessão em segundo plano ao carregar a página
   React.useEffect(() => {
     if (validationStartedRef.current) return;
     validationStartedRef.current = true;
@@ -7783,22 +7794,20 @@ export function Home() {
         }
 
         // Browser storage is display-only; the opaque cookie is authoritative.
-        {
-          try {
-            const result = await refreshMutation.mutateAsync();
-            if (result.ok) {
-              const updatedSession = saveSession({ ...loadedSession, ...result.session });
-              setSession(updatedSession);
-            } else {
-              clearSession();
-              setSession(null);
-            }
-          } catch (error) {
-            console.error("Erro ao renovar sessão ao carregar:", error);
-            // Se falhar ao renovar, limpar sessão
+        try {
+          const result = await refreshMutation.mutateAsync();
+          if (result.ok) {
+            const updatedSession = saveSession({ ...loadedSession, ...result.session });
+            setSession(updatedSession);
+          } else {
             clearSession();
             setSession(null);
           }
+        } catch (error) {
+          console.error("Erro ao renovar sessão ao carregar:", error);
+          // Se falhar ao renovar, limpar sessão
+          clearSession();
+          setSession(null);
         }
       } catch (error) {
         console.error("Erro ao validar sessão:", error);

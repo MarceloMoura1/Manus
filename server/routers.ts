@@ -2218,9 +2218,94 @@ export const appRouter = router({
     refreshSession: megadeskProcedure
       .input(z.void())
       .mutation(async ({ ctx }) => {
-        await hydrateSyncState();
-        const client = clients.find((item) => item.clientId === ctx.tenantId);
-        const user = client?.users.find((item) => item.id === ctx.operationalUserId);
+        let client:
+          | {
+              clientId: string;
+              company: string;
+              plan: string;
+              modules: string[];
+              nicheProfile?: any;
+              enabledModules?: any;
+              accessReleased: boolean;
+              status: string;
+            }
+          | undefined;
+        let user:
+          | {
+              id: string;
+              email: string;
+              name: string;
+              role: any;
+              status: "active" | "blocked";
+              permissions?: string[];
+            }
+          | undefined;
+
+        try {
+          const [rows] = (await getPool().execute(
+            `SELECT c.client_id AS clientId, c.company, c.plan, c.modules_json AS modulesJson,
+                    c.niche_profile AS nicheProfile, c.enabled_modules AS enabledModules,
+                    c.access_released AS accessReleased, c.status AS clientStatus,
+                    u.user_id AS userId, u.name AS userName, u.email AS userEmail,
+                    u.role AS userRole, u.status AS userStatus, u.permissions_json AS permissionsJson
+             FROM megadesk_domain_clients c
+             JOIN megadesk_domain_client_users u
+               ON u.client_id = c.client_id AND u.user_id = ?
+             WHERE c.client_id = ?
+             LIMIT 1`,
+            [ctx.operationalUserId, ctx.tenantId]
+          )) as [Array<Record<string, any>>, unknown];
+          const row = rows?.[0];
+          if (row) {
+            const parseJsonArray = (val: unknown): any[] => {
+              if (Array.isArray(val)) return val;
+              if (typeof val === "string") {
+                try {
+                  const parsed = JSON.parse(val);
+                  return Array.isArray(parsed) ? parsed : [];
+                } catch {
+                  return [];
+                }
+              }
+              return [];
+            };
+            const enabledParsed =
+              row.enabledModules == null
+                ? undefined
+                : parseJsonArray(row.enabledModules);
+            client = {
+              clientId: String(row.clientId),
+              company: String(row.company ?? ""),
+              plan: String(row.plan ?? ""),
+              modules: parseJsonArray(row.modulesJson),
+              nicheProfile: row.nicheProfile ?? "personalizado",
+              enabledModules: enabledParsed,
+              accessReleased: Boolean(Number(row.accessReleased)),
+              status: String(row.clientStatus ?? ""),
+            };
+            user = {
+              id: String(row.userId),
+              name: String(row.userName ?? ""),
+              email: String(row.userEmail ?? ""),
+              role: row.userRole,
+              status: (row.userStatus === "active" ? "active" : "blocked") as "active" | "blocked",
+              permissions: parseJsonArray(row.permissionsJson),
+            };
+          }
+        } catch {
+          // Fallback para estado em memória caso não haja pool SQL ativo (ex: testes)
+        }
+
+        if (!client || !user) {
+          await hydrateSyncState();
+          const memClient = clients.find((item) => item.clientId === ctx.tenantId);
+          const memUser = memClient?.users.find((item) => item.id === ctx.operationalUserId);
+          if (memClient && memUser) {
+            client = memClient;
+            user = memUser;
+          }
+        }
+
         if (!client || !user || user.status !== "active" || !client.accessReleased || client.status !== "active") {
           audit("MegaDesk", "Refresh negado por identidade ou estado inválido", ctx.tenantId, false);
           throw new TRPCError({ code: "UNAUTHORIZED", message: "Sessão expirada. Faça login novamente." });

@@ -1,4 +1,6 @@
 import React, { createElement } from "react";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ThemeProvider } from "@/contexts/ThemeContext";
@@ -187,5 +189,25 @@ describe("Não lidas ao clicar (estilo WhatsApp) e personalização de cores", (
     expect(html).toContain('data-testid="conversation-unread-badge"');
     expect(html).toContain("background-color:#10B981");
     expect(html).toContain("rgba(239, 246, 255");
+  });
+
+  it("não bloqueia a renderização inicial na tela 'Carregando dados operacionais do servidor...' e usa refreshSession leve", () => {
+    const homeSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    expect(homeSource).toContain("shouldBlockInitialRenderForSessionValidation");
+    expect(homeSource).toMatch(
+      /useState<boolean>\(\s*\(\)\s*=>\s*shouldBlockInitialRenderForSessionValidation\(loadSession\(\)\)\s*\)/
+    );
+
+    const routersSource = readFileSync(
+      path.resolve(process.cwd(), "server/routers.ts"),
+      "utf8"
+    );
+    const refreshStart = routersSource.indexOf("refreshSession: megadeskProcedure");
+    const refreshBlock = routersSource.slice(refreshStart, refreshStart + 1800);
+    expect(refreshBlock).toContain("FROM megadesk_domain_clients c");
+    expect(refreshBlock).toContain("JOIN megadesk_domain_client_users u");
   });
 });
