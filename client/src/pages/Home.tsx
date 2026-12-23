@@ -6889,8 +6889,12 @@ export function AuthenticatedShell({
   }, [session, enabledModules, active, navigateToRoute]);
 
   const doLogout = async () => {
+    void queryClient.cancelQueries();
     try {
-      await logoutMutation.mutateAsync();
+      await Promise.race([
+        logoutMutation.mutateAsync(),
+        new Promise((resolve) => window.setTimeout(resolve, 2500)),
+      ]);
     } catch {
       // ignore
     }
@@ -6898,6 +6902,7 @@ export function AuthenticatedShell({
     queryClient.clear();
     localStorage.removeItem(MEGADESK_SESSION_KEY);
     localStorage.removeItem(MEGADESK_ACTIVE_PAGE_KEY);
+    localStorage.removeItem("MEGADESK_SELECTED_CONVERSATION_ID");
     localStorage.removeItem("megadesk-session-token");
     localStorage.removeItem("manus-runtime-user-info");
     if (onLogout) {
@@ -7780,8 +7785,24 @@ export function Home() {
   const [isValidating, setIsValidating] = useState<boolean>(() =>
     shouldBlockInitialRenderForSessionValidation(loadSession())
   );
+  const queryClient = useQueryClient();
   const refreshMutation = trpc.megadesk.refreshSession.useMutation();
   const validationStartedRef = React.useRef(false);
+  const lastLoginAtRef = React.useRef<number>(0);
+
+  const handleHomeLogin = React.useCallback((newSession: MegaDeskSession) => {
+    lastLoginAtRef.current = Date.now();
+    queryClient.clear();
+    const persisted = saveSession(newSession);
+    setSession(persisted);
+  }, [queryClient]);
+
+  const handleHomeLogout = React.useCallback(() => {
+    lastLoginAtRef.current = 0;
+    clearSession();
+    queryClient.clear();
+    setSession(null);
+  }, [queryClient]);
 
   // Validar e renovar sessão em segundo plano ao carregar a página
   React.useEffect(() => {
@@ -7826,15 +7847,19 @@ export function Home() {
 
   React.useEffect(() => {
     const handleInvalidated = () => {
+      // Evita que um 401 atrasado de uma requisição em voo derrube uma sessão recém-criada no login
+      if (Date.now() - lastLoginAtRef.current < 3000) return;
       clearSession();
+      queryClient.clear();
       localStorage.removeItem(MEGADESK_ACTIVE_PAGE_KEY);
+      localStorage.removeItem("MEGADESK_SELECTED_CONVERSATION_ID");
       localStorage.removeItem("megadesk-session-token");
       localStorage.removeItem("manus-runtime-user-info");
       setSession(null);
     };
     window.addEventListener("megadesk-session-invalidated", handleInvalidated);
     return () => window.removeEventListener("megadesk-session-invalidated", handleInvalidated);
-  }, []);
+  }, [queryClient]);
 
   useSessionRefresh(session, setSession);
 
@@ -7843,13 +7868,13 @@ export function Home() {
   }
 
   if (!session) {
-    return <MegaDeskLoginGate onLogin={setSession} />;
+    return <MegaDeskLoginGate onLogin={handleHomeLogin} />;
   }
 
   return (
     <Shell
       session={session}
-      onLogout={() => setSession(null)}
+      onLogout={handleHomeLogout}
       onSessionUpdate={setSession}
     />
   );

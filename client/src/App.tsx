@@ -140,7 +140,11 @@ export default function App() {
           transformer: superjson,
           async fetch(url, options) {
             const response = await fetch(url, { ...options, credentials: "include" });
-            if (response.status === 401 && typeof window !== "undefined") {
+            const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : "";
+            const isAuthTransitionCall =
+              urlStr.includes("megadesk.loginByEmail") ||
+              urlStr.includes("megadesk.logout");
+            if (response.status === 401 && !isAuthTransitionCall && typeof window !== "undefined") {
               window.dispatchEvent(new CustomEvent("megadesk-session-invalidated"));
             }
             return response;

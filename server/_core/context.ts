@@ -67,14 +67,18 @@ export async function createContext(
   let user: User | null = null;
   let operationalSession: Awaited<ReturnType<typeof resolveOperationalSessionReadOnly>> = null;
 
-  // 1. Try Manus OAuth session
-  try {
-    user = await getWriteFreezeCoordinator().withWriteLease(
-      "auth:manus-session-touch",
-      () => sdk.authenticateRequest(opts.req),
-    );
-  } catch {
-    user = null;
+  // 1. Try Manus OAuth session only when the OAuth cookie is actually present,
+  // avoiding write-lease contention and "[Auth] Missing session cookie" spam on every operational request.
+  const rawCookieHeader = opts.req.headers?.cookie ?? "";
+  if (rawCookieHeader.includes("app_session_id=")) {
+    try {
+      user = await getWriteFreezeCoordinator().withWriteLease(
+        "auth:manus-session-touch",
+        () => sdk.authenticateRequest(opts.req),
+      );
+    } catch {
+      user = null;
+    }
   }
 
   // 2. Fallback: try MegaAdmin own session cookie

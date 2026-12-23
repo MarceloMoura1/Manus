@@ -2176,22 +2176,113 @@ export const appRouter = router({
       .mutation(async ({ input, ctx }) => {
         try { assertOperationalCsrf(ctx.req); }
         catch { throw new TRPCError({ code: "FORBIDDEN", message: "Origem da requisição não autorizada." }); }
-        await hydrateSyncState();
         const email = input.email.trim().toLowerCase();
-        const candidates = resolveTenantLoginCandidates(clients, email);
+        const invalidLogin = () => new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou senha inválidos." });
+
+        type LoginCandidate = {
+          tenant: {
+            clientId: string;
+            company: string;
+            plan: string;
+            modules: string[];
+            nicheProfile?: any;
+            enabledModules?: any;
+            accessReleased: boolean;
+            status: string;
+          };
+          user: {
+            id: string;
+            name: string;
+            email: string;
+            role: "admin" | "manager" | "agent" | "viewer";
+            status: "active" | "blocked";
+            permissions?: string[];
+          };
+          passwordHash: string | null;
+        };
+
+        let candidates: LoginCandidate[] = [];
+        let queriedSql = false;
+
+        try {
+          const [rows] = (await getPool().execute(
+            `SELECT c.client_id AS clientId, c.company, c.plan, c.modules_json AS modulesJson,
+                    c.niche_profile AS nicheProfile, c.enabled_modules AS enabledModules,
+                    c.access_released AS accessReleased, c.status AS clientStatus,
+                    u.user_id AS userId, u.name AS userName, u.email AS userEmail,
+                    u.role AS userRole, u.status AS userStatus, u.permissions_json AS permissionsJson,
+                    u.password_hash AS passwordHash
+             FROM megadesk_domain_client_users u
+             INNER JOIN megadesk_domain_clients c ON c.client_id = u.client_id
+             WHERE LOWER(TRIM(u.email)) = ?
+               AND u.status = 'active'
+               AND c.status = 'active'
+               AND c.access_released = 1`,
+            [email],
+          )) as [Array<Record<string, any>>, unknown];
+          queriedSql = true;
+          const parseJsonArray = (val: unknown): string[] => {
+            if (Array.isArray(val)) return val.map(String);
+            if (typeof val === "string" && val.trim()) {
+              try {
+                const parsed = JSON.parse(val);
+                return Array.isArray(parsed) ? parsed.map(String) : [];
+              } catch {
+                return [];
+              }
+            }
+            return [];
+          };
+          candidates = (rows ?? []).map((row) => ({
+            tenant: {
+              clientId: String(row.clientId),
+              company: String(row.company ?? ""),
+              plan: String(row.plan ?? ""),
+              modules: parseJsonArray(row.modulesJson),
+              nicheProfile: row.nicheProfile ?? "personalizado",
+              enabledModules: row.enabledModules == null ? undefined : parseJsonArray(row.enabledModules),
+              accessReleased: Boolean(Number(row.accessReleased)),
+              status: String(row.clientStatus ?? ""),
+            },
+            user: {
+              id: String(row.userId),
+              name: String(row.userName ?? ""),
+              email: String(row.userEmail ?? "").trim().toLowerCase(),
+              role: (row.userRole === "admin" || row.userRole === "manager" || row.userRole === "agent" || row.userRole === "viewer"
+                ? row.userRole
+                : "viewer"),
+              status: "active" as const,
+              permissions: parseJsonArray(row.permissionsJson),
+            },
+            passwordHash: typeof row.passwordHash === "string" ? row.passwordHash : null,
+          }));
+        } catch {
+          // Fallback para estado em memória em testes sem pool SQL
+        }
+
+        if (!queriedSql) {
+          await hydrateSyncState();
+          const memCandidates = resolveTenantLoginCandidates(clients, email);
+          const candidateIds = memCandidates.map(({ user }) => user.id);
+          const credRows = candidateIds.length ? await getDb()
+            .select({ userId: megadeskDomainClientUsers.userId, passwordHash: megadeskDomainClientUsers.passwordHash })
+            .from(megadeskDomainClientUsers)
+            .where(inArray(megadeskDomainClientUsers.userId, candidateIds)) : [];
+          const hashes = new Map(credRows.map(row => [row.userId, row.passwordHash]));
+          candidates = memCandidates.map(({ tenant, user }) => ({
+            tenant,
+            user,
+            passwordHash: hashes.get(user.id) ?? null,
+          }));
+        }
+
         if (candidates.length === 0) await bcrypt.compare(input.password, await invalidTenantCredentialHash);
-        const candidateIds = candidates.map(({ user }) => user.id);
-        const credRows = candidateIds.length ? await getDb()
-          .select({ userId: megadeskDomainClientUsers.userId, passwordHash: megadeskDomainClientUsers.passwordHash })
-          .from(megadeskDomainClientUsers)
-          .where(inArray(megadeskDomainClientUsers.userId, candidateIds)) : [];
-        const hashes = new Map(credRows.map(row => [row.userId, row.passwordHash]));
         const checks = await Promise.all(candidates.map(async candidate => {
-          const hash = hashes.get(candidate.user.id);
-          return hash && await bcrypt.compare(input.password, hash) ? candidate : null;
+          return candidate.passwordHash && await bcrypt.compare(input.password, candidate.passwordHash)
+            ? candidate
+            : null;
         }));
         const matches = checks.filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
-        const invalidLogin = () => new TRPCError({ code: "UNAUTHORIZED", message: "E-mail ou senha inválidos." });
         if (matches.length !== 1) {
           audit("MegaDesk", matches.length > 1 ? "Login negado por credencial ambígua" : "Login negado por credencial inválida", undefined, false);
           throw invalidLogin();
@@ -2203,7 +2294,7 @@ export const appRouter = router({
         const effectiveModules = resolveEffectiveUserModules(companyModules, permissions);
         const userPermissions = extractUserAllowedModules(user.permissions ?? permissions);
         audit("MegaDesk", "Login realizado", client.clientId);
-        await persistSyncState();
+        // Não chama persistSyncState() aqui para evitar regravar todo o snapshot do banco a cada login.
         return {
           ok: true,
           session: {

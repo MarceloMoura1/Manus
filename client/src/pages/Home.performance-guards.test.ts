@@ -52,4 +52,36 @@ describe("Guardas de performance contra lentidão e cascata de requisições", (
     expect(waStatusBlock).toContain("refetchInterval: 60_000");
     expect(waStatusBlock).toContain("refetchOnWindowFocus: false");
   });
+
+  it("evita persistSyncState no loginByEmail, evita write-lease OAuth sem cookie e protege login/logout contra 401 atrasado", () => {
+    const routersSource = readFileSync(
+      path.resolve(process.cwd(), "server/routers.ts"),
+      "utf8"
+    );
+    const loginStart = routersSource.indexOf("loginByEmail: publicProcedure");
+    const loginEnd = routersSource.indexOf("refreshSession: megadeskProcedure", loginStart);
+    const loginBlock = routersSource.slice(loginStart, loginEnd);
+    expect(loginBlock).toContain("FROM megadesk_domain_client_users u");
+    expect(loginBlock).not.toContain("await persistSyncState()");
+
+    const contextSource = readFileSync(
+      path.resolve(process.cwd(), "server/_core/context.ts"),
+      "utf8"
+    );
+    expect(contextSource).toContain('rawCookieHeader.includes("app_session_id=")');
+
+    const appSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/App.tsx"),
+      "utf8"
+    );
+    expect(appSource).toContain('urlStr.includes("megadesk.loginByEmail")');
+    expect(appSource).toContain('urlStr.includes("megadesk.logout")');
+
+    const homeSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    expect(homeSource).toContain("lastLoginAtRef");
+    expect(homeSource).toContain("void queryClient.cancelQueries();");
+  });
 });
