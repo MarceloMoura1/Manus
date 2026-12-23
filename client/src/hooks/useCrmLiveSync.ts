@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import { trpc } from "@/lib/trpc";
+import { socketOrigin } from "@/lib/trpc-url";
 
 export interface UseCrmLiveSyncOptions {
   invalidateOpportunities?: boolean;
@@ -28,7 +29,7 @@ export function useCrmLiveSync(options: UseCrmLiveSyncOptions = {}) {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const socket = io(window.location.origin, {
+    const socket = io(socketOrigin(), {
       path: "/api/ws/whatsapp",
       withCredentials: true,
     });

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { io } from "socket.io-client";
 import { navigateToPlatform } from "@/lib/platformRouting";
 import { trpc } from "@/lib/trpc";
+import { socketOrigin } from "@/lib/trpc-url";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "@/contexts/ThemeContext";
 import ErrorBoundary from "@/components/ErrorBoundary";
@@ -39,6 +40,7 @@ import { ConversationActivityEvent } from "@/components/ConversationActivityEven
 import { formatConversationTime, formatDate, formatTime } from "@/lib/conversationDateTime";
 import {
   appendSocketMessageToTimelineCache,
+  buildConversationPreviewFingerprint,
   composeConversationTimeline,
   reconcileConversationMessages,
 } from "@/lib/conversationTimeline";
@@ -2256,6 +2258,8 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const lastMarkAsReadRpcAtRef = React.useRef<Record<string, number>>({});
   const lastAutoMarkedConvRef = React.useRef<string | null>(null);
   const selectedConversationRef = React.useRef<string | null>(selectedConversation);
+  const refetchMessagesRef = React.useRef(refetchMessages);
+  refetchMessagesRef.current = refetchMessages;
   React.useEffect(() => {
     selectedConversationRef.current = selectedConversation;
   }, [selectedConversation]);
@@ -2466,6 +2470,9 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     }
   }, [dateFrom, dateTo, debouncedSearchTerm, ownerFilter, selectedFilter, utils.conversations.list]);
 
+  const markConversationReadRef = React.useRef(markConversationRead);
+  markConversationReadRef.current = markConversationRead;
+
   React.useEffect(() => {
     if (!selectedConversation) {
       lastAutoMarkedConvRef.current = null;
@@ -2480,13 +2487,33 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     { enabled: crmHandoffState === 'resolving' && !!crmIntent && !!conversationsData },
   );
 
+  const lastSyncedConvFingerprintRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!selectedConversation) {
+      lastSyncedConvFingerprintRef.current = null;
+      return;
+    }
+    const currentRow = conversationsData?.find((c: any) => c.id === selectedConversation);
+    lastSyncedConvFingerprintRef.current = buildConversationPreviewFingerprint(currentRow);
+  }, [selectedConversation]);
+
   React.useEffect(() => {
     if (conversationsData) {
       setConversations(conversationsData);
-      // Auto-selecionar filtro: se não há conversas abertas mas há conversas bot,
-      // mudar para aba BOT automaticamente (conversas do WhatsApp entram como bot)
+      if (selectedConversation) {
+        const currentRow = conversationsData.find((c: any) => c.id === selectedConversation);
+        const nextFingerprint = buildConversationPreviewFingerprint(currentRow);
+        if (nextFingerprint) {
+          if (lastSyncedConvFingerprintRef.current && lastSyncedConvFingerprintRef.current !== nextFingerprint) {
+            lastSyncedConvFingerprintRef.current = nextFingerprint;
+            void refetchMessagesRef.current();
+          } else if (!lastSyncedConvFingerprintRef.current) {
+            lastSyncedConvFingerprintRef.current = nextFingerprint;
+          }
+        }
+      }
     }
-  }, [conversationsData]);
+  }, [conversationsData, selectedConversation]);
 
   React.useEffect(() => {
     if (!crmIntent || !conversationsData) return;
@@ -2535,25 +2562,62 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   // Socket.IO para atualizações em tempo real de conversas
   React.useEffect(() => {
     if (!clientId) return;
-    const socket = io(window.location.origin, {
+    const socket = io(socketOrigin(), {
       path: '/api/ws/whatsapp',
+      withCredentials: true,
+      auth: { clientId },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: 10,
       reconnectionDelay: 2000,
     });
+    const applyIncomingSocketMessage = (targetConvId: string | undefined, rawMessage: any) => {
+      const currentSelected = selectedConversationRef.current;
+      if (targetConvId && rawMessage && typeof rawMessage === 'object') {
+        const previewText = String(rawMessage.text ?? rawMessage.message ?? '').trim();
+        const previewTs = rawMessage.timestamp ?? rawMessage.createdAt ?? new Date().toISOString();
+        const previewSender = String(rawMessage.sender ?? rawMessage.from ?? 'customer');
+        setConversations(prev => prev.map(conv => {
+          if (conv.id !== targetConvId) return conv;
+          const isCurrentlyOpen = targetConvId === currentSelected;
+          return {
+            ...conv,
+            ...(previewText ? { lastMessage: previewText } : {}),
+            lastMessageAt: previewTs,
+            timestamp: previewTs,
+            lastMessageFrom: previewSender,
+            ...(isCurrentlyOpen ? { unreadCount: 0, isUnread: false } : {}),
+          };
+        }));
+      }
+      if (targetConvId && targetConvId === currentSelected) {
+        markConversationReadRef.current(targetConvId, { forceRpc: true });
+        if (rawMessage && typeof rawMessage === 'object') {
+          utils.conversations.messages.setData(
+            { conversationId: currentSelected, limit: 200 },
+            (old: any) => appendSocketMessageToTimelineCache(old, rawMessage),
+          );
+        }
+        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
+      }
+      void utils.conversations.list.invalidate();
+      void utils.conversations.counts.invalidate();
+    };
     socket.on('connect', () => {
       socket.emit('wa:join_client', clientId);
     });
     // Nova conversa criada pelo Baileys
     // Usa os mesmos campos que a API getConversations retorna (id, name, etc.)
-    socket.on('conversation:new', () => { void utils.conversations.list.invalidate(); });
+    socket.on('conversation:new', () => {
+      void utils.conversations.list.invalidate();
+      void utils.conversations.counts.invalidate();
+    });
     // Conversa atualizada (nova mensagem)
     socket.on('conversation:updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
       const targetConvId = data?.conversationId || data?.conversation?.id;
       const currentSelected = selectedConversationRef.current;
       if (targetConvId && targetConvId === currentSelected) {
-        markConversationRead(targetConvId, { forceRpc: true });
+        markConversationReadRef.current(targetConvId, { forceRpc: true });
         void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
       }
       void utils.conversations.list.invalidate();
@@ -2563,36 +2627,23 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       const targetConvId = data?.conversationId || data?.conversation?.id;
       const currentSelected = selectedConversationRef.current;
       if (targetConvId && targetConvId === currentSelected) {
-        markConversationRead(targetConvId, { forceRpc: true });
+        markConversationReadRef.current(targetConvId, { forceRpc: true });
         void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
     });
-    socket.on('conversation:message', (data?: { conversationId?: string; message?: any }) => {
-      const currentSelected = selectedConversationRef.current;
-      if (data?.conversationId && data.conversationId === currentSelected) {
-        markConversationRead(data.conversationId, { forceRpc: true });
-        if (data.message && typeof data.message === 'object') {
-          utils.conversations.messages.setData(
-            { conversationId: currentSelected, limit: 200 },
-            (old: any) => appendSocketMessageToTimelineCache(old, data.message),
-          );
-        }
-        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
-        if (data.message && typeof data.message === 'object') {
-          utils.conversations.messages.setData(
-            { conversationId: currentSelected, limit: 200 },
-            (old: any) => appendSocketMessageToTimelineCache(old, data.message),
-          );
-        }
-        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
-      }
-      void utils.conversations.list.invalidate();
+    socket.on('conversation:message', (data?: { conversationId?: string; conversation?: { id?: string }; message?: any }) => {
+      const targetConvId = data?.conversationId || data?.conversation?.id;
+      applyIncomingSocketMessage(targetConvId, data?.message);
+    });
+    socket.on('wa:new_message', (data?: { conversationId?: string; conversation?: { id?: string }; message?: any }) => {
+      const targetConvId = data?.conversationId || data?.conversation?.id;
+      applyIncomingSocketMessage(targetConvId, data?.message);
     });
     socket.on('conversation:message_edited', (data: { clientId?: string; conversationId?: string; messageId?: string; externalMessageId?: string; text?: string; message?: string; editedAt?: string }) => {
       if (data?.clientId && data.clientId !== clientId) return;
-      const targetConvId = data?.conversationId || selectedConversation || '';
+      const targetConvId = data?.conversationId || selectedConversationRef.current || '';
       if (targetConvId && (data?.messageId || data?.externalMessageId)) {
         utils.conversations.messages.setData(
           { conversationId: targetConvId, limit: 200 },
@@ -2616,11 +2667,12 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       void utils.conversations.messages.invalidate();
       void utils.conversations.list.invalidate();
     });
-    socket.on('conversation:receipt', (data: { clientId?: string; messageId?: string; externalMessageId?: string; status?: string }) => {
+    socket.on('conversation:receipt', (data: { clientId?: string; conversationId?: string; messageId?: string; externalMessageId?: string; status?: string }) => {
       if (data?.clientId && data.clientId !== clientId) return;
-      if (data?.externalMessageId || data?.messageId) {
+      const targetConvId = data?.conversationId || selectedConversationRef.current || '';
+      if (targetConvId && (data?.externalMessageId || data?.messageId)) {
         utils.conversations.messages.setData(
-          { conversationId: selectedConversation ?? '', limit: 200 },
+          { conversationId: targetConvId, limit: 200 },
           (old: any) => {
             if (!old?.messages) return old;
             return {
@@ -2640,11 +2692,12 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       void utils.conversations.messages.invalidate();
       void utils.conversations.list.invalidate();
     });
-    socket.on('message:status_updated', (data: { clientId?: string; messageId?: string; externalMessageId?: string; status?: string }) => {
+    socket.on('message:status_updated', (data: { clientId?: string; conversationId?: string; messageId?: string; externalMessageId?: string; status?: string }) => {
       if (data?.clientId && data.clientId !== clientId) return;
-      if (data?.externalMessageId || data?.messageId) {
+      const targetConvId = data?.conversationId || selectedConversationRef.current || '';
+      if (targetConvId && (data?.externalMessageId || data?.messageId)) {
         utils.conversations.messages.setData(
-          { conversationId: selectedConversation ?? '', limit: 200 },
+          { conversationId: targetConvId, limit: 200 },
           (old: any) => {
             if (!old?.messages) return old;
             return {
@@ -2944,13 +2997,31 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
           replyToMessageId: replyTo?.messageId,
         });
       } else {
-        await sendMessageMutation.mutateAsync({
+        const sendResult = await sendMessageMutation.mutateAsync({
           conversationId: selectedConv.id,
           message: textToSend,
           userEmail: sessionData?.userEmail ?? '',
           clientAttemptId,
           replyToMessageId: replyTo?.messageId,
         });
+        utils.conversations.messages.setData(
+          { conversationId: targetConversationId, limit: 200 },
+          (old: any) => appendSocketMessageToTimelineCache(old, {
+            id: (sendResult as any)?.messageId || `sent-${clientAttemptId}`,
+            externalMessageId: (sendResult as any)?.externalMessageId ?? undefined,
+            clientAttemptId,
+            sender: 'agent',
+            from: 'agent',
+            direction: 'outbound',
+            agentName: sessionData?.userName || 'Operador',
+            text: textToSend,
+            message: textToSend,
+            type: 'text',
+            timestamp: (sendResult as any)?.sentAt || safeDate.toISOString(),
+            status: 'sent',
+            replyTo,
+          }),
+        );
       }
       setReplyTarget(null);
       await outboundAttemptLedger.complete(stableAttempt);

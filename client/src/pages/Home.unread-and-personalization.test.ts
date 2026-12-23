@@ -17,7 +17,11 @@ import {
   clearConversationUnreadInList,
   normalizeUnreadMessageCount,
 } from "@/lib/conversation-unread";
-import { appendSocketMessageToTimelineCache } from "@/lib/conversationTimeline";
+import {
+  appendSocketMessageToTimelineCache,
+  buildConversationPreviewFingerprint,
+} from "@/lib/conversationTimeline";
+import { socketOrigin } from "@/lib/trpc-url";
 import {
   DEFAULT_CONVERSATION_BACKGROUND,
   resolveNotificationBadgeStyle,
@@ -259,12 +263,35 @@ describe("Não lidas ao clicar (estilo WhatsApp) e personalização de cores", (
     });
     expect(afterDuplicate.messages).toHaveLength(2);
 
-    // Garante que Home.tsx usa a mesma chave { conversationId, limit: 200 } no setData e no useQuery
+    // Garante que Home.tsx usa a mesma chave { conversationId, limit: 200 } no setData e no useQuery,
+    // conecta no socketOrigin() com withCredentials: true e mantém guarda reativa entre card lateral e chat
     const homeSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
       "utf8"
     );
-    expect(homeSource).toContain("appendSocketMessageToTimelineCache(old, data.message)");
+    expect(homeSource).toContain("appendSocketMessageToTimelineCache(old, rawMessage)");
     expect(homeSource).toContain("{ conversationId: currentSelected, limit: 200 }");
+    expect(homeSource).toContain("io(socketOrigin(), {");
+    expect(homeSource).toContain("withCredentials: true");
+    expect(homeSource).toContain("socket.on('wa:new_message'");
+    expect(homeSource).toContain("buildConversationPreviewFingerprint(currentRow)");
+    expect(homeSource).toContain("void refetchMessagesRef.current();");
+
+    // Garante que socketOrigin aponta para api.megadesk.online em produção
+    expect(socketOrigin("megadesk.online")).toBe("https://api.megadesk.online");
+    expect(socketOrigin("app.megadesk.online")).toBe("https://api.megadesk.online");
+
+    // Garante que buildConversationPreviewFingerprint detecta avanço no card lateral
+    const fp1 = buildConversationPreviewFingerprint({
+      id: "conv-1",
+      lastMessage: "Oi!",
+      lastMessageAt: "2026-12-23T15:27:00.000Z",
+    });
+    const fp2 = buildConversationPreviewFingerprint({
+      id: "conv-1",
+      lastMessage: "bora",
+      lastMessageAt: "2026-12-23T15:28:00.000Z",
+    });
+    expect(fp1).not.toBe(fp2);
   });
 });

@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useCallback } from "react";
 import { io, type Socket } from "socket.io-client";
+import { socketOrigin } from "@/lib/trpc-url";
 
 export type ConversaSocketItem = {
   id: string;
@@ -107,7 +108,9 @@ export function useConversasSocket({
       socketRef.current = null;
     }
 
-    const socket = io(window.location.origin, {
+    const socket = io(socketOrigin(), {
+      withCredentials: true,
+      auth: { clientId },
       path: "/api/ws/whatsapp",
       transports: ["websocket", "polling"],
       reconnection: true,

@@ -1377,6 +1377,8 @@ export const appRouter = router({
         agentName: operatorName,
       };
       const messageId = `msg-${randomUUID()}`;
+      let persistedMessageId = messageId;
+      let persistedExternalMessageId: string | null = null;
       try {
         const { evoSendText } = evolutionClientMod;
         const { instanceNameFor } = sessionStoreMod;
@@ -1391,6 +1393,8 @@ export const appRouter = router({
           sender: "agent", senderUserId: ctx.operationalUserId, senderNameSnapshot: operatorName,
           text: input.message, timestamp: sentAt, legacyMessage: outgoingMessage, replyToMessageId: input.replyToMessageId ?? null },
           () => evoSendText(instanceNameFor(outboundConversation.clientId), recipient, formattedWhatsAppMessage, replyReference));
+        persistedMessageId = sent.messageId;
+        persistedExternalMessageId = sent.externalMessageId ?? null;
         if (conversation) {
           conversation.messages.push(canonicalMessageMirror({ messageId: sent.messageId, externalMessageId: sent.externalMessageId,
             clientAttemptId: input.clientAttemptId, conversationId: input.conversationId, clientId: ctx.tenantId,
@@ -1431,6 +1435,7 @@ export const appRouter = router({
           }
 
           const convPayload = {
+            conversationId: input.conversationId,
             conversation: {
               id: input.conversationId,
               status: "open",
@@ -1439,7 +1444,28 @@ export const appRouter = router({
               iaActive: 0,
             },
           };
+          const outboundMessagePayload = {
+            clientId: ctx.tenantId,
+            conversationId: input.conversationId,
+            message: {
+              id: sent.messageId,
+              messageId: sent.messageId,
+              externalMessageId: sent.externalMessageId ?? null,
+              clientAttemptId: input.clientAttemptId ?? null,
+              sender: "agent",
+              from: "agent",
+              direction: "outbound",
+              agentName: operatorName,
+              text: input.message,
+              message: input.message,
+              type: "text",
+              timestamp: sentAt,
+              status: sent.status,
+              replyToMessageId: input.replyToMessageId ?? null,
+            },
+          };
           void Promise.allSettled([
+            emitConversationEventBestEffort(ctx.tenantId, "conversation:message", outboundMessagePayload),
             emitConversationEventBestEffort(ctx.tenantId, "wa:conversation_updated", convPayload),
             emitConversationEventBestEffort(ctx.tenantId, "conversation:updated", convPayload),
           ]);
@@ -1455,7 +1481,14 @@ export const appRouter = router({
       audit("MegaDesk", "Mensagem enviada e sincronizada", outboundConversation.clientId);
       void recordMegaDeskMetric(outboundConversation.clientId, "message_sent", 1, { conversationId: input.conversationId }).catch(() => undefined);
 
-      return { ok: true, conversationId: input.conversationId, message: input.message, sentAt: new Date().toISOString() };
+      return {
+        ok: true,
+        conversationId: input.conversationId,
+        message: input.message,
+        sentAt: sentAt.toISOString(),
+        messageId: persistedMessageId,
+        externalMessageId: persistedExternalMessageId,
+      };
     }),
     sendAttachment: megadeskProcedure.input(conversationAttachmentSendInput).mutation(async ({ input, ctx }) => {
       await hydrateSyncState();
@@ -1512,6 +1545,8 @@ export const appRouter = router({
         agentName: operatorName,
       };
       const messageId = `msg-${randomUUID()}`;
+      let persistedMessageId = messageId;
+      let persistedExternalMessageId: string | null = null;
       try {
         const [{ evoSendAttachment }, { instanceNameFor }] = await Promise.all([
           import("./evolution/client"), import("./evolution/session-store"),
@@ -1538,6 +1573,8 @@ export const appRouter = router({
               : {}),
             caption: formattedCaption, quoted: replyReference,
           }, { send: evoSendAttachment }));
+        persistedMessageId = sent.messageId;
+        persistedExternalMessageId = sent.externalMessageId ?? null;
         if (conversation) {
           conversation.messages.push(canonicalMessageMirror({ messageId: sent.messageId, externalMessageId: sent.externalMessageId,
             clientAttemptId: input.clientAttemptId, conversationId: input.conversationId, clientId: ctx.tenantId,
@@ -1579,6 +1616,7 @@ export const appRouter = router({
           }
 
           const convPayload = {
+            conversationId: input.conversationId,
             conversation: {
               id: input.conversationId,
               status: "open",
@@ -1587,8 +1625,31 @@ export const appRouter = router({
               iaActive: 0,
             },
           };
-          await emitConversationEventBestEffort(ctx.tenantId, "wa:conversation_updated", convPayload);
-          await emitConversationEventBestEffort(ctx.tenantId, "conversation:updated", convPayload);
+          const outboundAttachmentPayload = {
+            clientId: ctx.tenantId,
+            conversationId: input.conversationId,
+            message: {
+              id: sent.messageId,
+              messageId: sent.messageId,
+              externalMessageId: sent.externalMessageId ?? null,
+              clientAttemptId: input.clientAttemptId ?? null,
+              sender: "agent",
+              from: "agent",
+              direction: "outbound",
+              agentName: operatorName,
+              text: summary,
+              message: summary,
+              type: input.kind,
+              timestamp: sentAt,
+              status: sent.status,
+              replyToMessageId: input.replyToMessageId ?? null,
+            },
+          };
+          void Promise.allSettled([
+            emitConversationEventBestEffort(ctx.tenantId, "conversation:message", outboundAttachmentPayload),
+            emitConversationEventBestEffort(ctx.tenantId, "wa:conversation_updated", convPayload),
+            emitConversationEventBestEffort(ctx.tenantId, "conversation:updated", convPayload),
+          ]);
         } catch (botSilenceErr) {
           console.warn("[HumanTakeover] Falha não bloqueante ao silenciar bot após anexo:", botSilenceErr);
         }
@@ -1601,7 +1662,13 @@ export const appRouter = router({
           message: safeOutboundProviderMessage(error),
         });
       }
-      return { ok: true, conversationId: input.conversationId, kind: input.kind };
+      return {
+        ok: true,
+        conversationId: input.conversationId,
+        kind: input.kind,
+        messageId: persistedMessageId,
+        externalMessageId: persistedExternalMessageId,
+      };
     }),
     updateTicketStatus: megadeskProcedure.input(z.object({ ticketId: z.string(), status: z.enum(["open", "in_progress", "waiting", "closed"]), userEmail: z.string().email() })).mutation(async ({ input, ctx }) => {
       await hydrateSyncState();

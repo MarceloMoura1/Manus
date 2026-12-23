@@ -243,3 +243,22 @@ export function appendSocketMessageToTimelineCache<
     messages: nextMessages,
   } as TCache;
 }
+
+/**
+ * Gera uma assinatura estável do último estado visível no card lateral da conversa
+ * para detectar imediatamente quando a lista avançou além da timeline aberta.
+ */
+export function buildConversationPreviewFingerprint(
+  conv: {
+    id?: string | null;
+    lastMessage?: string | null;
+    lastMessageAt?: string | Date | null;
+    timestamp?: string | Date | null;
+  } | null | undefined,
+): string | null {
+  if (!conv?.id) return null;
+  const rawTs = conv.lastMessageAt ?? conv.timestamp ?? "";
+  const ts = rawTs instanceof Date ? rawTs.toISOString() : String(rawTs ?? "");
+  const text = String(conv.lastMessage ?? "");
+  return `${conv.id}::${ts}::${text}`;
+}

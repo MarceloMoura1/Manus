@@ -18,6 +18,14 @@ export function apiOrigin(
   return trpcBaseUrl(hostname).replace(/\/api\/trpc$/, "");
 }
 
+export function socketOrigin(
+  hostname = typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost",
+): string {
+  const origin = apiOrigin(hostname);
+  if (origin) return origin;
+  return typeof window !== "undefined" ? window.location.origin : "";
+}
+
 export function resolveApiUrl(
   pathOrUrl: string,
   hostname = typeof window === "undefined" ? "localhost" : window.location.hostname || "localhost",
