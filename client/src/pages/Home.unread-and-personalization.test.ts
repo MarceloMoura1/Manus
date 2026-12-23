@@ -20,6 +20,7 @@ import {
 import {
   appendSocketMessageToTimelineCache,
   buildConversationPreviewFingerprint,
+  isTimelineBehindConversationPreview,
 } from "@/lib/conversationTimeline";
 import { socketOrigin } from "@/lib/trpc-url";
 import {
@@ -264,13 +265,18 @@ describe("Não lidas ao clicar (estilo WhatsApp) e personalização de cores", (
     expect(afterDuplicate.messages).toHaveLength(2);
 
     // Garante que Home.tsx usa a mesma chave { conversationId, limit: 200 } no setData e no useQuery,
-    // conecta no socketOrigin() com withCredentials: true e mantém guarda reativa entre card lateral e chat
+    // injeta mensagens mesmo para conversas fora do foco (targetConvId), conecta no socketOrigin() com
+    // withCredentials: true e mantém guarda reativa entre card lateral e chat ao abrir/reabrir conversa
     const homeSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
       "utf8"
     );
     expect(homeSource).toContain("appendSocketMessageToTimelineCache(old, rawMessage)");
-    expect(homeSource).toContain("{ conversationId: currentSelected, limit: 200 }");
+    expect(homeSource).toContain("{ conversationId: targetConvId, limit: 200 }");
+    expect(homeSource).toContain("staleTime: 0");
+    expect(homeSource).toContain("refetchOnMount: 'always'");
+    expect(homeSource).toContain("void utils.conversations.messages.invalidate({ conversationId: selectedConversation, limit: 200 });");
+    expect(homeSource).toContain("isTimelineBehindConversationPreview(currentRow, conversationMessageResult.messages)");
     expect(homeSource).toContain("io(socketOrigin(), {");
     expect(homeSource).toContain("withCredentials: true");
     expect(homeSource).toContain("socket.on('wa:new_message'");
@@ -293,5 +299,49 @@ describe("Não lidas ao clicar (estilo WhatsApp) e personalização de cores", (
       lastMessageAt: "2026-12-23T15:28:00.000Z",
     });
     expect(fp1).not.toBe(fp2);
+  });
+
+  it("detecta timeline atrasada quando mensagem chega fora da conversa selecionada e reconcilia ao voltar", () => {
+    const cachedBeforeLeaving = {
+      messages: [
+        {
+          id: "msg-old",
+          externalMessageId: "ext-old",
+          sender: "customer",
+          from: "customer",
+          direction: "inbound",
+          text: "Tudo certo",
+          timestamp: "2026-12-23T15:20:00.000Z",
+          status: "received",
+        },
+      ],
+      events: [],
+      indeterminateHistory: [],
+    };
+
+    const previewAfterOffFocusMessage = {
+      id: "conv-off-focus",
+      lastMessage: "Primeira mensagem nova",
+      lastMessageAt: "2026-12-23T15:25:00.000Z",
+    };
+
+    // Antes de injetar/refazer fetch, a timeline em cache está atrás do card lateral
+    expect(
+      isTimelineBehindConversationPreview(previewAfterOffFocusMessage, cachedBeforeLeaving.messages)
+    ).toBe(true);
+
+    // Após o socket injetar a mensagem no cache da conversa fora do foco, ao voltar já aparece de imediato
+    const updatedOffFocusCache = appendSocketMessageToTimelineCache(cachedBeforeLeaving, {
+      id: "msg-new",
+      externalMessageId: "ext-new",
+      from: "customer",
+      text: "Primeira mensagem nova",
+      timestamp: "2026-12-23T15:25:00.000Z",
+    });
+    expect(updatedOffFocusCache.messages).toHaveLength(2);
+    expect(updatedOffFocusCache.messages[1]?.text).toBe("Primeira mensagem nova");
+    expect(
+      isTimelineBehindConversationPreview(previewAfterOffFocusMessage, updatedOffFocusCache.messages)
+    ).toBe(false);
   });
 });

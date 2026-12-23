@@ -42,6 +42,7 @@ import {
   appendSocketMessageToTimelineCache,
   buildConversationPreviewFingerprint,
   composeConversationTimeline,
+  isTimelineBehindConversationPreview,
   reconcileConversationMessages,
 } from "@/lib/conversationTimeline";
 import { messageReplyPreview, replyAuthor, replyPreview, type ConversationReplyPreview } from "@/lib/conversationQuote";
@@ -2225,7 +2226,12 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   // Query para mensagens da conversa selecionada (lazy - só busca quando conversa é aberta)
   const { data: conversationMessageResult, refetch: refetchMessages } = trpc.conversations.messages.useQuery(
     { conversationId: selectedConversation ?? '', limit: 200 },
-    { enabled: !!selectedConversation && !!clientId, refetchInterval: 8000 }
+    {
+      enabled: !!selectedConversation && !!clientId,
+      refetchInterval: 8000,
+      staleTime: 0,
+      refetchOnMount: 'always',
+    }
   );
   const conversationMessages = conversationMessageResult?.messages ?? [];
   const conversationEvents = conversationMessageResult?.events ?? [];
@@ -2488,14 +2494,19 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   );
 
   const lastSyncedConvFingerprintRef = React.useRef<string | null>(null);
+  const lastPreviewBehindRefetchKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!selectedConversation) {
       lastSyncedConvFingerprintRef.current = null;
+      lastPreviewBehindRefetchKeyRef.current = null;
       return;
     }
     const currentRow = conversationsData?.find((c: any) => c.id === selectedConversation);
     lastSyncedConvFingerprintRef.current = buildConversationPreviewFingerprint(currentRow);
-  }, [selectedConversation]);
+    lastPreviewBehindRefetchKeyRef.current = null;
+    // Ao abrir ou voltar para uma conversa, garante refetch fresco mesmo que o cache tenha sido preenchido antes de sair.
+    void utils.conversations.messages.invalidate({ conversationId: selectedConversation, limit: 200 });
+  }, [selectedConversation, utils.conversations.messages]);
 
   React.useEffect(() => {
     if (conversationsData) {
@@ -2510,10 +2521,18 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
           } else if (!lastSyncedConvFingerprintRef.current) {
             lastSyncedConvFingerprintRef.current = nextFingerprint;
           }
+          if (
+            conversationMessageResult
+            && isTimelineBehindConversationPreview(currentRow, conversationMessageResult.messages)
+            && lastPreviewBehindRefetchKeyRef.current !== nextFingerprint
+          ) {
+            lastPreviewBehindRefetchKeyRef.current = nextFingerprint;
+            void refetchMessagesRef.current();
+          }
         }
       }
     }
-  }, [conversationsData, selectedConversation]);
+  }, [conversationMessageResult, conversationsData, selectedConversation]);
 
   React.useEffect(() => {
     if (!crmIntent || !conversationsData) return;
@@ -2590,15 +2609,17 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
           };
         }));
       }
-      if (targetConvId && targetConvId === currentSelected) {
-        markConversationReadRef.current(targetConvId, { forceRpc: true });
+      if (targetConvId) {
         if (rawMessage && typeof rawMessage === 'object') {
           utils.conversations.messages.setData(
-            { conversationId: currentSelected, limit: 200 },
+            { conversationId: targetConvId, limit: 200 },
             (old: any) => appendSocketMessageToTimelineCache(old, rawMessage),
           );
         }
-        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
+        if (targetConvId === currentSelected) {
+          markConversationReadRef.current(targetConvId, { forceRpc: true });
+        }
+        void utils.conversations.messages.invalidate({ conversationId: targetConvId, limit: 200 });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
@@ -2616,9 +2637,11 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     socket.on('conversation:updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
       const targetConvId = data?.conversationId || data?.conversation?.id;
       const currentSelected = selectedConversationRef.current;
-      if (targetConvId && targetConvId === currentSelected) {
-        markConversationReadRef.current(targetConvId, { forceRpc: true });
-        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
+      if (targetConvId) {
+        if (targetConvId === currentSelected) {
+          markConversationReadRef.current(targetConvId, { forceRpc: true });
+        }
+        void utils.conversations.messages.invalidate({ conversationId: targetConvId, limit: 200 });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
@@ -2626,9 +2649,11 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     socket.on('wa:conversation_updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
       const targetConvId = data?.conversationId || data?.conversation?.id;
       const currentSelected = selectedConversationRef.current;
-      if (targetConvId && targetConvId === currentSelected) {
-        markConversationReadRef.current(targetConvId, { forceRpc: true });
-        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
+      if (targetConvId) {
+        if (targetConvId === currentSelected) {
+          markConversationReadRef.current(targetConvId, { forceRpc: true });
+        }
+        void utils.conversations.messages.invalidate({ conversationId: targetConvId, limit: 200 });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();

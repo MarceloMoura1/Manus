@@ -262,3 +262,36 @@ export function buildConversationPreviewFingerprint(
   const text = String(conv.lastMessage ?? "");
   return `${conv.id}::${ts}::${text}`;
 }
+
+/**
+ * Detecta se a timeline atualmente em cache está atrasada em relação ao preview
+ * do card lateral (ex.: mensagem chegou enquanto a conversa estava fora do foco).
+ */
+export function isTimelineBehindConversationPreview(
+  preview: {
+    lastMessage?: string | null;
+    lastMessageAt?: string | Date | null;
+    timestamp?: string | Date | null;
+  } | null | undefined,
+  messages: readonly ConversationTimelineMessage[] | null | undefined,
+): boolean {
+  if (!preview) return false;
+  const list = Array.isArray(messages) ? messages : [];
+  const previewText = String(preview.lastMessage ?? "").trim();
+  const previewTs = timestampValue(preview.lastMessageAt ?? preview.timestamp);
+
+  if (list.length === 0) {
+    return Boolean(previewText || previewTs !== null);
+  }
+  if (previewTs === null) return false;
+
+  let latestMessageTs: number | null = null;
+  for (const msg of list) {
+    const t = timestampValue(msg.timestamp);
+    if (t !== null && (latestMessageTs === null || t > latestMessageTs)) {
+      latestMessageTs = t;
+    }
+  }
+  if (latestMessageTs === null) return true;
+  return previewTs - latestMessageTs > 1000;
+}
