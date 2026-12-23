@@ -430,6 +430,13 @@
       "when": 1797968985747,
       "tag": "0060_tiny_iron_lad",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "5",
+      "when": 1798031756032,
+      "tag": "0061_powerful_vulcan",
+      "breakpoints": true
     }
   ]
 }

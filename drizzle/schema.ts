@@ -144,6 +144,7 @@ export const megadeskCompanySettings = mysqlTable(
     whatsapp: varchar({ length: 20 }),
     address: text(),
     businessHours: text("business_hours"),
+    showContactAvatars: tinyint("show_contact_avatars").default(1).notNull(),
     createdAt: timestamp("created_at", { mode: "string" })
       .defaultNow()
       .notNull(),
@@ -515,6 +516,8 @@ export const megadeskConversationContacts = mysqlTable(
     provider: varchar({ length: 40 }).notNull(),
     externalIdentity: varchar("external_identity", { length: 180 }).notNull(),
     crmClientId: varchar("crm_client_id", { length: 80 }),
+    avatarUrl: text("avatar_url"),
+    avatarFetchedAt: timestamp("avatar_fetched_at", { mode: "string" }),
     createdAt: timestamp("created_at", { mode: "string" })
       .defaultNow()
       .notNull(),

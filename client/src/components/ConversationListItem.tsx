@@ -1,6 +1,7 @@
 import { MessageCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/contexts/ThemeContext";
+import { ContactAvatar } from "@/components/ContactAvatar";
 import { formatConversationListTimestamp, getConversationChannelPresentation } from "@/lib/conversation-list-presentation";
 import { resolveNotificationBadgeStyle, resolveSelectedItemSurface } from "@shared/user-personalization";
 
@@ -15,12 +16,14 @@ type ConversationListItemProps = {
   closed?: boolean;
   avatarColor: string;
   initials: string;
+  avatarUrl?: string | null;
+  showAvatar?: boolean;
   notificationBadgeColor?: string | null;
   selectedItemColor?: string | null;
   onSelect: () => void;
 };
 
-export function ConversationListItem({ name, lastMessage, timestamp, unreadCount, provider, channel, selected, closed, avatarColor, initials, notificationBadgeColor, selectedItemColor, onSelect }: ConversationListItemProps) {
+export function ConversationListItem({ name, lastMessage, timestamp, unreadCount, provider, channel, selected, closed, avatarColor, initials, avatarUrl, showAvatar = true, notificationBadgeColor, selectedItemColor, onSelect }: ConversationListItemProps) {
   const { theme } = useTheme();
   const channelPresentation = getConversationChannelPresentation(provider, channel);
   const unread = Number(unreadCount ?? 0);
@@ -38,12 +41,17 @@ export function ConversationListItem({ name, lastMessage, timestamp, unreadCount
       closed && !selected && "bg-slate-50/50 data-[theme=dark]:bg-slate-900/70",
     )}
   >
-    <span className={cn("relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white", avatarColor)} aria-hidden="true">
-      {initials}
+    <ContactAvatar
+      avatarUrl={avatarUrl}
+      showAvatar={showAvatar}
+      initials={initials}
+      avatarColor={avatarColor}
+      alt={name}
+    >
       {channelPresentation && <span data-testid="conversation-channel-badge" aria-label={`Canal ${channelPresentation.label}`} title={channelPresentation.label} className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-white bg-emerald-500 text-white shadow-sm group-data-[theme=dark]:border-slate-900">
         <MessageCircle className="h-2.5 w-2.5" strokeWidth={2.5} />
       </span>}
-    </span>
+    </ContactAvatar>
     <span className="min-w-0 flex-1">
       <span className="flex min-w-0 items-center gap-2">
         <span className={cn("min-w-0 flex-1 truncate text-sm font-semibold leading-5", unread > 0 ? "text-slate-900 group-data-[theme=dark]:text-slate-100" : "text-slate-800 group-data-[theme=dark]:text-slate-200")}>{name}</span>

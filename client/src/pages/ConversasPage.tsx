@@ -36,6 +36,7 @@ import {
   ConversationMessageBubble,
 } from "@/components/ConversationMessageBubble";
 import { useUserPersonalization } from "@/hooks/useUserPersonalization";
+import { ContactAvatar } from "@/components/ContactAvatar";
 import {
   applyLocallyReadConversations,
   clearConversationUnreadInList,
@@ -68,6 +69,7 @@ type ConversationItem = {
   lastMessageFrom?: "customer" | "agent" | "bot";
   createdAt?: string;
   crmClientId?: string | null;
+  avatarUrl?: string | null;
   syncStatus?: "synced" | "syncing" | "sync_failed";
 };
 
@@ -128,6 +130,7 @@ type ConversationCardProps = {
   confirmingReopen: string | null;
   setConfirmingReopen: (id: string | null) => void;
   notificationBadgeColor?: string | null;
+  showContactAvatars?: boolean;
 };
 
 function ConversationCard({
@@ -142,6 +145,7 @@ function ConversationCard({
   confirmingReopen,
   setConfirmingReopen,
   notificationBadgeColor,
+  showContactAvatars = true,
 }: ConversationCardProps) {
   const isUnread = conv.unreadCount > 0;
   const isClosed = conv.status === "closed";
@@ -170,6 +174,14 @@ function ConversationCard({
             onClick={() => onOpen(conv.id)}
           >
             <div className="flex items-center gap-2">
+              <ContactAvatar
+                avatarUrl={conv.avatarUrl}
+                showAvatar={showContactAvatars}
+                initials={(conv.customerName || "SN").trim().slice(0, 2).toUpperCase()}
+                avatarColor="bg-blue-600"
+                alt={conv.customerName || "Contato"}
+                className="h-8 w-8 text-xs"
+              />
               <span
                 className={[
                   "text-sm truncate",
@@ -453,6 +465,12 @@ export function ConversasPage() {
   const { preference: conversationBackground } = useUserPersonalization();
   const session = useMemo(() => getSession(), []);
   const clientId = session?.clientId ?? null;
+  const privacySettingsQuery = trpc.megadeskSettings.getPrivacySettings.useQuery(undefined, {
+    enabled: !!clientId,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const showContactAvatars = privacySettingsQuery.data?.showContactAvatars ?? true;
 
   // Estados de filtro
   const [viewMode, setViewMode] = useState<ViewMode>("all");
@@ -965,6 +983,7 @@ export function ConversasPage() {
                     conv={conv}
                     onOpen={openAndMarkConversationRead}
                     notificationBadgeColor={conversationBackground.notificationBadgeColor}
+                    showContactAvatars={showContactAvatars}
                     onClose={handleClose}
                     onReopen={handleReopen}
                     onAssign={id => setAssigningConvId(id)}

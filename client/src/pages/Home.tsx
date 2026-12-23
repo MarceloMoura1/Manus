@@ -33,6 +33,7 @@ import { ConversationBackground } from "@/components/ConversationBackground";
 import { conversationMessageBubbleStyle } from "@/components/ConversationMessageBubble";
 import { ConversationDetailsPanel } from "@/components/ConversationDetailsPanel";
 import { ConversationListItem } from "@/components/ConversationListItem";
+import { ContactAvatar } from "@/components/ContactAvatar";
 import { applyLocallyReadConversations, clearConversationUnreadInList } from "@/lib/conversation-unread";
 import { ConversationActivityEvent } from "@/components/ConversationActivityEvent";
 import { formatConversationTime, formatDate, formatTime } from "@/lib/conversationDateTime";
@@ -2358,6 +2359,13 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     }
   }, []);
 
+  const privacySettingsQuery = trpc.megadeskSettings.getPrivacySettings.useQuery(undefined, {
+    enabled: !!clientId,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const showContactAvatars = privacySettingsQuery.data?.showContactAvatars ?? true;
+
   const { data: conversationRows, isLoading: conversationsLoading } = trpc.conversations.list.useQuery(
     {
       viewMode: ((ownerFilter as string) === 'mine' ? 'mine' : (ownerFilter as string) === 'bot' ? 'bot' : (ownerFilter as string) === 'waiting' ? 'waiting' : 'all') as any,
@@ -3215,6 +3223,8 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
               closed={conv.status === 'closed'}
               avatarColor={getAvatarColor(conv.id)}
               initials={getInitials(conv.name)}
+              avatarUrl={conv.avatarUrl}
+              showAvatar={showContactAvatars}
               notificationBadgeColor={conversationBackground.notificationBadgeColor}
               selectedItemColor={conversationBackground.selectedItemColor}
               onSelect={() => {
@@ -3297,9 +3307,14 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                 >
                   <ChevronLeft className="h-5 w-5" />
                 </Button>
-                <div className={cn('hidden h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-sm font-bold text-white sm:flex', getAvatarColor(selectedConv.id))}>
-                  {getInitials(selectedConv.name)}
-                </div>
+                <ContactAvatar
+                  avatarUrl={selectedConv.avatarUrl}
+                  showAvatar={showContactAvatars}
+                  initials={getInitials(selectedConv.name)}
+                  avatarColor={getAvatarColor(selectedConv.id)}
+                  alt={selectedConv.name}
+                  className="hidden sm:flex"
+                />
                 <div className="min-w-0 max-w-[140px] sm:max-w-[200px] md:max-w-none">
                   <div className="flex min-w-0 items-center gap-1.5 md:gap-2">
                     <h3 className="truncate text-sm font-bold text-slate-900 group-data-[theme=dark]:text-slate-100 md:text-base">{selectedConv.name}</h3>

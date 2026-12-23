@@ -101,6 +101,39 @@ async function request<T = any>(
   }
 }
 
+/**
+ * Busca a URL da foto de perfil de um contato WhatsApp via Evolution API v2.
+ * Best-effort: nunca lança erro para o caller; retorna null quando indisponível ou privado.
+ */
+export async function evoFetchProfilePictureUrl(
+  instanceName: string,
+  phone: string
+): Promise<string | null> {
+  const digits = String(phone || "").replace(/\D/g, "");
+  if (!instanceName || digits.length < 10) return null;
+  const url = `${getEvolutionConfig().apiUrl}/chat/fetchProfilePictureUrl/${encodeURIComponent(instanceName)}`;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: buildHeaders(),
+      body: JSON.stringify({ number: digits }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    const candidate =
+      (typeof data?.profilePictureUrl === "string" && data.profilePictureUrl) ||
+      (typeof data?.picture === "string" && data.picture) ||
+      (typeof data?.url === "string" && data.url) ||
+      null;
+    if (!candidate) return null;
+    const trimmed = candidate.trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
 // ─── Tipos ─────────────────────────────────────────────────────────────────
 
 export interface EvoQRCode {

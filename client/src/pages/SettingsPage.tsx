@@ -147,9 +147,11 @@ function AdminOnlyBanner() {
 // ════════════════════════════════════════════════════════════════════════════
 function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }) {
   const isAdmin = userRole === 'admin';
+  const utils = trpc.useUtils();
   const [form, setForm] = useState({
     companyName: '', logoUrl: '', email: '', phone: '',
     whatsapp: '', address: '', businessHours: '',
+    showContactAvatars: true,
   });
   const [saving, setSaving] = useState(false);
 
@@ -168,12 +170,35 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
         whatsapp: settings.whatsapp ?? '',
         address: settings.address ?? '',
         businessHours: settings.businessHours ?? '',
+        showContactAvatars: settings.showContactAvatars ?? true,
       });
     }
   }, [settings]);
 
+  const savePrivacyMutation = trpc.megadeskSettings.savePrivacySettings.useMutation({
+    onSuccess: (res) => {
+      setForm(p => ({ ...p, showContactAvatars: res.showContactAvatars }));
+      void utils.megadeskSettings.getPrivacySettings.invalidate();
+      void utils.megadeskSettings.getCompanySettings.invalidate();
+      void utils.conversations.list.invalidate();
+      toast.success(
+        res.showContactAvatars
+          ? 'Foto dos contatos habilitada para todos os usuários desta empresa.'
+          : 'Foto dos contatos ocultada por privacidade para todos os usuários desta empresa.'
+      );
+    },
+    onError: (err) => {
+      toast.error(err.message || 'Não foi possível atualizar a configuração de privacidade.');
+    },
+  });
+
   const saveMutation = trpc.megadeskSettings.saveCompanySettings.useMutation({
-    onSuccess: () => { toast.success('Configurações salvas com sucesso!'); setSaving(false); },
+    onSuccess: () => {
+      void utils.megadeskSettings.getPrivacySettings.invalidate();
+      void utils.conversations.list.invalidate();
+      toast.success('Configurações salvas com sucesso!');
+      setSaving(false);
+    },
     onError: (err) => { toast.error(err.message); setSaving(false); },
   });
 
@@ -314,6 +339,61 @@ function TabGeral({ clientId, userRole }: { clientId: string; userRole: string }
                 onChange={(e) => setForm(p => ({ ...p, businessHours: e.target.value }))}
               />
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">Informe o horário de atendimento da sua empresa.</p>
+            </CardContent>
+          </Card>
+
+          {/* Privacidade: Exibir foto dos contatos (Sim / Não) para todos os usuários do cliente */}
+          <Card className={`${settingsCardClass} md:col-span-2`} data-testid="privacy-contact-avatars-card">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Shield className="w-4 h-4 text-emerald-500" /> Privacidade — Exibir foto dos contatos
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  Mostrar a foto de perfil do WhatsApp dos contatos nas conversas?
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Esta escolha vale automaticamente para <strong>todos os usuários</strong> cadastrados nesta empresa. Quando marcada como <strong>Não</strong>, apenas as iniciais do contato serão exibidas por privacidade.
+                </p>
+              </div>
+              <div className="inline-flex shrink-0 rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-700" role="group" aria-label="Exibir foto dos contatos">
+                <button
+                  type="button"
+                  data-testid="privacy-contact-avatars-yes"
+                  aria-pressed={form.showContactAvatars}
+                  disabled={savePrivacyMutation.isPending}
+                  onClick={() => {
+                    setForm(p => ({ ...p, showContactAvatars: true }));
+                    savePrivacyMutation.mutate({ showContactAvatars: true });
+                  }}
+                  className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    form.showContactAvatars
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Sim
+                </button>
+                <button
+                  type="button"
+                  data-testid="privacy-contact-avatars-no"
+                  aria-pressed={!form.showContactAvatars}
+                  disabled={savePrivacyMutation.isPending}
+                  onClick={() => {
+                    setForm(p => ({ ...p, showContactAvatars: false }));
+                    savePrivacyMutation.mutate({ showContactAvatars: false });
+                  }}
+                  className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    !form.showContactAvatars
+                      ? 'bg-slate-800 dark:bg-slate-700 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Não
+                </button>
+              </div>
             </CardContent>
           </Card>
 

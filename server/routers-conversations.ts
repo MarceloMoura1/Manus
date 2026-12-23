@@ -11,6 +11,10 @@ import { executeConversationMessageEdit } from "./conversation-message-edit";
 import { evoUpdateMessage } from "./evolution/client";
 import { instanceNameFor } from "./evolution/session-store";
 import { emitOperationalTenantEventAsync } from "./modules/whatsapp/socket/whatsapp.socket";
+import {
+  sanitizeContactAvatarUrl,
+  scheduleMissingContactAvatarsHydration,
+} from "./contact-avatar";
 
 const id = z.string().min(1).max(80);
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inv\u00e1lida.");
@@ -254,7 +258,11 @@ export const conversationsRouter = router({
       `SELECT c.conversation_id AS id, c.public_code AS publicCode, c.contact_id AS contactId,
         COALESCE(NULLIF(TRIM(contact.display_name), ''), NULLIF(TRIM(c.customer_name), ''),
           NULLIF(TRIM(crm.responsible_name), ''), crm.company_name) AS customerName, c.phone AS customerPhone,
-       contact.company_text AS companyText, crm.company_name AS companyName, crm.customer_type AS customerType,
+       contact.company_text AS companyText,
+       CASE WHEN COALESCE(cs.show_contact_avatars, 1) = 1 THEN contact.avatar_url ELSE NULL END AS avatarUrl,
+       contact.avatar_fetched_at AS avatarFetchedAt,
+       COALESCE(cs.show_contact_avatars, 1) AS showContactAvatars,
+       crm.company_name AS companyName, crm.customer_type AS customerType,
        crm.responsible_name AS crmResponsibleName, crm.phone AS crmPhone, crm.whatsapp AS crmWhatsapp, crm.email AS crmEmail,
        crm.status AS crmClientStatus, crm.tags AS crmClientTags,
        c.last_message AS lastMessage, c.updated_at AS lastMessageAt, c.unread_count AS unreadCount,
@@ -267,13 +275,41 @@ export const conversationsRouter = router({
        FROM megadesk_domain_conversations c
        LEFT JOIN megadesk_conversation_contacts contact
          ON contact.contact_id = c.contact_id AND contact.client_id = c.client_id
+       LEFT JOIN megadesk_company_settings cs
+         ON cs.client_id = c.client_id
        LEFT JOIN megadesk_crm_clients crm
          ON crm.crm_client_id = contact.crm_client_id AND crm.client_id = c.client_id AND crm.lifecycle_state <> 'archived'
        WHERE ${conditions.join(" AND ")}
        ORDER BY (c.public_code = ?) DESC, c.updated_at DESC LIMIT ${input.limit} OFFSET ${input.offset}`,
       [...values, input.search || ""],
     ) as any[];
-    return rows;
+    const listRows = Array.isArray(rows) ? rows : [];
+    const allowAvatars =
+      listRows.length === 0
+        ? true
+        : listRows[0].showContactAvatars === undefined
+          ? true
+          : Boolean(Number(listRows[0].showContactAvatars));
+    if (allowAvatars && listRows.length > 0) {
+      scheduleMissingContactAvatarsHydration(
+        ctx.tenantId,
+        listRows.map((r: any) => ({
+          contactId: r.contactId,
+          phone: r.customerPhone,
+          provider: r.provider,
+          avatarUrl: r.avatarUrl,
+          avatarFetchedAt: r.avatarFetchedAt,
+        }))
+      );
+    }
+    return listRows.map((row: any) => {
+      const { avatarFetchedAt: _fetchedAt, showContactAvatars: _showAvatars, ...rest } = row;
+      if (!("avatarUrl" in row)) return rest;
+      return {
+        ...rest,
+        avatarUrl: sanitizeContactAvatarUrl(row.avatarUrl, allowAvatars),
+      };
+    });
   }),
 
   counts: megadeskProcedure.query(async ({ ctx }) => {

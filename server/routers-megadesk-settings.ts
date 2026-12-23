@@ -17,6 +17,10 @@ import {
   ALL_MODULE_KEYS,
   type TenantModuleKey,
 } from "../shared/tenant-modules";
+import {
+  getTenantShowContactAvatars,
+  saveTenantShowContactAvatars,
+} from "./contact-avatar";
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -684,6 +688,30 @@ export const megadeskSettingsRouter = router({
   // ════════════════════════════════════════════════════════════════════════════
 
   /**
+   * Configurações de privacidade do cliente (ex.: exibição da foto dos contatos).
+   * Leitura aberta a todos os usuários autenticados do mesmo `client_id` para aplicação imediata na UI.
+   */
+  getPrivacySettings: megadeskProcedure.query(async ({ ctx }) => {
+    const showContactAvatars = await getTenantShowContactAvatars(ctx.tenantId);
+    return { showContactAvatars };
+  }),
+
+  /**
+   * Salvar chave de privacidade de exibição de foto dos contatos para todos os usuários do `client_id`.
+   * Restrito a administradores do cliente.
+   */
+  savePrivacySettings: megadeskProcedure
+    .input(
+      z.object({
+        showContactAvatars: z.boolean(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      requireClientAdmin(ctx.operationalUserRole);
+      return saveTenantShowContactAvatars(ctx.tenantId, input.showContactAvatars);
+    }),
+
+  /**
    * Buscar configurações da empresa do cliente
    */
   getCompanySettings: megadeskProcedure
@@ -695,9 +723,11 @@ export const megadeskSettingsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       requireClientAdmin(ctx.operationalUserRole);
+      const targetClientId = ctx.tenantId || input.clientId;
+      const showContactAvatars = await getTenantShowContactAvatars(targetClientId);
       
       // Buscar dados sincronizados do cliente (sempre puxar dados mais recentes)
-      const syncedData = await getSyncedClientData(input.clientId);
+      const syncedData = await getSyncedClientData(targetClientId);
       if (syncedData && syncedData.companySettings) {
         const cs = syncedData.companySettings;
         return {
@@ -710,19 +740,33 @@ export const megadeskSettingsRouter = router({
           whatsapp: cs.whatsapp || '',
           address: cs.address || '',
           businessHours: cs.businessHours || '',
+          showContactAvatars,
         };
       }
       
       const pool = getPool();
       const [rows] = await pool.execute(
         "SELECT * FROM megadesk_company_settings WHERE client_id = ?",
-        [input.clientId]
+        [targetClientId]
       ) as any;
 
-      if (!rows || (rows as any[]).length === 0) return null;
+      if (!rows || (rows as any[]).length === 0) {
+        return {
+          settingId: "",
+          clientId: targetClientId,
+          companyName: "",
+          logoUrl: "",
+          email: "",
+          phone: "",
+          whatsapp: "",
+          address: "",
+          businessHours: "",
+          showContactAvatars,
+        };
+      }
       const row = (rows as any[])[0];
       return {
-        settingId: row.id ?? row.setting_id,
+        settingId: row.setting_id ?? row.id ?? "",
         clientId: row.client_id,
         companyName: row.company_name ?? "",
         logoUrl: row.logo_url ?? "",
@@ -731,6 +775,10 @@ export const megadeskSettingsRouter = router({
         whatsapp: row.whatsapp ?? row.primary_whatsapp ?? "",
         address: row.address ?? "",
         businessHours: row.business_hours ?? "",
+        showContactAvatars:
+          row.show_contact_avatars === undefined || row.show_contact_avatars === null
+            ? showContactAvatars
+            : Boolean(Number(row.show_contact_avatars)),
       };
     }),
 
@@ -749,16 +797,18 @@ export const megadeskSettingsRouter = router({
         whatsapp: z.string().optional(),
         address: z.string().optional(),
         businessHours: z.string().optional(),
+        showContactAvatars: z.boolean().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       requireClientAdmin(ctx.operationalUserRole);
+      const targetClientId = ctx.tenantId || input.clientId;
       const pool = getPool();
 
       // Verificar se já existe
       const [existing] = await pool.execute(
-        "SELECT id FROM megadesk_company_settings WHERE client_id = ?",
-        [input.clientId]
+        "SELECT setting_id FROM megadesk_company_settings WHERE client_id = ?",
+        [targetClientId]
       ) as any;
 
       if ((existing as any[]).length > 0) {
@@ -771,6 +821,7 @@ export const megadeskSettingsRouter = router({
             whatsapp = ?,
             address = ?,
             business_hours = ?,
+            show_contact_avatars = COALESCE(?, show_contact_avatars),
             updated_at = NOW()
           WHERE client_id = ?`,
           [
@@ -781,18 +832,19 @@ export const megadeskSettingsRouter = router({
             input.whatsapp ?? "",
             input.address ?? "",
             input.businessHours ?? null,
-            input.clientId,
+            input.showContactAvatars === undefined ? null : (input.showContactAvatars ? 1 : 0),
+            targetClientId,
           ]
         );
       } else {
-        const settingId = randomUUID();
+        const settingId = `set-${randomUUID()}`;
         await pool.execute(
           `INSERT INTO megadesk_company_settings
-            (id, client_id, company_name, logo_url, email, phone, whatsapp, address, business_hours)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (setting_id, client_id, company_name, logo_url, email, phone, whatsapp, address, business_hours, show_contact_avatars)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             settingId,
-            input.clientId,
+            targetClientId,
             input.companyName ?? "",
             input.logoUrl ?? null,
             input.email ?? "",
@@ -800,6 +852,7 @@ export const megadeskSettingsRouter = router({
             input.whatsapp ?? "",
             input.address ?? "",
             input.businessHours ?? null,
+            input.showContactAvatars === undefined ? 1 : (input.showContactAvatars ? 1 : 0),
           ]
         );
       }
