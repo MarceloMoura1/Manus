@@ -109,10 +109,20 @@ export default function App() {
       new QueryClient({
         defaultOptions: {
           queries: {
+            staleTime: 30_000,
+            gcTime: 5 * 60_000,
+            refetchOnWindowFocus: false,
             retry: (failureCount, error: any) => {
               const code = error?.data?.code || error?.shape?.data?.code;
-              if (code === "UNAUTHORIZED" || code === "FORBIDDEN") return false;
-              return failureCount < 2;
+              if (
+                code === "UNAUTHORIZED" ||
+                code === "FORBIDDEN" ||
+                code === "BAD_REQUEST" ||
+                code === "NOT_FOUND"
+              ) {
+                return false;
+              }
+              return failureCount < 1;
             },
           },
           mutations: {
@@ -126,6 +136,7 @@ export default function App() {
       links: [
         httpBatchLink({
           url: TRPC_URL,
+          maxURLLength: 2048,
           transformer: superjson,
           async fetch(url, options) {
             const response = await fetch(url, { ...options, credentials: "include" });

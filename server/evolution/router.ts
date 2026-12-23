@@ -93,6 +93,24 @@ export function isExistingEvolutionInstanceError(error: unknown): error is Evolu
     || /\bname\b.{0,100}\bis already in use\b/.test(detail);
 }
 
+const EVOLUTION_LIVE_STATUS_CACHE_TTL_MS = 60_000;
+const evolutionLiveStatusCache = new Map<
+  string,
+  {
+    status: "connected" | "connecting" | "disconnected";
+    providerReachable: boolean;
+    checkedAt: number;
+  }
+>();
+
+export function clearEvolutionLiveStatusCache(clientId?: string): void {
+  if (clientId) {
+    evolutionLiveStatusCache.delete(clientId);
+  } else {
+    evolutionLiveStatusCache.clear();
+  }
+}
+
 function requireEvolutionAdmin(role: string | null | undefined): void {
   if (role !== "admin" && role !== "manager") {
     throw new TRPCError({ code: "FORBIDDEN", message: "Somente administradores podem alterar a conexão do WhatsApp." });
@@ -296,31 +314,40 @@ export const evolutionRouter = router({
       // Primeiro consulta o banco (mais rápido)
       const session = await getSession(clientId);
 
-      // Se banco diz "connected", confirmar ao vivo na Evolution a cada 2 min
-      // (evita estado fantasma quando o celular desconecta sem disparar webhook)
+      // Se banco diz "connected", usa cache em memória (60s) para evitar bater na Evolution API
+      // a cada polling/troca de foco (antes `connectedAt` nunca era atualizado, disparando HTTP sempre).
       if (session?.status === "connected") {
-        const staleSec = session.connectedAt
-          ? Math.floor((Date.now() - new Date(session.connectedAt).getTime()) / 1000)
-          : 0;
-        const needsLiveCheck = staleSec > 120; // revalida a cada 2 minutos
-
-        if (!needsLiveCheck) {
+        const cached = evolutionLiveStatusCache.get(clientId);
+        if (cached && Date.now() - cached.checkedAt < EVOLUTION_LIVE_STATUS_CACHE_TTL_MS) {
           return {
             ok: true,
-            status: "connected" as const,
+            status: cached.status,
             phoneNumber: session.phoneNumber ?? null,
             instanceName,
-            integrationStatus: "connected" as const,
+            providerReachable: cached.providerReachable,
+            integrationStatus: cached.providerReachable
+              ? cached.status
+              : ("provider_unavailable" as const),
           };
         }
 
-        // Revalidação ao vivo
+        // Revalidação ao vivo (no máximo 1x a cada 60s por tenant)
         let liveStatus: "connected" | "connecting" | "disconnected";
         try {
           liveStatus = await evoGetStatus(instanceName);
         } catch {
+          evolutionLiveStatusCache.set(clientId, {
+            status: "connected",
+            providerReachable: false,
+            checkedAt: Date.now(),
+          });
           return { ok: true, status: "connected" as const, phoneNumber: session.phoneNumber ?? null, instanceName, providerReachable: false, integrationStatus: "provider_unavailable" as const };
         }
+        evolutionLiveStatusCache.set(clientId, {
+          status: liveStatus,
+          providerReachable: true,
+          checkedAt: Date.now(),
+        });
         if (liveStatus !== "connected") return { ok: true, status: liveStatus, phoneNumber: session.phoneNumber ?? null, instanceName, providerReachable: true, integrationStatus: liveStatus };
         return { ok: true, status: "connected" as const, phoneNumber: session.phoneNumber ?? null, instanceName, providerReachable: true, integrationStatus: "connected" as const };
       }

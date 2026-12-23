@@ -544,8 +544,9 @@ function DashboardPage({
     trpc.megadeskSettings.getOperationalCockpit.useQuery(
       { period: selectedPeriod },
       {
-        refetchInterval: 15_000,
-        staleTime: 5_000,
+        refetchInterval: 60_000,
+        staleTime: 30_000,
+        refetchOnWindowFocus: false,
       }
     );
 
@@ -2180,8 +2181,9 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     { clientId },
     {
       enabled: !!clientId,
-      refetchInterval: 10000,
-      refetchOnWindowFocus: true,
+      staleTime: 60_000,
+      refetchInterval: 60_000,
+      refetchOnWindowFocus: false,
     },
   );
   const waConnected: boolean | null = whatsappStatusQuery.data
@@ -2217,7 +2219,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   // Query para mensagens da conversa selecionada (lazy - só busca quando conversa é aberta)
   const { data: conversationMessageResult, refetch: refetchMessages } = trpc.conversations.messages.useQuery(
     { conversationId: selectedConversation ?? '', limit: 200 },
-    { enabled: !!selectedConversation && !!clientId, refetchInterval: 3000 }
+    { enabled: !!selectedConversation && !!clientId, refetchInterval: 8000 }
   );
   const conversationMessages = conversationMessageResult?.messages ?? [];
   const conversationEvents = conversationMessageResult?.events ?? [];
@@ -2376,7 +2378,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       limit: 100,
       offset: 0,
     },
-    { enabled: !!clientId, refetchInterval: 5000, refetchOnWindowFocus: true }
+    { enabled: !!clientId, refetchInterval: 15000, refetchOnWindowFocus: true }
   );
   const shouldSearchClosedConversations = Boolean(debouncedSearchTerm) && selectedFilter !== 'closed';
   const { data: closedSearchRows } = trpc.conversations.list.useQuery(
@@ -2391,8 +2393,8 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     },
     {
       enabled: !!clientId && shouldSearchClosedConversations,
-      refetchInterval: 5000,
-      refetchOnWindowFocus: true,
+      refetchInterval: 15000,
+      refetchOnWindowFocus: false,
     }
   );
   const conversationsData = React.useMemo(() => {
@@ -6710,8 +6712,9 @@ export function AuthenticatedShell({
     { clientId: session?.clientId ?? '' },
     {
       enabled: !!session?.clientId,
-      refetchInterval: 30000,
-      refetchOnWindowFocus: true,
+      staleTime: 60_000,
+      refetchInterval: 60_000,
+      refetchOnWindowFocus: false,
     },
   );
   const whatsappConnected = whatsappStatusQuery.data?.status === 'connected' && whatsappStatusQuery.data.providerReachable !== false;

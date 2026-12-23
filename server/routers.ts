@@ -212,17 +212,26 @@ const auditLogs: MegaDeskAuditLog[] = [];
 
 const defaultSyncState: MegaDeskStructuredState = { clients, conversations, tickets, botScripts, operationalRecords, auditLogs };
 let syncStateHydrated = false;
+let hydrateSyncInFlight: Promise<void> | null = null;
 
 async function hydrateSyncState() {
   if (syncStateHydrated) return;
-  const state = await loadMegaDeskStructuredState(defaultSyncState);
-  clients.splice(0, clients.length, ...(state.clients as MegaClient[]));
-  conversations.splice(0, conversations.length, ...(state.conversations as Conversation[]));
-  tickets.splice(0, tickets.length, ...(state.tickets as TicketRecord[]));
-  botScripts.splice(0, botScripts.length, ...(state.botScripts as typeof botScripts));
-  operationalRecords.splice(0, operationalRecords.length, ...(state.operationalRecords as OperationalRecord[]));
-  auditLogs.splice(0, auditLogs.length, ...(state.auditLogs as typeof auditLogs));
-  syncStateHydrated = true;
+  if (hydrateSyncInFlight) return hydrateSyncInFlight;
+  hydrateSyncInFlight = (async () => {
+    const state = await loadMegaDeskStructuredState(defaultSyncState);
+    clients.splice(0, clients.length, ...(state.clients as MegaClient[]));
+    conversations.splice(0, conversations.length, ...(state.conversations as Conversation[]));
+    tickets.splice(0, tickets.length, ...(state.tickets as TicketRecord[]));
+    botScripts.splice(0, botScripts.length, ...(state.botScripts as typeof botScripts));
+    operationalRecords.splice(0, operationalRecords.length, ...(state.operationalRecords as OperationalRecord[]));
+    auditLogs.splice(0, auditLogs.length, ...(state.auditLogs as typeof auditLogs));
+    syncStateHydrated = true;
+  })();
+  try {
+    await hydrateSyncInFlight;
+  } finally {
+    hydrateSyncInFlight = null;
+  }
 }
 
 async function persistSyncState() {
