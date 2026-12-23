@@ -1402,6 +1402,7 @@ export const appRouter = router({
                  assigned_user_id = COALESCE(NULLIF(assigned_user_id, 'bot_system'), ?),
                  assigned_user_name = COALESCE(assigned_user_name, ?),
                  ia_active = 0,
+                 unread_count = 0,
                  bot_suspended_at = DATE_ADD(NOW(), INTERVAL 24 HOUR),
                  updated_at = NOW()
              WHERE conversation_id = ? AND client_id = ?`,
@@ -1547,6 +1548,7 @@ export const appRouter = router({
                  assigned_user_id = COALESCE(NULLIF(assigned_user_id, 'bot_system'), ?),
                  assigned_user_name = COALESCE(assigned_user_name, ?),
                  ia_active = 0,
+                 unread_count = 0,
                  bot_suspended_at = DATE_ADD(NOW(), INTERVAL 24 HOUR),
                  updated_at = NOW()
              WHERE conversation_id = ? AND client_id = ?`,

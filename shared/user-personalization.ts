@@ -211,6 +211,10 @@ export type ConversationBackgroundPreference = {
   /** Null keeps the established MegaDesk visual default for existing users. */
   outgoingBubbleColor: string | null;
   bubbleStyle?: ConversationBubbleStyle;
+  /** Null keeps the default unread badge color. */
+  notificationBadgeColor?: string | null;
+  /** Null keeps the default selected item highlight. */
+  selectedItemColor?: string | null;
 };
 
 export type ConversationBubbleDirection = "incoming" | "outgoing";
@@ -226,6 +230,28 @@ export const CONVERSATION_BUBBLE_COLOR_SWATCHES = [
   "#1D4ED8",
   "#047857",
   "#9F1239",
+] as const;
+
+export const NOTIFICATION_BADGE_COLOR_SWATCHES = [
+  "#10B981", // Verde WhatsApp
+  "#2563EB", // Azul MegaDesk
+  "#0EA5E9", // Azul Celeste
+  "#6366F1", // Índigo
+  "#F59E0B", // Âmbar
+  "#EF4444", // Vermelho
+  "#EC4899", // Rosa
+  "#0F172A", // Grafite
+] as const;
+
+/** Tons clarinhos e suaves para destaque de conversa/item selecionado sem pesar no visual. */
+export const SELECTED_ITEM_COLOR_SWATCHES = [
+  "#EFF6FF", // Azul Névoa Suave
+  "#ECFDF5", // Menta Clarinho
+  "#F0F9FF", // Celeste Suave
+  "#F1F5F9", // Gelo Neutro
+  "#FEFCE8", // Creme Suave
+  "#FDF2F8", // Rosé Clarinho
+  "#EEF2FF", // Lavanda Bem Clara
 ] as const;
 
 const BUBBLE_COLOR = /^#[0-9A-Fa-f]{6}$/;
@@ -258,6 +284,59 @@ export function conversationBubbleForegroundColor(
   color: string
 ): "#0F172A" | "#FFFFFF" {
   return relativeLuminance(color) > 0.36 ? "#0F172A" : "#FFFFFF";
+}
+
+function hexToRgbTuple(hex: string): [number, number, number] {
+  return [
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
+/**
+ * Resolve estilo inline para o badge de mensagens não lidas quando o usuário
+ * personalizou a cor em Configurações > Personalização.
+ */
+export function resolveNotificationBadgeStyle(
+  color: string | null | undefined
+): { backgroundColor: string; color: "#0F172A" | "#FFFFFF" } | undefined {
+  const normalized = normalizeConversationBubbleColor(color);
+  if (!normalized) return undefined;
+  return {
+    backgroundColor: normalized,
+    color: conversationBubbleForegroundColor(normalized),
+  };
+}
+
+/**
+ * Resolve estilo suave/clarinho para o item ou mensagem selecionada,
+ * preservando legibilidade e contraste tanto no modo claro quanto no modo escuro.
+ */
+export function resolveSelectedItemSurface(
+  color: string | null | undefined,
+  theme: "light" | "dark"
+): { backgroundColor: string; borderLeftColor: string } | undefined {
+  const normalized = normalizeConversationBubbleColor(color);
+  if (!normalized) return undefined;
+  const [r, g, b] = hexToRgbTuple(normalized);
+  const lum = relativeLuminance(normalized);
+
+  if (theme === "dark") {
+    return {
+      backgroundColor: `rgba(${r}, ${g}, ${b}, ${lum > 0.65 ? 0.14 : 0.22})`,
+      borderLeftColor: `rgba(${r}, ${g}, ${b}, 0.78)`,
+    };
+  }
+
+  // No modo claro, se o usuário escolheu um tom já clarinho (ex.: #EFF6FF), usa quase puro com leve suavidade;
+  // se escolheu uma cor mais escura no color picker, aplica transparência baixa (12%) para continuar clarinho e suave.
+  const bgAlpha = lum > 0.7 ? 0.85 : 0.12;
+  const borderColor = lum > 0.7 ? `rgba(${Math.max(0, r - 80)}, ${Math.max(0, g - 80)}, ${Math.max(0, b - 40)}, 0.65)` : `rgba(${r}, ${g}, ${b}, 0.75)`;
+  return {
+    backgroundColor: `rgba(${r}, ${g}, ${b}, ${bgAlpha})`,
+    borderLeftColor: borderColor,
+  };
 }
 
 export type ConversationBackgroundStyle = {
@@ -309,6 +388,22 @@ export function normalizeConversationBackgroundPreference(
       value?.outgoingBubbleColor
     ),
   };
+  const uiColors = {
+    ...(value?.notificationBadgeColor !== undefined
+      ? {
+          notificationBadgeColor: normalizeConversationBubbleColor(
+            value.notificationBadgeColor
+          ),
+        }
+      : {}),
+    ...(value?.selectedItemColor !== undefined
+      ? {
+          selectedItemColor: normalizeConversationBubbleColor(
+            value.selectedItemColor
+          ),
+        }
+      : {}),
+  };
   const bubbleStyle: ConversationBubbleStyle =
     value?.bubbleStyle && isConversationBubbleStyle(value.bubbleStyle)
       ? value.bubbleStyle
@@ -325,6 +420,7 @@ export function normalizeConversationBackgroundPreference(
       hasCustomImage: Boolean(value.hasCustomImage),
       bubbleStyle,
       ...bubbleColors,
+      ...uiColors,
     };
   }
   if (
@@ -339,6 +435,7 @@ export function normalizeConversationBackgroundPreference(
       hasCustomImage: true,
       bubbleStyle,
       ...bubbleColors,
+      ...uiColors,
     };
   }
   return {
@@ -346,6 +443,7 @@ export function normalizeConversationBackgroundPreference(
     hasCustomImage: Boolean(value?.hasCustomImage),
     bubbleStyle,
     ...bubbleColors,
+    ...uiColors,
   };
 }
 

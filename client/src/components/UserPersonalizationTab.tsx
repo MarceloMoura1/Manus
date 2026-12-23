@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
+  Bell,
   Check,
   ImagePlus,
   Loader2,
+  MousePointerClick,
   Palette,
   RotateCcw,
   Save,
@@ -28,6 +30,8 @@ import {
   CONVERSATION_BUBBLE_COLOR_SWATCHES,
   CONVERSATION_BUBBLE_STYLES,
   DEFAULT_CONVERSATION_BACKGROUND,
+  NOTIFICATION_BADGE_COLOR_SWATCHES,
+  SELECTED_ITEM_COLOR_SWATCHES,
   conversationBubbleForegroundColor,
   getConversationBackgroundPreset,
   normalizeConversationBackgroundPreference,
@@ -120,6 +124,9 @@ export function hasUnsavedConversationBackground(
     draft.presetId !== saved.presetId ||
     draft.incomingBubbleColor !== saved.incomingBubbleColor ||
     draft.outgoingBubbleColor !== saved.outgoingBubbleColor ||
+    (draft.notificationBadgeColor ?? null) !==
+      (saved.notificationBadgeColor ?? null) ||
+    (draft.selectedItemColor ?? null) !== (saved.selectedItemColor ?? null) ||
     (Boolean(draft.bubbleStyle) &&
       Boolean(saved.bubbleStyle) &&
       draft.bubbleStyle !== saved.bubbleStyle)
@@ -356,6 +363,18 @@ export function UserPersonalizationTab() {
     );
   };
 
+  const selectUiAccentColor = (
+    field: "notificationBadgeColor" | "selectedItemColor",
+    color: string | null
+  ) => {
+    setPreview(
+      normalizeConversationBackgroundPreference({
+        ...visiblePreference,
+        [field]: color,
+      })
+    );
+  };
+
   const save = async () => {
     if (!preview || !hasUnsavedChanges || !canPersist || isSaving) return;
     const imageToUpload = pendingImage;
@@ -363,6 +382,10 @@ export function UserPersonalizationTab() {
     if (preview.bubbleStyle) {
       personalization.setBubbleStyle(preview.bubbleStyle);
     }
+    personalization.setUiAccentColors({
+      notificationBadgeColor: preview.notificationBadgeColor ?? null,
+      selectedItemColor: preview.selectedItemColor ?? null,
+    });
 
     if (preview.backgroundType === "custom" && imageToUpload) {
       setUploading(true);
@@ -799,6 +822,164 @@ export function UserPersonalizationTab() {
                 disabled={isSaving}
                 onChange={color => selectBubbleColor("outgoing", color)}
               />
+            </div>
+          </div>
+
+          {/* Card 4: Notification Badge & Soft Selected Item Colors */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] p-4 shadow-xs space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bell className="size-4 text-emerald-600 dark:text-emerald-400" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Notificações &amp; Destaque de Seleção
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Personalize a cor do contador de mensagens não lidas e o tom suave do item selecionado.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Cor das notificações */}
+              <fieldset
+                className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 p-3 space-y-2.5"
+                data-testid="notification-badge-color-picker"
+              >
+                <div className="flex items-center justify-between">
+                  <legend className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <Bell className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Cor das notificações
+                  </legend>
+                  <button
+                    type="button"
+                    disabled={isSaving || !visiblePreference.notificationBadgeColor}
+                    onClick={() => selectUiAccentColor("notificationBadgeColor", null)}
+                    className="text-[11px] font-medium text-blue-700 dark:text-blue-300 hover:underline disabled:opacity-40"
+                  >
+                    Padrão
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {NOTIFICATION_BADGE_COLOR_SWATCHES.map(color => {
+                    const selected = visiblePreference.notificationBadgeColor === color;
+                    return (
+                      <button
+                        key={color}
+                        type="button"
+                        aria-label={`Cor de notificação ${color}`}
+                        aria-pressed={selected}
+                        disabled={isSaving}
+                        onClick={() =>
+                          selectUiAccentColor("notificationBadgeColor", color)
+                        }
+                        className={`flex size-6 items-center justify-center rounded-full border transition ${
+                          selected
+                            ? "border-slate-900 dark:border-white ring-2 ring-blue-500/40 scale-105"
+                            : "border-slate-200 dark:border-slate-700 hover:scale-105"
+                        }`}
+                        style={{
+                          backgroundColor: color,
+                          color: conversationBubbleForegroundColor(color),
+                        }}
+                      >
+                        {selected && <Check className="size-3" />}
+                      </button>
+                    );
+                  })}
+                  <label
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer hover:border-blue-400"
+                    title="Escolher cor personalizada"
+                  >
+                    <span>Personalizar</span>
+                    <input
+                      type="color"
+                      aria-label="Cor personalizada de notificação"
+                      value={visiblePreference.notificationBadgeColor ?? "#10B981"}
+                      disabled={isSaving}
+                      onChange={e =>
+                        selectUiAccentColor(
+                          "notificationBadgeColor",
+                          e.target.value.toUpperCase()
+                        )
+                      }
+                      className="size-4 cursor-pointer border-0 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
+              </fieldset>
+
+              {/* Cor suave do item/mensagem selecionada */}
+              <fieldset
+                className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40 p-3 space-y-2.5"
+                data-testid="selected-item-color-picker"
+              >
+                <div className="flex items-center justify-between">
+                  <legend className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                    <MousePointerClick className="size-3.5 text-sky-600 dark:text-sky-400" />
+                    Item / mensagem selecionada
+                  </legend>
+                  <button
+                    type="button"
+                    disabled={isSaving || !visiblePreference.selectedItemColor}
+                    onClick={() => selectUiAccentColor("selectedItemColor", null)}
+                    className="text-[11px] font-medium text-blue-700 dark:text-blue-300 hover:underline disabled:opacity-40"
+                  >
+                    Padrão
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {SELECTED_ITEM_COLOR_SWATCHES.map(color => {
+                    const selected = visiblePreference.selectedItemColor === color;
+                    return (
+                      <button
+                        key={color}
+                        type="button"
+                        aria-label={`Cor suave de seleção ${color}`}
+                        aria-pressed={selected}
+                        disabled={isSaving}
+                        onClick={() =>
+                          selectUiAccentColor("selectedItemColor", color)
+                        }
+                        className={`flex size-6 items-center justify-center rounded-full border transition ${
+                          selected
+                            ? "border-slate-900 dark:border-white ring-2 ring-sky-500/40 scale-105"
+                            : "border-slate-300 dark:border-slate-700 hover:scale-105"
+                        }`}
+                        style={{
+                          backgroundColor: color,
+                          color: conversationBubbleForegroundColor(color),
+                        }}
+                      >
+                        {selected && <Check className="size-3" />}
+                      </button>
+                    );
+                  })}
+                  <label
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer hover:border-sky-400"
+                    title="Escolher cor personalizada"
+                  >
+                    <span>Personalizar</span>
+                    <input
+                      type="color"
+                      aria-label="Cor personalizada do item selecionado"
+                      value={visiblePreference.selectedItemColor ?? "#EFF6FF"}
+                      disabled={isSaving}
+                      onChange={e =>
+                        selectUiAccentColor(
+                          "selectedItemColor",
+                          e.target.value.toUpperCase()
+                        )
+                      }
+                      className="size-4 cursor-pointer border-0 bg-transparent p-0"
+                    />
+                  </label>
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Aplicada com transparência suave no modo claro e escuro para manter leitura confortável.
+                </p>
+              </fieldset>
             </div>
           </div>
         </div>

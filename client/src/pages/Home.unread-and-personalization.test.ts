@@ -1,0 +1,191 @@
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it } from "vitest";
+import { ThemeProvider } from "@/contexts/ThemeContext";
+import { ConversationListItem } from "@/components/ConversationListItem";
+import {
+  hasUnsavedConversationBackground,
+} from "@/components/UserPersonalizationTab";
+import {
+  readStoredUiAccentColors,
+  writeStoredUiAccentColors,
+} from "@/hooks/useUserPersonalization";
+import {
+  applyLocallyReadConversations,
+  clearConversationUnreadInList,
+  normalizeUnreadMessageCount,
+} from "@/lib/conversation-unread";
+import {
+  DEFAULT_CONVERSATION_BACKGROUND,
+  resolveNotificationBadgeStyle,
+  resolveSelectedItemSurface,
+} from "@shared/user-personalization";
+
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+}
+
+describe("Não lidas ao clicar (estilo WhatsApp) e personalização de cores", () => {
+  beforeEach(() => {
+    (globalThis as any).React = React;
+    const storage = createMemoryStorage();
+    Object.defineProperty(globalThis, "localStorage", {
+      value: storage,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        localStorage: storage,
+        dispatchEvent: () => true,
+        matchMedia: () => ({ matches: false }),
+      },
+      configurable: true,
+    });
+  });
+
+  it("zera imediatamente o contador ao clicar e impede refetch atrasado de reabrir o badge", () => {
+    const initial = [
+      {
+        id: "conv-1",
+        unreadCount: 3,
+        isUnread: true,
+        lastMessageAt: "2026-12-23T12:00:00.000Z",
+      },
+      {
+        id: "conv-2",
+        unreadCount: 2,
+        isUnread: true,
+        lastMessageAt: "2026-12-23T11:55:00.000Z",
+      },
+    ];
+
+    const cleared = clearConversationUnreadInList(initial, "conv-1");
+    expect(cleared[0]).toMatchObject({ id: "conv-1", unreadCount: 0, isUnread: false });
+    expect(cleared[1]).toMatchObject({ id: "conv-2", unreadCount: 2, isUnread: true });
+
+    // Refetch em voo retorna conv-1 ainda com unreadCount: 3 de antes do clique
+    const clickEpoch = Date.parse("2026-12-23T12:00:05.000Z");
+    const afterStaleRefetch = applyLocallyReadConversations(
+      [
+        {
+          id: "conv-1",
+          unreadCount: 3,
+          lastMessageAt: "2026-12-23T12:00:00.000Z",
+        },
+        {
+          id: "conv-2",
+          unreadCount: 2,
+          lastMessageAt: "2026-12-23T11:55:00.000Z",
+        },
+      ],
+      { "conv-1": clickEpoch },
+      null
+    );
+    expect(afterStaleRefetch[0]).toMatchObject({ unreadCount: 0, isUnread: false });
+    expect(afterStaleRefetch[1]).toMatchObject({ unreadCount: 2, isUnread: true });
+
+    // Quando chega uma NOVA mensagem do cliente após a leitura (e a conversa não está aberta), volta a contar
+    const afterNewCustomerMessage = applyLocallyReadConversations(
+      [
+        {
+          id: "conv-1",
+          unreadCount: 1,
+          lastMessageAt: "2026-12-23T12:02:00.000Z",
+        },
+      ],
+      { "conv-1": clickEpoch },
+      "conv-2"
+    );
+    expect(afterNewCustomerMessage[0]).toMatchObject({ unreadCount: 1, isUnread: true });
+
+    expect(normalizeUnreadMessageCount(-4)).toBe(0);
+    expect(normalizeUnreadMessageCount(4.9)).toBe(4);
+  });
+
+  it("persiste e isola por usuário/tenant as cores de notificação e seleção suave", () => {
+    const userA = { clientId: "tenant-1", userEmail: "marcelo@empresa.com" };
+    const userB = { clientId: "tenant-1", userEmail: "christyan@empresa.com" };
+
+    writeStoredUiAccentColors(userA, {
+      notificationBadgeColor: "#10b981",
+      selectedItemColor: "#eff6ff",
+    });
+
+    expect(readStoredUiAccentColors(userA)).toEqual({
+      notificationBadgeColor: "#10B981",
+      selectedItemColor: "#EFF6FF",
+    });
+    expect(readStoredUiAccentColors(userB)).toEqual({
+      notificationBadgeColor: null,
+      selectedItemColor: null,
+    });
+
+    const draft = {
+      ...DEFAULT_CONVERSATION_BACKGROUND,
+      notificationBadgeColor: "#10B981",
+      selectedItemColor: "#EFF6FF",
+    };
+    expect(
+      hasUnsavedConversationBackground(draft, DEFAULT_CONVERSATION_BACKGROUND, false)
+    ).toBe(true);
+  });
+
+  it("aplica cor personalizada do badge de notificação e tom suave do item selecionado no claro e escuro", () => {
+    expect(resolveNotificationBadgeStyle("#10B981")).toEqual({
+      backgroundColor: "#10B981",
+      color: "#0F172A",
+    });
+    expect(resolveNotificationBadgeStyle("#2563EB")).toEqual({
+      backgroundColor: "#2563EB",
+      color: "#FFFFFF",
+    });
+
+    const softLight = resolveSelectedItemSurface("#EFF6FF", "light");
+    const softDark = resolveSelectedItemSurface("#EFF6FF", "dark");
+    expect(softLight?.backgroundColor).toContain("rgba(239, 246, 255");
+    expect(softDark?.backgroundColor).toContain("rgba(239, 246, 255");
+
+    const html = renderToStaticMarkup(
+      createElement(
+        ThemeProvider,
+        null,
+        createElement(ConversationListItem, {
+          name: "Cliente Teste",
+          lastMessage: "Olá!",
+          timestamp: "2026-12-23T12:00:00.000Z",
+          unreadCount: 4,
+          selected: true,
+          avatarColor: "bg-blue-500",
+          initials: "CT",
+          notificationBadgeColor: "#10B981",
+          selectedItemColor: "#EFF6FF",
+          onSelect: () => undefined,
+        })
+      )
+    );
+
+    expect(html).toContain('data-testid="conversation-unread-badge"');
+    expect(html).toContain("background-color:#10B981");
+    expect(html).toContain("rgba(239, 246, 255");
+  });
+});

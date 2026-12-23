@@ -33,6 +33,7 @@ import { ConversationBackground } from "@/components/ConversationBackground";
 import { conversationMessageBubbleStyle } from "@/components/ConversationMessageBubble";
 import { ConversationDetailsPanel } from "@/components/ConversationDetailsPanel";
 import { ConversationListItem } from "@/components/ConversationListItem";
+import { applyLocallyReadConversations, clearConversationUnreadInList } from "@/lib/conversation-unread";
 import { ConversationActivityEvent } from "@/components/ConversationActivityEvent";
 import { formatConversationTime, formatDate, formatTime } from "@/lib/conversationDateTime";
 import { composeConversationTimeline, reconcileConversationMessages } from "@/lib/conversationTimeline";
@@ -2241,6 +2242,12 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const sendMessageMutation = trpc.megadesk.sendMessage.useMutation();
   const sendAttachmentMutation = trpc.megadesk.sendAttachment.useMutation();
   const editMessageMutation = trpc.conversations.editMessage.useMutation();
+  const markAsReadMutation = trpc.conversations.markAsRead.useMutation();
+  const recentlyReadAtRef = React.useRef<Record<string, number>>({});
+  const selectedConversationRef = React.useRef<string | null>(selectedConversation);
+  React.useEffect(() => {
+    selectedConversationRef.current = selectedConversation;
+  }, [selectedConversation]);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToastMessage({ message, type });
@@ -2388,7 +2395,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     ]) {
       rowsById.set(conversation.id, conversation);
     }
-    return [...rowsById.values()].map((conversation: any) => ({
+    const mapped = [...rowsById.values()].map((conversation: any) => ({
       ...conversation,
       name: conversation.customerName,
       phone: conversation.customerPhone,
@@ -2399,9 +2406,35 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       createdAt: conversation.attendanceStartedAt ?? conversation.openedAt ?? conversation.createdAt,
       status: conversation.status === 'pending' ? 'bot' : conversation.status,
       assignedTo: conversation.assignedUserName,
-      isUnread: Number(conversation.unreadCount ?? 0) > 0 && conversation.lastMessageFrom === 'customer',
+      isUnread: Number(conversation.unreadCount ?? 0) > 0,
     }));
-  }, [closedSearchRows, conversationRows, shouldSearchClosedConversations]);
+    return applyLocallyReadConversations(mapped, recentlyReadAtRef.current, selectedConversation);
+  }, [closedSearchRows, conversationRows, selectedConversation, shouldSearchClosedConversations]);
+
+  const markConversationRead = React.useCallback((conversationId: string | null | undefined) => {
+    if (!conversationId) return;
+    recentlyReadAtRef.current[conversationId] = Date.now();
+    setConversations(prev => clearConversationUnreadInList(prev, conversationId));
+    utils.conversations.list.setData(
+      {
+        viewMode: ((ownerFilter as string) === 'mine' ? 'mine' : (ownerFilter as string) === 'bot' ? 'bot' : (ownerFilter as string) === 'waiting' ? 'waiting' : 'all') as any,
+        status: selectedFilter,
+        search: debouncedSearchTerm,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        limit: 100,
+        offset: 0,
+      },
+      (old: any) => (Array.isArray(old) ? clearConversationUnreadInList(old, conversationId) : old),
+    );
+    markAsReadMutation.mutate({ conversationId });
+  }, [dateFrom, dateTo, debouncedSearchTerm, markAsReadMutation, ownerFilter, selectedFilter, utils.conversations.list]);
+
+  React.useEffect(() => {
+    if (selectedConversation) {
+      markConversationRead(selectedConversation);
+    }
+  }, [selectedConversation, markConversationRead]);
   const crmCustomerQuery = trpc.crm.getById.useQuery(
     { crmClientId: crmIntent?.crmClientId ?? '' },
     { enabled: crmHandoffState === 'resolving' && !!crmIntent && !!conversationsData },
@@ -2476,15 +2509,28 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     // Usa os mesmos campos que a API getConversations retorna (id, name, etc.)
     socket.on('conversation:new', () => { void utils.conversations.list.invalidate(); });
     // Conversa atualizada (nova mensagem)
-    socket.on('conversation:updated', () => {
+    socket.on('conversation:updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
+      const targetConvId = data?.conversationId || data?.conversation?.id;
+      if (targetConvId && targetConvId === selectedConversationRef.current) {
+        markConversationRead(targetConvId);
+      }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
     });
-    socket.on('wa:conversation_updated', () => {
+    socket.on('wa:conversation_updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
+      const targetConvId = data?.conversationId || data?.conversation?.id;
+      if (targetConvId && targetConvId === selectedConversationRef.current) {
+        markConversationRead(targetConvId);
+      }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
     });
-    socket.on('conversation:message', () => { void utils.conversations.list.invalidate(); });
+    socket.on('conversation:message', (data?: { conversationId?: string }) => {
+      if (data?.conversationId && data.conversationId === selectedConversationRef.current) {
+        markConversationRead(data.conversationId);
+      }
+      void utils.conversations.list.invalidate();
+    });
     socket.on('conversation:message_edited', (data: { clientId?: string; conversationId?: string; messageId?: string; externalMessageId?: string; text?: string; message?: string; editedAt?: string }) => {
       if (data?.clientId && data.clientId !== clientId) return;
       const targetConvId = data?.conversationId || selectedConversation || '';
@@ -3169,8 +3215,11 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
               closed={conv.status === 'closed'}
               avatarColor={getAvatarColor(conv.id)}
               initials={getInitials(conv.name)}
+              notificationBadgeColor={conversationBackground.notificationBadgeColor}
+              selectedItemColor={conversationBackground.selectedItemColor}
               onSelect={() => {
                 audioControllerRef.current?.invalidate('Gravação cancelada porque a conversa foi alterada.');
+                markConversationRead(conv.id);
                 setSelectedConversation(conv.id);
               }}
             />)

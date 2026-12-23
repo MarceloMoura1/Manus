@@ -36,6 +36,11 @@ import {
   ConversationMessageBubble,
 } from "@/components/ConversationMessageBubble";
 import { useUserPersonalization } from "@/hooks/useUserPersonalization";
+import {
+  applyLocallyReadConversations,
+  clearConversationUnreadInList,
+} from "@/lib/conversation-unread";
+import { resolveNotificationBadgeStyle } from "@shared/user-personalization";
 import type { ConversaSocketItem } from "@/hooks/useConversasSocket";
 import { validations } from "@/lib/validations";
 import { isDefinitiveOutboundClientFailure, outboundAttemptLedger, type StableOutboundAttempt } from "@/lib/outbound-attempt-identity";
@@ -122,6 +127,7 @@ type ConversationCardProps = {
   setConfirmingClose: (id: string | null) => void;
   confirmingReopen: string | null;
   setConfirmingReopen: (id: string | null) => void;
+  notificationBadgeColor?: string | null;
 };
 
 function ConversationCard({
@@ -135,9 +141,14 @@ function ConversationCard({
   setConfirmingClose,
   confirmingReopen,
   setConfirmingReopen,
+  notificationBadgeColor,
 }: ConversationCardProps) {
-  const isUnread = conv.unreadCount > 0 && conv.lastMessageFrom === "customer";
+  const isUnread = conv.unreadCount > 0;
   const isClosed = conv.status === "closed";
+  const badgeStyle =
+    conv.unreadCount > 0
+      ? resolveNotificationBadgeStyle(notificationBadgeColor)
+      : undefined;
 
   return (
     <div
@@ -170,7 +181,10 @@ function ConversationCard({
                 {conv.customerName || "Sem nome"}
               </span>
               {conv.unreadCount > 0 && (
-                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-500 text-white text-xs font-bold flex-shrink-0">
+                <span
+                  style={badgeStyle}
+                  className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-blue-500 text-white text-xs font-bold flex-shrink-0"
+                >
                   {conv.unreadCount > 9 ? "9+" : conv.unreadCount}
                 </span>
               )}
@@ -662,21 +676,41 @@ export function ConversasPage() {
     []
   );
 
+  const markAsReadMutation = trpc.conversations.markAsRead.useMutation();
+  const recentlyReadAtRef = React.useRef<Record<string, number>>({});
+
+  const openAndMarkConversationRead = useCallback(
+    (conversationId: string) => {
+      recentlyReadAtRef.current[conversationId] = Date.now();
+      setSelectedConversation(conversationId);
+      setLocalConversations(prev =>
+        clearConversationUnreadInList(prev, conversationId)
+      );
+      markAsReadMutation.mutate({ conversationId });
+    },
+    [markAsReadMutation]
+  );
+
   const handleConversationMessage = useCallback(
     (data: { conversationId: string; message: { text?: string; timestamp?: string } }) => {
+      const isCurrentlyOpen = selectedConversation === data.conversationId;
+      if (isCurrentlyOpen) {
+        recentlyReadAtRef.current[data.conversationId] = Date.now();
+        markAsReadMutation.mutate({ conversationId: data.conversationId });
+      }
       setLocalConversations(prev => prev.map(conversation =>
         conversation.id === data.conversationId
           ? {
               ...conversation,
               lastMessage: data.message.text ?? conversation.lastMessage,
               lastMessageAt: data.message.timestamp ? new Date(data.message.timestamp) : new Date(),
-              unreadCount: conversation.unreadCount + 1,
+              unreadCount: isCurrentlyOpen ? 0 : conversation.unreadCount + 1,
               lastMessageFrom: "customer",
             }
           : conversation,
       ));
     },
-    [],
+    [markAsReadMutation, selectedConversation],
   );
 
   useConversasSocket({
@@ -929,7 +963,8 @@ export function ConversasPage() {
                 >
                   <ConversationCard
                     conv={conv}
-                    onOpen={setSelectedConversation}
+                    onOpen={openAndMarkConversationRead}
+                    notificationBadgeColor={conversationBackground.notificationBadgeColor}
                     onClose={handleClose}
                     onReopen={handleReopen}
                     onAssign={id => setAssigningConvId(id)}

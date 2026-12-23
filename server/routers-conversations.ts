@@ -321,6 +321,19 @@ export const conversationsRouter = router({
       } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
     }),
 
+  markAsRead: megadeskProcedure
+    .input(z.object({ conversationId: id }))
+    .mutation(async ({ input, ctx }) => {
+      requireConversationAccess(ctx);
+      await getPool().execute(
+        `UPDATE megadesk_domain_conversations
+         SET unread_count = 0
+         WHERE conversation_id = ? AND client_id = ? AND unread_count <> 0`,
+        [input.conversationId, ctx.tenantId],
+      );
+      return { ok: true, conversationId: input.conversationId };
+    }),
+
   reopen: megadeskProcedure.input(z.object({ conversationId: id })).mutation(async ({ input, ctx }) => {
     requireConversationAccess(ctx);
     const user = await eligibleUser(ctx.tenantId, ctx.operationalUserId);
