@@ -17,6 +17,7 @@ import {
   clearConversationUnreadInList,
   normalizeUnreadMessageCount,
 } from "@/lib/conversation-unread";
+import { appendSocketMessageToTimelineCache } from "@/lib/conversationTimeline";
 import {
   DEFAULT_CONVERSATION_BACKGROUND,
   resolveNotificationBadgeStyle,
@@ -209,5 +210,61 @@ describe("Não lidas ao clicar (estilo WhatsApp) e personalização de cores", (
     const refreshBlock = routersSource.slice(refreshStart, refreshStart + 1800);
     expect(refreshBlock).toContain("FROM megadesk_domain_clients c");
     expect(refreshBlock).toContain("JOIN megadesk_domain_client_users u");
+  });
+
+  it("injeta nova mensagem Socket.IO na timeline aberta em 0ms e deduplica por externalMessageId/id", () => {
+    const initialCache = {
+      source: "normalized" as const,
+      messages: [
+        {
+          id: "msg-1",
+          externalMessageId: "ext-1",
+          sender: "agent",
+          from: "agent",
+          direction: "outbound",
+          text: "Oi!",
+          timestamp: "2026-12-23T15:27:00.000Z",
+          status: "sent",
+        },
+      ],
+      events: [],
+      indeterminateHistory: [],
+    };
+
+    const afterSocket = appendSocketMessageToTimelineCache(initialCache, {
+      id: "ext-2",
+      externalMessageId: "ext-2",
+      from: "customer",
+      text: "bora",
+      timestamp: "2026-12-23T15:28:00.000Z",
+    });
+
+    expect(afterSocket.messages).toHaveLength(2);
+    expect(afterSocket.messages[1]).toMatchObject({
+      id: "ext-2",
+      externalMessageId: "ext-2",
+      direction: "inbound",
+      sender: "customer",
+      text: "bora",
+      status: "received",
+    });
+
+    // Reentrega/refetch com o mesmo externalMessageId não duplica
+    const afterDuplicate = appendSocketMessageToTimelineCache(afterSocket, {
+      id: "ext-2",
+      externalMessageId: "ext-2",
+      from: "customer",
+      text: "bora",
+      timestamp: "2026-12-23T15:28:00.000Z",
+    });
+    expect(afterDuplicate.messages).toHaveLength(2);
+
+    // Garante que Home.tsx usa a mesma chave { conversationId, limit: 200 } no setData e no useQuery
+    const homeSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    expect(homeSource).toContain("appendSocketMessageToTimelineCache(old, data.message)");
+    expect(homeSource).toContain("{ conversationId: currentSelected, limit: 200 }");
   });
 });

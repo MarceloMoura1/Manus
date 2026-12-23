@@ -37,7 +37,11 @@ import { ContactAvatar } from "@/components/ContactAvatar";
 import { applyLocallyReadConversations, clearConversationUnreadInList } from "@/lib/conversation-unread";
 import { ConversationActivityEvent } from "@/components/ConversationActivityEvent";
 import { formatConversationTime, formatDate, formatTime } from "@/lib/conversationDateTime";
-import { composeConversationTimeline, reconcileConversationMessages } from "@/lib/conversationTimeline";
+import {
+  appendSocketMessageToTimelineCache,
+  composeConversationTimeline,
+  reconcileConversationMessages,
+} from "@/lib/conversationTimeline";
 import { messageReplyPreview, replyAuthor, replyPreview, type ConversationReplyPreview } from "@/lib/conversationQuote";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
@@ -2547,23 +2551,42 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     // Conversa atualizada (nova mensagem)
     socket.on('conversation:updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
       const targetConvId = data?.conversationId || data?.conversation?.id;
-      if (targetConvId && targetConvId === selectedConversationRef.current) {
+      const currentSelected = selectedConversationRef.current;
+      if (targetConvId && targetConvId === currentSelected) {
         markConversationRead(targetConvId, { forceRpc: true });
+        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
     });
     socket.on('wa:conversation_updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
       const targetConvId = data?.conversationId || data?.conversation?.id;
-      if (targetConvId && targetConvId === selectedConversationRef.current) {
+      const currentSelected = selectedConversationRef.current;
+      if (targetConvId && targetConvId === currentSelected) {
         markConversationRead(targetConvId, { forceRpc: true });
+        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
     });
-    socket.on('conversation:message', (data?: { conversationId?: string }) => {
-      if (data?.conversationId && data.conversationId === selectedConversationRef.current) {
+    socket.on('conversation:message', (data?: { conversationId?: string; message?: any }) => {
+      const currentSelected = selectedConversationRef.current;
+      if (data?.conversationId && data.conversationId === currentSelected) {
         markConversationRead(data.conversationId, { forceRpc: true });
+        if (data.message && typeof data.message === 'object') {
+          utils.conversations.messages.setData(
+            { conversationId: currentSelected, limit: 200 },
+            (old: any) => appendSocketMessageToTimelineCache(old, data.message),
+          );
+        }
+        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
+        if (data.message && typeof data.message === 'object') {
+          utils.conversations.messages.setData(
+            { conversationId: currentSelected, limit: 200 },
+            (old: any) => appendSocketMessageToTimelineCache(old, data.message),
+          );
+        }
+        void utils.conversations.messages.invalidate({ conversationId: currentSelected, limit: 200 });
       }
       void utils.conversations.list.invalidate();
     });
@@ -2929,10 +2952,11 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
           replyToMessageId: replyTo?.messageId,
         });
       }
-      await refetchMessages();
-      setOptimisticMessages(previous => previous.filter(message => message.id !== optimisticId));
       setReplyTarget(null);
       await outboundAttemptLedger.complete(stableAttempt);
+      void refetchMessages().finally(() => {
+        setOptimisticMessages(previous => previous.filter(message => message.id !== optimisticId));
+      });
       if (inboxView === 'bot' || selectedConv?.status === 'bot' || !selectedConv?.assignedUserId) {
         setActiveConvCache((prev: any) => prev && prev.id === selectedConv.id ? { ...prev, status: 'open' } : prev);
         selectAttendantScope('mine');

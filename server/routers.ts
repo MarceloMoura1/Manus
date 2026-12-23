@@ -1359,12 +1359,16 @@ export const appRouter = router({
       const conversation = conversations.find((item) => item.id === input.conversationId && item.clientId === ctx.tenantId);
       const client = getReleasedClientOrThrow(outboundConversation.clientId);
       assertClientUserPermission(client, "conversations", input.userEmail);
-      const replyReference = await resolveOutboundReplyReference({ clientId: ctx.tenantId, conversationId: input.conversationId,
-        integrationId: outboundConversation.integrationId, replyToMessageId: input.replyToMessageId });
+      const [replyReference, operatorName, evolutionClientMod, sessionStoreMod] = await Promise.all([
+        resolveOutboundReplyReference({ clientId: ctx.tenantId, conversationId: input.conversationId,
+          integrationId: outboundConversation.integrationId, replyToMessageId: input.replyToMessageId }),
+        conversationOperatorName(ctx.tenantId, ctx.operationalUserId),
+        import("./evolution/client"),
+        import("./evolution/session-store"),
+      ]);
 
       const sentAt = new Date();
       const time = nowLabel();
-      const operatorName = await conversationOperatorName(ctx.tenantId, ctx.operationalUserId);
       const outgoingMessage = {
         from: "agent" as const,
         text: input.message,
@@ -1374,9 +1378,8 @@ export const appRouter = router({
       };
       const messageId = `msg-${randomUUID()}`;
       try {
-        const [{ evoSendText }, { instanceNameFor }] = await Promise.all([
-          import("./evolution/client"), import("./evolution/session-store"),
-        ]);
+        const { evoSendText } = evolutionClientMod;
+        const { instanceNameFor } = sessionStoreMod;
         // Resolve local/pre-provider validation before creating a pending row.
         // A failure here proves no provider request was attempted.
         const recipient = resolveOutboundRecipient(outboundConversation);
@@ -1436,8 +1439,10 @@ export const appRouter = router({
               iaActive: 0,
             },
           };
-          await emitConversationEventBestEffort(ctx.tenantId, "wa:conversation_updated", convPayload);
-          await emitConversationEventBestEffort(ctx.tenantId, "conversation:updated", convPayload);
+          void Promise.allSettled([
+            emitConversationEventBestEffort(ctx.tenantId, "wa:conversation_updated", convPayload),
+            emitConversationEventBestEffort(ctx.tenantId, "conversation:updated", convPayload),
+          ]);
         } catch (botSilenceErr) {
           console.warn("[HumanTakeover] Falha não bloqueante ao silenciar bot na conversa:", botSilenceErr);
         }
@@ -1448,7 +1453,7 @@ export const appRouter = router({
         });
       }
       audit("MegaDesk", "Mensagem enviada e sincronizada", outboundConversation.clientId);
-      await recordMegaDeskMetric(outboundConversation.clientId, "message_sent", 1, { conversationId: input.conversationId });
+      void recordMegaDeskMetric(outboundConversation.clientId, "message_sent", 1, { conversationId: input.conversationId }).catch(() => undefined);
 
       return { ok: true, conversationId: input.conversationId, message: input.message, sentAt: new Date().toISOString() };
     }),

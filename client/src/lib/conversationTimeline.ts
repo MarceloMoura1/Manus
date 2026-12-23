@@ -171,3 +171,75 @@ export function reconcileConversationMessages(
     ...optimistic.filter(message => !persistedAttempts.has(String(message.clientAttemptId ?? "").trim())),
   ];
 }
+
+
+/**
+ * Injeta imediatamente uma mensagem recebida via Socket.IO no cache de `conversations.messages`
+ * mantendo deduplicação por `id`, `externalMessageId` ou `clientAttemptId` e ordem cronológica.
+ */
+export function appendSocketMessageToTimelineCache<
+  TCache extends { messages?: ConversationTimelineMessage[] } | null | undefined,
+>(
+  oldCache: TCache,
+  incomingRaw: Record<string, unknown> | null | undefined,
+): TCache {
+  if (!oldCache || !Array.isArray(oldCache.messages) || !incomingRaw) {
+    return oldCache;
+  }
+
+  const incomingId = String(
+    incomingRaw.id ?? incomingRaw.messageId ?? incomingRaw.externalMessageId ?? ""
+  ).trim();
+  const incomingExternalId = String(incomingRaw.externalMessageId ?? "").trim();
+  const incomingAttemptId = String(incomingRaw.clientAttemptId ?? "").trim();
+
+  const alreadyPresent = oldCache.messages.some((existing) => {
+    const existingId = String(existing.id ?? "").trim();
+    const existingExt = String(existing.externalMessageId ?? "").trim();
+    const existingAttempt = String(existing.clientAttemptId ?? "").trim();
+    if (incomingId && (existingId === incomingId || existingExt === incomingId)) return true;
+    if (incomingExternalId && (existingExt === incomingExternalId || existingId === incomingExternalId)) return true;
+    if (incomingAttemptId && existingAttempt === incomingAttemptId) return true;
+    return false;
+  });
+
+  if (alreadyPresent) return oldCache;
+
+  const senderRaw = String(incomingRaw.sender ?? incomingRaw.from ?? "customer").trim();
+  const directionRaw = String(
+    incomingRaw.direction ??
+      (senderRaw === "agent" || senderRaw === "bot" || senderRaw === "system" ? "outbound" : "inbound")
+  ).trim();
+  const textRaw = String(incomingRaw.text ?? incomingRaw.message ?? "");
+  const timestampRaw =
+    incomingRaw.timestamp ?? incomingRaw.createdAt ?? new Date().toISOString();
+
+  const normalizedMessage: ConversationTimelineMessage = {
+    ...incomingRaw,
+    id: incomingId || `ws-${Date.now()}`,
+    ...(incomingExternalId ? { externalMessageId: incomingExternalId } : {}),
+    ...(incomingAttemptId ? { clientAttemptId: incomingAttemptId } : {}),
+    sender: senderRaw,
+    from: String(incomingRaw.from ?? senderRaw),
+    direction: directionRaw,
+    text: textRaw,
+    message: String(incomingRaw.message ?? textRaw),
+    type: String(incomingRaw.type ?? incomingRaw.messageType ?? "text"),
+    timestamp: typeof timestampRaw === "string" || timestampRaw instanceof Date
+      ? timestampRaw
+      : new Date().toISOString(),
+    status: String(incomingRaw.status ?? (directionRaw === "inbound" ? "received" : "sent")),
+  };
+
+  const nextMessages = [...oldCache.messages, normalizedMessage].sort((a, b) => {
+    const ta = timestampValue(a.timestamp);
+    const tb = timestampValue(b.timestamp);
+    if (ta === null || tb === null) return 0;
+    return ta - tb;
+  });
+
+  return {
+    ...oldCache,
+    messages: nextMessages,
+  } as TCache;
+}
