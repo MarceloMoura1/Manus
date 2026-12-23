@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { contactPhoneStorageDigitsVariants, normalizeContactPhone, sameContactPhone } from "../shared/contact-phone";
 import { z } from "zod";
-import { router, megadeskProcedure } from "./_core/trpc";
+import { router, megadeskProcedure, isDuplicateMarkAsReadInWindow, recordMarkAsReadExecution } from "./_core/trpc";
 import { getPool } from "./db";
 import { readConversationHistory } from "./conversation-legacy-history";
 import { isSafeConversationMediaMime, publicConversationMediaMetadata, safeConversationMediaFileName } from "./conversation-media-storage";
@@ -361,6 +361,10 @@ export const conversationsRouter = router({
     .input(z.object({ conversationId: id }))
     .mutation(async ({ input, ctx }) => {
       requireConversationAccess(ctx);
+      if (isDuplicateMarkAsReadInWindow(ctx.tenantId, input.conversationId)) {
+        return { ok: true, conversationId: input.conversationId };
+      }
+      recordMarkAsReadExecution(ctx.tenantId, input.conversationId);
       await getPool().execute(
         `UPDATE megadesk_domain_conversations
          SET unread_count = 0

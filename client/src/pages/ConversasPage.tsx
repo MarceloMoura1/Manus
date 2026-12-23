@@ -695,7 +695,18 @@ export function ConversasPage() {
   );
 
   const markAsReadMutation = trpc.conversations.markAsRead.useMutation();
+  const markAsReadMutateRef = React.useRef(markAsReadMutation.mutate);
+  markAsReadMutateRef.current = markAsReadMutation.mutate;
   const recentlyReadAtRef = React.useRef<Record<string, number>>({});
+  const lastMarkAsReadRpcAtRef = React.useRef<Record<string, number>>({});
+
+  const triggerMarkAsReadRpc = useCallback((conversationId: string) => {
+    const now = Date.now();
+    const last = lastMarkAsReadRpcAtRef.current[conversationId] ?? 0;
+    if (now - last < 3000) return;
+    lastMarkAsReadRpcAtRef.current[conversationId] = now;
+    markAsReadMutateRef.current({ conversationId });
+  }, []);
 
   const openAndMarkConversationRead = useCallback(
     (conversationId: string) => {
@@ -704,9 +715,9 @@ export function ConversasPage() {
       setLocalConversations(prev =>
         clearConversationUnreadInList(prev, conversationId)
       );
-      markAsReadMutation.mutate({ conversationId });
+      triggerMarkAsReadRpc(conversationId);
     },
-    [markAsReadMutation]
+    [triggerMarkAsReadRpc]
   );
 
   const handleConversationMessage = useCallback(
@@ -714,7 +725,7 @@ export function ConversasPage() {
       const isCurrentlyOpen = selectedConversation === data.conversationId;
       if (isCurrentlyOpen) {
         recentlyReadAtRef.current[data.conversationId] = Date.now();
-        markAsReadMutation.mutate({ conversationId: data.conversationId });
+        triggerMarkAsReadRpc(data.conversationId);
       }
       setLocalConversations(prev => prev.map(conversation =>
         conversation.id === data.conversationId
@@ -728,7 +739,7 @@ export function ConversasPage() {
           : conversation,
       ));
     },
-    [markAsReadMutation, selectedConversation],
+    [selectedConversation, triggerMarkAsReadRpc],
   );
 
   useConversasSocket({

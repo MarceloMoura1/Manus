@@ -2246,7 +2246,11 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const sendAttachmentMutation = trpc.megadesk.sendAttachment.useMutation();
   const editMessageMutation = trpc.conversations.editMessage.useMutation();
   const markAsReadMutation = trpc.conversations.markAsRead.useMutation();
+  const markAsReadMutateRef = React.useRef(markAsReadMutation.mutate);
+  markAsReadMutateRef.current = markAsReadMutation.mutate;
   const recentlyReadAtRef = React.useRef<Record<string, number>>({});
+  const lastMarkAsReadRpcAtRef = React.useRef<Record<string, number>>({});
+  const lastAutoMarkedConvRef = React.useRef<string | null>(null);
   const selectedConversationRef = React.useRef<string | null>(selectedConversation);
   React.useEffect(() => {
     selectedConversationRef.current = selectedConversation;
@@ -2421,10 +2425,17 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     return applyLocallyReadConversations(mapped, recentlyReadAtRef.current, selectedConversation);
   }, [closedSearchRows, conversationRows, selectedConversation, shouldSearchClosedConversations]);
 
-  const markConversationRead = React.useCallback((conversationId: string | null | undefined) => {
+  const markConversationRead = React.useCallback((conversationId: string | null | undefined, options?: { forceRpc?: boolean }) => {
     if (!conversationId) return;
-    recentlyReadAtRef.current[conversationId] = Date.now();
-    setConversations(prev => clearConversationUnreadInList(prev, conversationId));
+    const now = Date.now();
+    recentlyReadAtRef.current[conversationId] = now;
+
+    let hadUnread = Boolean(options?.forceRpc);
+    setConversations(prev => {
+      const target = prev.find(c => c.id === conversationId);
+      if (target && Number(target.unreadCount ?? 0) > 0) hadUnread = true;
+      return clearConversationUnreadInList(prev, conversationId);
+    });
     utils.conversations.list.setData(
       {
         viewMode: ((ownerFilter as string) === 'mine' ? 'mine' : (ownerFilter as string) === 'bot' ? 'bot' : (ownerFilter as string) === 'waiting' ? 'waiting' : 'all') as any,
@@ -2435,15 +2446,30 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
         limit: 100,
         offset: 0,
       },
-      (old: any) => (Array.isArray(old) ? clearConversationUnreadInList(old, conversationId) : old),
+      (old: any) => {
+        if (!Array.isArray(old)) return old;
+        const target = old.find((c: any) => c.id === conversationId);
+        if (target && Number(target.unreadCount ?? 0) > 0) hadUnread = true;
+        return clearConversationUnreadInList(old, conversationId);
+      },
     );
-    markAsReadMutation.mutate({ conversationId });
-  }, [dateFrom, dateTo, debouncedSearchTerm, markAsReadMutation, ownerFilter, selectedFilter, utils.conversations.list]);
+
+    // Cooldown anti-loop: nunca dispara mais de 1 RPC markAsRead a cada 3s para a mesma conversa
+    const lastRpc = lastMarkAsReadRpcAtRef.current[conversationId] ?? 0;
+    if (hadUnread && now - lastRpc >= 3000) {
+      lastMarkAsReadRpcAtRef.current[conversationId] = now;
+      markAsReadMutateRef.current({ conversationId });
+    }
+  }, [dateFrom, dateTo, debouncedSearchTerm, ownerFilter, selectedFilter, utils.conversations.list]);
 
   React.useEffect(() => {
-    if (selectedConversation) {
-      markConversationRead(selectedConversation);
+    if (!selectedConversation) {
+      lastAutoMarkedConvRef.current = null;
+      return;
     }
+    if (lastAutoMarkedConvRef.current === selectedConversation) return;
+    lastAutoMarkedConvRef.current = selectedConversation;
+    markConversationRead(selectedConversation, { forceRpc: true });
   }, [selectedConversation, markConversationRead]);
   const crmCustomerQuery = trpc.crm.getById.useQuery(
     { crmClientId: crmIntent?.crmClientId ?? '' },
@@ -2522,7 +2548,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     socket.on('conversation:updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
       const targetConvId = data?.conversationId || data?.conversation?.id;
       if (targetConvId && targetConvId === selectedConversationRef.current) {
-        markConversationRead(targetConvId);
+        markConversationRead(targetConvId, { forceRpc: true });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
@@ -2530,14 +2556,14 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     socket.on('wa:conversation_updated', (data?: { conversationId?: string; conversation?: { id?: string } }) => {
       const targetConvId = data?.conversationId || data?.conversation?.id;
       if (targetConvId && targetConvId === selectedConversationRef.current) {
-        markConversationRead(targetConvId);
+        markConversationRead(targetConvId, { forceRpc: true });
       }
       void utils.conversations.list.invalidate();
       void utils.conversations.counts.invalidate();
     });
     socket.on('conversation:message', (data?: { conversationId?: string }) => {
       if (data?.conversationId && data.conversationId === selectedConversationRef.current) {
-        markConversationRead(data.conversationId);
+        markConversationRead(data.conversationId, { forceRpc: true });
       }
       void utils.conversations.list.invalidate();
     });
@@ -3231,7 +3257,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
               selectedItemColor={conversationBackground.selectedItemColor}
               onSelect={() => {
                 audioControllerRef.current?.invalidate('Gravação cancelada porque a conversa foi alterada.');
-                markConversationRead(conv.id);
+                markConversationRead(conv.id, { forceRpc: Number(conv.unreadCount ?? 0) > 0 });
                 setSelectedConversation(conv.id);
               }}
             />)

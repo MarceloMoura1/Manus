@@ -83,5 +83,15 @@ describe("Guardas de performance contra lentidão e cascata de requisições", (
     );
     expect(homeSource).toContain("lastLoginAtRef");
     expect(homeSource).toContain("void queryClient.cancelQueries();");
+    expect(homeSource).toContain("markAsReadMutateRef");
+    expect(homeSource).toContain("lastMarkAsReadRpcAtRef");
+    expect(homeSource).not.toContain("markAsReadMutation, ownerFilter");
+
+    const trpcSource = readFileSync(
+      path.resolve(process.cwd(), "server/_core/trpc.ts"),
+      "utf8"
+    );
+    expect(trpcSource).toContain("isDuplicateMarkAsReadInWindow");
+    expect(trpcSource).toContain('"megadesk.refreshSession"');
   });
 });

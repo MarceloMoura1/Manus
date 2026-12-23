@@ -12,9 +12,47 @@ const t = initTRPC.context<TrpcContext>().create({
 export const router = t.router;
 export const createCallerFactory = t.createCallerFactory;
 
+const MARK_AS_READ_DEDUP_WINDOW_MS = 3_000;
+const recentMarkAsReadByKey = new Map<string, number>();
+
+export function isDuplicateMarkAsReadInWindow(tenantId: string, conversationId: string, now = Date.now()): boolean {
+  const lastAt = recentMarkAsReadByKey.get(`${tenantId}:${conversationId}`) ?? 0;
+  return now - lastAt < MARK_AS_READ_DEDUP_WINDOW_MS;
+}
+
+export function recordMarkAsReadExecution(tenantId: string, conversationId: string, now = Date.now()): void {
+  recentMarkAsReadByKey.set(`${tenantId}:${conversationId}`, now);
+  if (recentMarkAsReadByKey.size > 2000) {
+    for (const [k, ts] of recentMarkAsReadByKey) {
+      if (now - ts >= MARK_AS_READ_DEDUP_WINDOW_MS) recentMarkAsReadByKey.delete(k);
+    }
+  }
+}
+
+const READ_ONLY_MUTATION_PATHS = new Set<string>([
+  "megadesk.refreshSession",
+]);
+
 const enforceWriteFreeze = t.middleware(async opts => {
   if (opts.type !== "mutation") return opts.next();
+  // refreshSession apenas valida e devolve permissões sem gravar no banco
+  if (READ_ONLY_MUTATION_PATHS.has(opts.path)) return opts.next();
+
   const tenantId = typeof opts.ctx.tenantId === "string" ? opts.ctx.tenantId : null;
+
+  // Defesa contra rajadas/loops de markAsRead vindos de abas antigas em cache:
+  // evita adquirir write-lease em disco no WriteFreezeCoordinator para chamadas duplicadas.
+  if (opts.path === "conversations.markAsRead" && tenantId) {
+    const rawInput = await opts.getRawInput();
+    const convId =
+      rawInput && typeof rawInput === "object" && "conversationId" in rawInput
+        ? String((rawInput as { conversationId?: unknown }).conversationId ?? "")
+        : "";
+    if (convId && isDuplicateMarkAsReadInWindow(tenantId, convId)) {
+      return opts.next();
+    }
+  }
+
   try {
     return await getWriteFreezeCoordinator().withWriteLease(`trpc:${opts.path}`, () => opts.next(), tenantId);
   } catch (error) {
