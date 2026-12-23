@@ -242,6 +242,29 @@ describe("durable webhook quarantine", () => {
     await expect(freeze.status()).resolves.toMatchObject({ mode: "unfrozen" });
   });
 
+  it("reclaims an orphaned lock left by a previous container process reusing the same PID (e.g. Docker PID 1)", async () => {
+    const { createHash } = await import("node:crypto");
+    const freeze = await coordinator({ processLockTimeoutMs: 500, incompleteLockStaleMs: 60_000 });
+    const root = (freeze as any).options.root as string;
+    const lockDir = path.join(root, "locks", "state.lock");
+    await mkdir(lockDir, { recursive: true });
+    const ownerBody = {
+      acquiredAt: new Date().toISOString(),
+      pid: process.pid,
+      token: "orphaned-previous-container-token",
+      version: 1,
+    };
+    const stable = JSON.stringify(ownerBody);
+    const checksum = createHash("sha256").update(stable).digest("hex");
+    await writeFile(
+      path.join(lockDir, "owner.json"),
+      JSON.stringify({ ...ownerBody, checksum }),
+      "utf8"
+    );
+
+    await expect(freeze.status()).resolves.toMatchObject({ mode: "unfrozen" });
+  });
+
   it("is crash-consistent between durable persist and provider ACK", async () => {
     let crash = true;
     const freeze = await coordinator({ afterSpoolPersist: () => { if (crash) throw new Error("simulated crash before ACK"); } });

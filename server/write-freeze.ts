@@ -172,6 +172,8 @@ type LeaseRecord = LeaseBody & { checksum: string };
 type LocalWriter = { label: string; tenantId: string | null; startedAt: string; leaseFile: string };
 
 const delay = (milliseconds: number) => new Promise<void>(resolve => setTimeout(resolve, milliseconds));
+const heldProcessLockTokens = new Set<string>();
+const heldActiveLeaseIds = new Set<string>();
 
 function processIsAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
@@ -240,6 +242,11 @@ export class WriteFreezeCoordinator {
       if (body.version !== 1 || !Number.isSafeInteger(body.pid) || body.pid <= 0 || checksum !== sha256(stableJson(body))) {
         return Date.now() - info.mtimeMs >= this.incompleteLockStaleMs;
       }
+      // Em containers Docker o processo Node frequentemente reutiliza PID 1 após SIGKILL/restart:
+      // se o lock tem o mesmo PID atual mas o token não pertence a este processo vivo, é órfão.
+      if (body.pid === process.pid && !heldProcessLockTokens.has(body.token)) {
+        return true;
+      }
       return !processIsAlive(body.pid);
     } catch (error: any) {
       if (error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
@@ -255,10 +262,12 @@ export class WriteFreezeCoordinator {
     while (true) {
       try {
         await mkdir(lockDirectory, { mode: 0o700 });
+        heldProcessLockTokens.add(token);
         const ownerBody: LockOwnerBody = { version: 1, pid: process.pid, token, acquiredAt: new Date().toISOString() };
         await durableWrite(this.root, path.join(lockDirectory, "owner.json"), `${stableJson({ ...ownerBody, checksum: sha256(stableJson(ownerBody)) })}\n`);
         break;
       } catch (error: any) {
+        heldProcessLockTokens.delete(token);
         if (error?.code !== "EEXIST") throw error;
         await this.options.beforeLockInspection?.(lockDirectory);
         let recoverable = false;
@@ -290,7 +299,11 @@ export class WriteFreezeCoordinator {
     try {
       return await operation();
     } finally {
-      await this.cleanupSimpleDirectory(lockDirectory);
+      try {
+        await this.cleanupSimpleDirectory(lockDirectory);
+      } finally {
+        heldProcessLockTokens.delete(token);
+      }
     }
   }
 
@@ -380,7 +393,7 @@ export class WriteFreezeCoordinator {
         || typeof body.id !== "string" || `${body.id}.json` !== entry.name || checksum !== sha256(stableJson(body))) {
         throw new WriteFreezeError("Integridade do lease inválida.", "WRITE_FREEZE_CORRUPT");
       }
-      if (reclaimDead && !processIsAlive(body.pid)) {
+      if (reclaimDead && (!processIsAlive(body.pid) || (body.pid === process.pid && !heldActiveLeaseIds.has(body.id)))) {
         await ensureSafeDirectory(this.root, this.orphanedLeasesDirectory);
         await rename(leaseFile, path.join(this.orphanedLeasesDirectory, entry.name));
         await Promise.all([syncDirectory(this.leasesDirectory), syncDirectory(this.orphanedLeasesDirectory)]);
@@ -396,6 +409,7 @@ export class WriteFreezeCoordinator {
     catch (error: any) { if (error?.code !== "ENOENT") throw error; }
     await syncDirectory(this.leasesDirectory);
     this.active.delete(id);
+    heldActiveLeaseIds.delete(id);
   }
 
   async beginWrite(label: string, tenantId: string | null = null): Promise<() => Promise<void>> {
@@ -409,6 +423,7 @@ export class WriteFreezeCoordinator {
       const leaseFile = path.join(this.leasesDirectory, `${id}.json`);
       const leaseBody: LeaseBody = { version: 1, id, pid: process.pid, label, tenantId, startedAt };
       await durableWrite(this.root, leaseFile, `${stableJson({ ...leaseBody, checksum: sha256(stableJson(leaseBody)) })}\n`);
+      heldActiveLeaseIds.add(id);
       this.active.set(id, { label, tenantId, startedAt, leaseFile });
       let releasePromise: Promise<void> | null = null;
       return async () => {
