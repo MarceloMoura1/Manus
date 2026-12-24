@@ -35,6 +35,7 @@ import { AITokenUsagePage } from "@/pages/AITokenUsagePage";
 import { cn } from "@/lib/utils";
 import {
   canManageRestaurantMotoboys,
+  isMotoboyAccount,
   resolveEffectiveUserModules,
   resolveTenantEnabledModules,
   type TenantModuleKey,
@@ -560,6 +561,8 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
               ) : (
                 teamUsersQuery.data?.map((user: any) => {
                   const isActive = user.status === "active";
+                  const isMotoboyUser = isMotoboyAccount(user.role, user.permissions);
+                  const displayRole = isMotoboyUser ? "motoboy" : user.role;
                   const effectiveCount = resolveEffectiveUserModules(companyModules, user.permissions ?? []).length;
                   return (
                     <div key={user.userId} className="p-4 flex items-center justify-between gap-4 hover:bg-muted/40 transition-colors">
@@ -584,11 +587,11 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
                           variant="outline"
                           className={cn(
                             "text-[10px] uppercase font-bold py-0.5",
-                            (user.isMotoboy || user.permissions?.includes("motoboy")) &&
+                            isMotoboyUser &&
                               "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
                           )}
                         >
-                          {roleLabels[user.isMotoboy || user.permissions?.includes("motoboy") ? "motoboy" : user.role] || user.role}
+                          {roleLabels[displayRole] || user.role}
                         </Badge>
 
                         <button
@@ -598,9 +601,7 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
                               userId: user.userId,
                               name: user.name || "",
                               email: user.email || "",
-                              role: (user.isMotoboy || user.permissions?.includes("motoboy")
-                                ? "motoboy"
-                                : user.role) as TeamRoleOption,
+                              role: displayRole as TeamRoleOption,
                               status: (user.status === "blocked" ? "blocked" : "active") as TeamMemberStatusOption,
                               permissions: Array.isArray(user.permissions) ? user.permissions : [],
                             })

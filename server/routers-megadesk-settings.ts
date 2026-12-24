@@ -14,6 +14,7 @@ import {
   resolveTenantEnabledModules,
   extractUserAllowedModules,
   serializeUserPermissionsFromModules,
+  isMotoboyAccount,
   ALL_MODULE_KEYS,
   type TenantModuleKey,
 } from "../shared/tenant-modules";
@@ -974,7 +975,7 @@ export const megadeskSettingsRouter = router({
             permissions = [];
           }
         }
-        const isMotoboy = permissions.some((p) => String(p).toLowerCase() === "motoboy");
+        const isMotoboy = isMotoboyAccount(u.role, permissions);
         return {
           userId: String(u.userId),
           name: String(u.name),
@@ -1320,7 +1321,7 @@ export const megadeskSettingsRouter = router({
         try {
           prevPerms = JSON.parse(existing[0].permissions_json || "[]");
         } catch {}
-        if (prevPerms.some((p) => String(p).toLowerCase() === "motoboy")) {
+        if (isMotoboyAccount(existing[0].role, prevPerms)) {
           const defaultPermissionsByRole: Record<string, string[]> = {
             admin: ["home", "settings", "notifications", "active-attendance", "conversations", "tickets", "tracking", "erp", "clients", "bot-config", "ai-assistant"],
             manager: ["home", "settings", "notifications", "active-attendance", "conversations", "tickets", "tracking", "erp", "clients", "bot-config", "ai-assistant"],

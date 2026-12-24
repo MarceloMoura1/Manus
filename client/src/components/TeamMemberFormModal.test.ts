@@ -5,8 +5,11 @@ import {
   ALL_MODULE_KEYS,
   canManageRestaurantMotoboys,
   extractUserAllowedModules,
+  isMotoboyAccount,
+  NICHE_PRESETS,
+  serializeUserPermissionsFromModules,
 } from "@shared/tenant-modules";
-import { buildExclusiveMotoboyPermissions } from "./TeamMemberFormModal";
+import { buildExclusiveMotoboyPermissions, getPresetModulesForRole } from "./TeamMemberFormModal";
 
 describe("Regra de exibição + Novo Motoboy (exclusivo nicho Restaurante) e modal dedicado", () => {
   it("restringe + Novo Motoboy ao nicho Restaurante com pelo menos um módulo de motoboy/delivery (sem depender de Tickets - Restaurante)", () => {
@@ -76,14 +79,42 @@ describe("Regra de exibição + Novo Motoboy (exclusivo nicho Restaurante) e mod
     expect(motoboyCreateBlock).toContain("Senha provisória *");
     expect(motoboyCreateBlock).toContain("Acesso exclusivo do Portal do Motoboy");
 
-    // AdminUnifiedHub usa canManageRestaurantMotoboys em vez de hasDeliveryFeature
+    // AdminUnifiedHub usa canManageRestaurantMotoboys e isMotoboyAccount (nunca permissions.includes("motoboy"))
     const hubSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/AdminUnifiedHub.tsx"),
       "utf8"
     );
     expect(hubSource).toContain("canManageRestaurantMotoboys(");
+    expect(hubSource).toContain("isMotoboyAccount(user.role, user.permissions)");
+    expect(hubSource).not.toContain('user.permissions?.includes("motoboy")');
     expect(hubSource).toContain("{canManageMotoboys && (");
     expect(hubSource).not.toContain("const isRestaurantNiche = hasDeliveryFeature");
+  });
+
+  it("não classifica admin/manager/agent/viewer com módulo motoboy como Motoboy e preserva troca de cargo", () => {
+    const restaurantModules = NICHE_PRESETS.restaurante;
+    const allAdminPerms = serializeUserPermissionsFromModules(restaurantModules);
+
+    // Admin com todos os 16 módulos (incluindo 'motoboy') NÃO é motoboy
+    expect(isMotoboyAccount("admin", allAdminPerms)).toBe(false);
+    // Gerente com módulo 'motoboy' NÃO é motoboy
+    expect(isMotoboyAccount("manager", allAdminPerms)).toBe(false);
+    // Atendente com módulo 'atendimento' + 'motoboy' NÃO é motoboy
+    expect(isMotoboyAccount("agent", ["home", "settings", "notifications", "atendimento", "motoboy"])).toBe(false);
+    // Visualizador com módulo 'motoboy' NÃO é motoboy
+    expect(isMotoboyAccount("viewer", ["home", "settings", "notifications", "motoboy"])).toBe(false);
+
+    // Conta exclusiva de motoboy É motoboy
+    const motoboyAccount = buildExclusiveMotoboyPermissions(restaurantModules);
+    expect(isMotoboyAccount("agent", motoboyAccount.permissions)).toBe(true);
+    expect(isMotoboyAccount("motoboy", [])).toBe(true);
+
+    // Ao trocar o cargo de motoboy para admin/manager/agent/viewer, o usuário deixa de ser classificado como motoboy
+    for (const nextRole of ["admin", "manager", "agent", "viewer"] as const) {
+      const nextModules = getPresetModulesForRole(nextRole, restaurantModules);
+      const nextPermissions = serializeUserPermissionsFromModules(nextModules);
+      expect(isMotoboyAccount(nextRole, nextPermissions)).toBe(false);
+    }
   });
 });
 

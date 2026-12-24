@@ -356,6 +356,34 @@ export function canManageRestaurantMotoboys(
   );
 }
 
+const MOTOBOY_ONLY_TOKENS = new Set<string>(['motoboy', 'delivery', 'rastreamento', 'tracking']);
+const MOTOBOY_BASE_TOKENS = new Set<string>(['home', 'settings', 'notifications']);
+
+/**
+ * Distingue uma conta exclusiva de Motoboy (Entregador) de um operador/admin
+ * que apenas possui o módulo 'motoboy' (Portal Mobile do Motoboy) habilitado.
+ */
+export function isMotoboyAccount(
+  role?: string | null,
+  permissions?: unknown,
+): boolean {
+  const normalizedRole = String(role ?? '').trim().toLowerCase();
+  if (normalizedRole === 'motoboy') return true;
+  if (normalizedRole === 'admin' || normalizedRole === 'manager' || normalizedRole === 'viewer') {
+    return false;
+  }
+  if (!Array.isArray(permissions) || permissions.length === 0) {
+    return false;
+  }
+  const tokens = permissions
+    .map((p) => String(p ?? '').trim().toLowerCase())
+    .filter(Boolean);
+  if (!tokens.includes('motoboy')) {
+    return false;
+  }
+  return tokens.every((t) => MOTOBOY_ONLY_TOKENS.has(t) || MOTOBOY_BASE_TOKENS.has(t));
+}
+
 /**
  * Verifica se um módulo específico está habilitado na lista do tenant.
  * - undefined / null (prop omitida): assume true para não quebrar callers sem filtro.

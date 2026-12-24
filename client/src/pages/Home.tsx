@@ -26,7 +26,7 @@ import { Users } from "lucide-react";
 import { buildSalesPath, readSalesRoute } from "./erp/sales-navigation";
 import { salesPaginationItems } from "./erp/sales-ux";
 import { NotificationsModernPage } from "./NotificationsModernPage";
-import { hasDeliveryFeature, hasAnyTicketsEnabled, hasRestaurantTicketsFeature, isModuleEnabled, hasAnyCrmEnabled, hasAnyErpEnabled, isCrmSectionEnabled, isErpSectionEnabled, getFirstEnabledCrmSection, getFirstEnabledErpSection, resolveEffectiveUserModules, type TenantNicheProfile, type TenantModuleKey, type TicketMode } from "@shared/tenant-modules";
+import { hasDeliveryFeature, hasAnyTicketsEnabled, hasRestaurantTicketsFeature, isModuleEnabled, isMotoboyAccount, hasAnyCrmEnabled, hasAnyErpEnabled, isCrmSectionEnabled, isErpSectionEnabled, getFirstEnabledCrmSection, getFirstEnabledErpSection, resolveEffectiveUserModules, type TenantNicheProfile, type TenantModuleKey, type TicketMode } from "@shared/tenant-modules";
 import type { CrmWhatsAppIntent } from "../../../shared/crm";
 import { normalizeContactPhone } from "../../../shared/contact-phone";
 import { ConversationMedia } from "@/components/ConversationMedia";
@@ -254,13 +254,10 @@ const REFRESH_INTERVAL = 10 * 60 * 1000; // Verificar renovação a cada 10 minu
 
 export function isRestaurantMotoboySession(session: MegaDeskSession | null | undefined): boolean {
   if (!session || !hasDeliveryFeature(session.nicheProfile, session.enabledModules)) return false;
-  const isAdmin = session.role === "admin" || session.userRole === "admin";
-  if (isAdmin) return false;
-  const perms = Array.isArray(session.permissions) ? session.permissions : [];
+  const effectiveRole = session.role || session.userRole;
   return (
-    String(session.role || "").toLowerCase() === "motoboy" ||
-    String(session.userRole || "").toLowerCase() === "motoboy" ||
-    perms.some((p) => String(p).toLowerCase() === "motoboy")
+    isMotoboyAccount(effectiveRole, session.permissions) ||
+    isMotoboyAccount(session.userRole, session.permissions)
   );
 }
 
