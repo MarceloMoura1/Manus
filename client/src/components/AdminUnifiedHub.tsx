@@ -34,7 +34,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AITokenUsagePage } from "@/pages/AITokenUsagePage";
 import { cn } from "@/lib/utils";
 import {
-  hasDeliveryFeature,
+  canManageRestaurantMotoboys,
   resolveEffectiveUserModules,
   resolveTenantEnabledModules,
   type TenantModuleKey,
@@ -58,7 +58,6 @@ interface AdminUnifiedHubProps {
 }
 
 export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModules, initialSubTab, intentToken }: AdminUnifiedHubProps) {
-  const isRestaurantNiche = hasDeliveryFeature(nicheProfile, enabledModules);
   const [subTab, setSubTab] = useState<AdminHubSubTab>(initialSubTab || "equipe");
 
   React.useEffect(() => {
@@ -79,6 +78,11 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
   const companyModules: TenantModuleKey[] =
     (clientInfoQuery.data?.companyModules as TenantModuleKey[] | undefined) ??
     resolveTenantEnabledModules(nicheProfile, enabledModules);
+
+  const canManageMotoboys = canManageRestaurantMotoboys(
+    clientInfoQuery.data?.nicheProfile ?? nicheProfile,
+    enabledModules,
+  );
 
   const teamUsersQuery = trpc.megadeskSettings.listTeamUsers.useQuery(
     { clientId: tenantKey, userRole: "admin" },
@@ -502,7 +506,7 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {isRestaurantNiche && (
+              {canManageMotoboys && (
                 <Button
                   type="button"
                   data-testid="admin-quick-new-motoboy-btn"
@@ -637,7 +641,7 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
             initialData={{ name: "", email: "", role: addUserDefaultRole, status: "active" }}
             companyModules={companyModules}
             showPhoneField
-            showMotoboyOption={isRestaurantNiche}
+            showMotoboyOption={canManageMotoboys}
             isSubmitting={addTeamUserMutation.isPending}
             onOpenChange={setIsAddUserOpen}
             onSubmit={handleCreateUser}
@@ -661,7 +665,7 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
             }
             companyModules={companyModules}
             showPhoneField
-            showMotoboyOption={isRestaurantNiche}
+            showMotoboyOption={canManageMotoboys}
             isSubmitting={updateTeamUserMutation.isPending}
             onOpenChange={(open) => {
               if (!open) setEditingUser(null);

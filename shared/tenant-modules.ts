@@ -328,6 +328,35 @@ export function hasDeliveryFeature(
 }
 
 /**
+ * Regra exclusiva do nicho Restaurante para exibir o botão "+ Novo Motoboy"
+ * e liberar o perfil Motoboy em Equipe & Operadores.
+ * - Exclusivo para `nicheProfile === 'restaurante'` (retorna false nos demais nichos).
+ * - Exige pelo menos um módulo de motoboy/delivery ('motoboy', 'delivery' ou 'rastreamento'),
+ *   sem vincular ou depender de 'chamados_restaurante' (Tickets - Restaurante).
+ */
+export function canManageRestaurantMotoboys(
+  nicheProfile?: TenantNicheProfile | string | null,
+  enabledModules?: unknown
+): boolean {
+  const profile = (nicheProfile || 'personalizado') as TenantNicheProfile;
+  if (profile !== 'restaurante') {
+    return false;
+  }
+  if (isUnconfiguredModulesInput(enabledModules)) {
+    return true;
+  }
+  const normalized = normalizeTenantModules(enabledModules);
+  if (normalized === null || normalized.length === 0) {
+    return false;
+  }
+  return (
+    normalized.includes('motoboy') ||
+    normalized.includes('delivery') ||
+    normalized.includes('rastreamento')
+  );
+}
+
+/**
  * Verifica se um módulo específico está habilitado na lista do tenant.
  * - undefined / null (prop omitida): assume true para não quebrar callers sem filtro.
  * - [] ou payload inválido/corrompido: fail-closed (false).

@@ -1055,15 +1055,20 @@ export const megadeskSettingsRouter = router({
         viewer: ["home", "settings", "notifications", "tickets"],
         motoboy: ["motoboy"],
       };
-      const permissions = input.permissions !== undefined
+      const MOTOBOY_ALLOWED_MODULES = new Set(["motoboy", "rastreamento", "delivery"]);
+      const permissions = isMotoboyRole
         ? serializeUserPermissionsFromModules(
-            extractUserAllowedModules(input.permissions),
-            isMotoboyRole ? ["motoboy"] : undefined,
+            (() => {
+              const requested = input.permissions !== undefined
+                ? extractUserAllowedModules(input.permissions).filter((m) => MOTOBOY_ALLOWED_MODULES.has(m))
+                : [];
+              return requested.length > 0 ? requested : ["motoboy"];
+            })(),
+            ["motoboy"],
           )
-        : serializeUserPermissionsFromModules(
-            extractUserAllowedModules(defaultPermissions[input.role]),
-            isMotoboyRole ? ["motoboy"] : undefined,
-          );
+        : input.permissions !== undefined
+          ? serializeUserPermissionsFromModules(extractUserAllowedModules(input.permissions))
+          : serializeUserPermissionsFromModules(extractUserAllowedModules(defaultPermissions[input.role]));
 
       await pool.execute(
         `INSERT INTO megadesk_domain_client_users

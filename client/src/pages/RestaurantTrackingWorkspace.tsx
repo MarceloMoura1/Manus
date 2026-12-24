@@ -1251,7 +1251,6 @@ export function RestaurantTrackingWorkspace() {
                   minLength={2}
                   value={motoboyForm.name}
                   onChange={(e) => setMotoboyForm((f) => ({ ...f, name: e.target.value }))}
-                  placeholder="Ex: João Entregador"
                   className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground"
                 />
               </div>
@@ -1262,7 +1261,6 @@ export function RestaurantTrackingWorkspace() {
                   required
                   value={motoboyForm.email}
                   onChange={(e) => setMotoboyForm((f) => ({ ...f, email: e.target.value }))}
-                  placeholder="joao.moto@restaurante.com"
                   className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground"
                 />
               </div>
@@ -1272,7 +1270,6 @@ export function RestaurantTrackingWorkspace() {
                   type="tel"
                   value={motoboyForm.phone}
                   onChange={(e) => setMotoboyForm((f) => ({ ...f, phone: e.target.value }))}
-                  placeholder="(41) 99999-0000"
                   className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground"
                 />
               </div>
@@ -1284,7 +1281,6 @@ export function RestaurantTrackingWorkspace() {
                   minLength={6}
                   value={motoboyForm.password}
                   onChange={(e) => setMotoboyForm((f) => ({ ...f, password: e.target.value }))}
-                  placeholder="••••••••"
                   className="w-full h-9 rounded-xl border border-border bg-background px-3 text-xs text-foreground"
                 />
               </div>

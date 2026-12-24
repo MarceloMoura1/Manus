@@ -150,9 +150,17 @@ export function getPresetModulesForRole(
       return pick(["chamados", "chamados_restaurante", "crm.relatorios", "erp.relatorios"]);
     case "motoboy": {
       const motoboyPicked = pick(["motoboy", "rastreamento", "delivery"]);
-      return motoboyPicked.length > 0 ? motoboyPicked : [];
+      return motoboyPicked.length > 0 ? motoboyPicked : ["motoboy"];
     }
   }
+}
+
+export function buildExclusiveMotoboyPermissions(
+  companyModules: readonly TenantModuleKey[],
+): { selectedModules: TenantModuleKey[]; permissions: string[] } {
+  const motoboyModules = getPresetModulesForRole("motoboy", companyModules);
+  const permissions = serializeUserPermissionsFromModules(motoboyModules, ["motoboy"]);
+  return { selectedModules: motoboyModules, permissions };
 }
 
 export function TeamMemberFormModal({
@@ -269,8 +277,24 @@ export function TeamMemberFormModal({
       return;
     }
 
-    const extraTokens = role === "motoboy" ? ["motoboy"] : [];
-    const serializedPermissions = serializeUserPermissionsFromModules(effectiveSelected, extraTokens);
+    if (role === "motoboy") {
+      const { selectedModules: motoboyModules, permissions: motoboyPermissions } =
+        buildExclusiveMotoboyPermissions(normalizedCompanyModules);
+      await onSubmit({
+        userId: initialData?.userId,
+        name: cleanName,
+        email: cleanEmail,
+        phone: phone.trim() || undefined,
+        role: "motoboy",
+        status,
+        password: cleanPassword || undefined,
+        permissions: motoboyPermissions,
+        selectedModules: motoboyModules,
+      });
+      return;
+    }
+
+    const serializedPermissions = serializeUserPermissionsFromModules(effectiveSelected);
 
     await onSubmit({
       userId: initialData?.userId,
@@ -286,13 +310,145 @@ export function TeamMemberFormModal({
   };
 
   const availableRoleOptions = useMemo(() => {
-    const canShowMotoboy =
-      showMotoboyOption ||
-      normalizedCompanyModules.includes("motoboy") ||
-      normalizedCompanyModules.includes("delivery") ||
-      role === "motoboy";
+    const canShowMotoboy = showMotoboyOption || role === "motoboy";
     return ROLE_OPTIONS.filter((opt) => opt.value !== "motoboy" || canShowMotoboy);
-  }, [showMotoboyOption, normalizedCompanyModules, role]);
+  }, [showMotoboyOption, role]);
+
+  const isMotoboyMode = role === "motoboy";
+  const isDedicatedMotoboyCreate = mode === "create" && isMotoboyMode;
+
+  if (isDedicatedMotoboyCreate) {
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          data-testid="motoboy-create-modal"
+          className="sm:max-w-lg max-h-[90vh] flex flex-col bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-2xl p-0 overflow-hidden"
+        >
+          <form autoComplete="off" onSubmit={handleFormSubmit} className="flex flex-col max-h-[90vh]">
+            <input type="text" name="fake_motoboy_email" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" autoComplete="off" />
+            <input type="password" name="fake_motoboy_pass" style={{ display: "none" }} tabIndex={-1} aria-hidden="true" autoComplete="off" />
+
+            <DialogHeader className="px-6 pt-6 pb-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
+              <DialogTitle className="flex items-center gap-2.5 text-base font-bold text-slate-900 dark:text-slate-100">
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <Bike className="w-4 h-4" />
+                </span>
+                Cadastrar Novo Motoboy
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+                Crie o acesso exclusivo do entregador para o Portal Mobile do Motoboy.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                  Nome completo *
+                </label>
+                <Input
+                  name="motoboy_name"
+                  autoComplete="off"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus-visible:ring-emerald-500"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                  E-mail de acesso *
+                </label>
+                <Input
+                  type="email"
+                  name="motoboy_email"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-form-type="other"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus-visible:ring-emerald-500"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                  Telefone (opcional)
+                </label>
+                <Input
+                  type="tel"
+                  name="motoboy_phone"
+                  autoComplete="off"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus-visible:ring-emerald-500"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                  <Key className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                  Senha provisória *
+                </label>
+                <div className="relative">
+                  <Input
+                    type={showPassword ? "text" : "password"}
+                    name="motoboy_new_password"
+                    autoComplete="new-password"
+                    data-lpignore="true"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="pr-10 bg-slate-50 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus-visible:ring-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    tabIndex={-1}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div
+                data-testid="motoboy-exclusive-access-summary"
+                className="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/80 dark:bg-emerald-950/30 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-200 space-y-1"
+              >
+                <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                  Acesso exclusivo do Portal do Motoboy
+                </p>
+                <p className="leading-relaxed text-emerald-800/90 dark:text-emerald-200/85">
+                  Este perfil libera automaticamente apenas rotas, entregas e pedidos atribuídos, navegação, confirmação por código 4D e extrato de ganhos — sem acesso ao atendimento, CRM ou ERP.
+                </p>
+              </div>
+            </div>
+
+            <DialogFooter className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] flex items-center justify-end gap-2.5 shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => onOpenChange(false)}
+                disabled={isSubmitting}
+                className="bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={isSubmitting}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold gap-1.5 cursor-pointer"
+              >
+                {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bike className="w-4 h-4" />}
+                Criar Motoboy
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -494,7 +650,8 @@ export function TeamMemberFormModal({
               </div>
             </div>
 
-            {/* Matriz Granular de Permissões (Empresa ∩ Usuário) */}
+            {/* Matriz Granular de Permissões (oculta para Motoboy, que possui acesso exclusivo do Portal do Motoboy) */}
+            {!isMotoboyMode && (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
                 <div>
@@ -601,6 +758,7 @@ export function TeamMemberFormModal({
                 Home, Configurações, Ajuda e Notificações permanecem acessíveis por padrão para todos os usuários ativos.
               </p>
             </div>
+            )}
           </div>
 
           {/* Footer */}
