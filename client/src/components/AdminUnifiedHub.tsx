@@ -46,6 +46,7 @@ import {
   type TeamMemberStatusOption,
   type TeamMemberSubmitPayload,
 } from "@/components/TeamMemberFormModal";
+import { WhatsAppAvatarPrivacyCard } from "@/components/WhatsAppAvatarPrivacyCard";
 
 export type AdminHubSubTab = "equipe" | "fluxos" | "whatsapp" | "ia_knowledge" | "ia_audit";
 
@@ -1402,6 +1403,8 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
                 </div>
               </div>
             )}
+
+            <WhatsAppAvatarPrivacyCard testIdPrefix="admin-whatsapp-avatar-privacy" />
           </div>
         </div>
       )}

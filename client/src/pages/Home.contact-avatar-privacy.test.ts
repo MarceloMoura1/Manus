@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { ConversationListItem } from "@/components/ConversationListItem";
 import { ContactAvatar, resolveVisibleContactAvatarUrl } from "@/components/ContactAvatar";
+import { WhatsAppAvatarPrivacyCardView } from "@/components/WhatsAppAvatarPrivacyCard";
 import {
   getTenantShowContactAvatars,
   sanitizeContactAvatarUrl,
@@ -156,6 +157,67 @@ describe("Foto do contato + chave de privacidade (Sim/Não) por client_id", () =
     expect(settingsSource).toContain('data-testid="privacy-contact-avatars-yes"');
     expect(settingsSource).toContain('data-testid="privacy-contact-avatars-no"');
     expect(settingsSource).toContain("savePrivacySettings");
+  });
+
+  it("expõe e sincroniza o controle de foto de perfil do WhatsApp em Administração > Conexão WhatsApp e Configurações > WhatsApp", () => {
+    const adminHtml = renderToStaticMarkup(
+      createElement(WhatsAppAvatarPrivacyCardView, {
+        showContactAvatars: true,
+        onChange: () => undefined,
+        testIdPrefix: "admin-whatsapp-avatar-privacy",
+      })
+    );
+    expect(adminHtml).toContain('data-testid="admin-whatsapp-avatar-privacy-card"');
+    expect(adminHtml).toContain('data-testid="admin-whatsapp-avatar-privacy-yes"');
+    expect(adminHtml).toContain('data-testid="admin-whatsapp-avatar-privacy-no"');
+    expect(adminHtml).toContain("Privacidade — Foto de perfil do WhatsApp");
+    expect(adminHtml).toContain("dark:bg-[#0B1120]");
+    expect(adminHtml).not.toMatch(/evolution\s*api|meta\s*cloud\s*api/i);
+
+    const settingsHtml = renderToStaticMarkup(
+      createElement(WhatsAppAvatarPrivacyCardView, {
+        showContactAvatars: false,
+        onChange: () => undefined,
+        testIdPrefix: "settings-whatsapp-avatar-privacy",
+        adminBadge: true,
+      })
+    );
+    expect(settingsHtml).toContain('data-testid="settings-whatsapp-avatar-privacy-card"');
+    expect(settingsHtml).toContain("Somente Admin");
+    expect(settingsHtml).toContain('aria-pressed="true"');
+
+    const adminHubSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/AdminUnifiedHub.tsx"),
+      "utf8"
+    );
+    const whatsappTabStart = adminHubSource.indexOf('subTab === "whatsapp"');
+    expect(whatsappTabStart).toBeGreaterThan(-1);
+    const whatsappTabEnd = adminHubSource.indexOf('subTab === "ia_knowledge"', whatsappTabStart);
+    const whatsappTabBlock = adminHubSource.slice(whatsappTabStart, whatsappTabEnd);
+    expect(whatsappTabBlock).toContain("<WhatsAppAvatarPrivacyCard");
+    expect(whatsappTabBlock).toContain('testIdPrefix="admin-whatsapp-avatar-privacy"');
+
+    const settingsSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/SettingsPage.tsx"),
+      "utf8"
+    );
+    const settingsWaStart = settingsSource.indexOf("activeTab === 'whatsapp'");
+    expect(settingsWaStart).toBeGreaterThan(-1);
+    const settingsWaEnd = settingsSource.indexOf("activeTab === 'account'", settingsWaStart);
+    const settingsWaBlock = settingsSource.slice(settingsWaStart, settingsWaEnd);
+    expect(settingsWaBlock).toContain("isAdmin");
+    expect(settingsWaBlock).toContain("<WhatsAppAvatarPrivacyCard");
+    expect(settingsWaBlock).toContain('testIdPrefix="settings-whatsapp-avatar-privacy"');
+
+    const sharedCardSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/WhatsAppAvatarPrivacyCard.tsx"),
+      "utf8"
+    );
+    expect(sharedCardSource).toContain("trpc.megadeskSettings.getPrivacySettings.useQuery");
+    expect(sharedCardSource).toContain("trpc.megadeskSettings.savePrivacySettings.useMutation");
+    expect(sharedCardSource).toContain("utils.megadeskSettings.getPrivacySettings.invalidate()");
+    expect(sharedCardSource).toContain("utils.megadeskSettings.getCompanySettings.invalidate()");
+    expect(sharedCardSource).toContain("utils.conversations.list.invalidate()");
   });
 });
 

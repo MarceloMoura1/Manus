@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/_core/hooks/useAuth';
 import { trpc } from '@/lib/trpc';
+import { WhatsAppAvatarPrivacyCard } from '@/components/WhatsAppAvatarPrivacyCard';
 import { formatDate } from '@/lib/conversationDateTime';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1567,6 +1568,14 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                 )}
               </CardContent>
             </Card>
+
+            {/* Privacidade de Foto de Perfil dos Contatos (Somente Admin, sincronizado com Administração > Conexão WhatsApp) */}
+            {isAdmin && (
+              <WhatsAppAvatarPrivacyCard
+                testIdPrefix="settings-whatsapp-avatar-privacy"
+                adminBadge
+              />
+            )}
 
             {/* Aviso sobre uso */}
             <Card className="bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/60">
