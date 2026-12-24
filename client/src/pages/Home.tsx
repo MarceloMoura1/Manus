@@ -274,7 +274,7 @@ export function getTicketsSidebarItems(enabledModules: unknown): Array<{ id: "ti
   return items;
 }
 
-export function getShellWorkspaceLayout(active: RouteId) {
+export function getShellWorkspaceLayout(active: RouteId, options?: { restaurantTracking?: boolean }) {
   if (active === "conversations") {
     return {
       moduleTopbar: "none" as const,
@@ -296,6 +296,16 @@ export function getShellWorkspaceLayout(active: RouteId) {
       moduleTopbar: "mobile-only" as const,
       mainContentClassName: "overflow-auto p-0",
       settingsPageLayout: "workspace" as const,
+    };
+  }
+
+  // Torre de Controle do Restaurante: o próprio workspace controla cabeçalho e espaçamento,
+  // evitando a faixa/linha residual da topbar padrão vazia no topo da página.
+  if (active === "tracking" && options?.restaurantTracking) {
+    return {
+      moduleTopbar: "mobile-only" as const,
+      mainContentClassName: "overflow-auto p-0",
+      settingsPageLayout: "standalone" as const,
     };
   }
 
@@ -7141,7 +7151,9 @@ export function AuthenticatedShell({
     onNavigate: navigateToCrmSection,
   });
 
-  const shellLayout = getShellWorkspaceLayout(active);
+  const shellLayout = getShellWorkspaceLayout(active, {
+    restaurantTracking: hasDeliveryFeature(session.nicheProfile, enabledModules),
+  });
 
   // Modo Motoboy (Restaurante): shell único estilo app nativo — sem sidebar desktop, sem cabeçalho redundante e sem barras duplicadas
   if (isMotoboyMode) {

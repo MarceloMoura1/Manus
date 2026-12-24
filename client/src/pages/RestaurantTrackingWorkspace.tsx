@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import L from "leaflet";
+import { io } from "socket.io-client";
+import type * as LeafletNS from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { socketOrigin } from "@/lib/trpc-url";
 import {
   Bike,
   CheckCircle2,
@@ -25,6 +27,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/contexts/ThemeContext";
+import { LIVE_REFRESH_SECONDS, describeOrderState } from "@/lib/tracking-orders";
 
 type TrackingTab = "live" | "payouts";
 type PayoutPreset = "today" | "week" | "month" | "custom";
@@ -80,6 +83,20 @@ function escapeCsvCell(value: unknown): string {
   return s;
 }
 
+interface LiveOrderBrief {
+  id: string;
+  ticketId?: string;
+  ticketNumber?: number | null;
+  customerName: string;
+  deliveryAddress: string;
+  deliveryStatus?: string;
+  routeSequence?: number;
+  acceptedAt?: string | null;
+  startedAt?: string | null;
+  destinationLat: number | null;
+  destinationLng: number | null;
+}
+
 interface LiveMapProps {
   motoboys: Array<{
     userId: string;
@@ -87,15 +104,8 @@ interface LiveMapProps {
     status: "in_route" | "available";
     isOnline: boolean;
     location: { lat: number; lng: number; speed: number | null; heading: number | null; updatedAt: string } | null;
-    activeOrder: {
-      id: string;
-      ticketNumber?: number | null;
-      customerName: string;
-      deliveryAddress: string;
-      startedAt?: string | null;
-      destinationLat: number | null;
-      destinationLng: number | null;
-    } | null;
+    activeOrder: LiveOrderBrief | null;
+    nextOrder?: LiveOrderBrief | null;
     queuedCount: number;
   }>;
   activeOrders: Array<{
@@ -114,6 +124,8 @@ interface LiveMapProps {
   focusPoint: { lat: number; lng: number; token: number } | null;
   selectedMotoboyFilter: string;
   onSelectMotoboyFilter: (userId: string) => void;
+  followMotoboyId: string | null;
+  onFollowChange: (userId: string | null) => void;
   isDarkMode: boolean;
 }
 
@@ -123,15 +135,20 @@ function LiveDeliveryMap({
   focusPoint,
   selectedMotoboyFilter,
   onSelectMotoboyFilter,
+  followMotoboyId,
+  onFollowChange,
   isDarkMode,
 }: LiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const destMarkersRef = useRef<Map<string, { marker: L.Marker; isInRoute: boolean }>>(new Map());
-  const motoboyMarkersRef = useRef<Map<string, { marker: L.Marker; visualKey: string }>>(new Map());
-  const routeLinesRef = useRef<Map<string, L.Polyline>>(new Map());
+  const leafletRef = useRef<typeof LeafletNS | null>(null);
+  const mapRef = useRef<LeafletNS.Map | null>(null);
+  const destMarkersRef = useRef<Map<string, { marker: LeafletNS.Marker; isInRoute: boolean }>>(new Map());
+  const motoboyMarkersRef = useRef<Map<string, { marker: LeafletNS.Marker; visualKey: string }>>(new Map());
+  const routeLinesRef = useRef<Map<string, LeafletNS.Polyline>>(new Map());
   const hasAutoFittedRef = useRef(false);
-  const [followMotoboy, setFollowMotoboy] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
+  const onFollowChangeRef = useRef(onFollowChange);
+  onFollowChangeRef.current = onFollowChange;
 
   const visibleMotoboys = useMemo(
     () =>
@@ -151,37 +168,63 @@ function LiveDeliveryMap({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+    let cancelled = false;
+    let resizeTimer: number | null = null;
+    let observer: ResizeObserver | null = null;
 
-    const map = L.map(containerRef.current, {
-      center: [-25.4284, -49.2733],
-      zoom: 13,
-      zoomControl: true,
-    });
+    void import("leaflet").then((mod) => {
+      if (cancelled || !containerRef.current || mapRef.current) return;
+      const L = (mod.default ?? mod) as typeof LeafletNS;
+      leafletRef.current = L;
 
-    const primaryLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).addTo(map);
+      const map = L.map(containerRef.current, {
+        center: [-25.4284, -49.2733],
+        zoom: 13,
+        zoomControl: true,
+      });
 
-    let fallbackApplied = false;
-    primaryLayer.on("tileerror", () => {
-      if (fallbackApplied) return;
-      fallbackApplied = true;
-      L.tileLayer("https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", {
+      const primaryLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
         maxZoom: 19,
       }).addTo(map);
-    });
 
-    map.on("dragstart", () => {
-      setFollowMotoboy(false);
-    });
+      let fallbackApplied = false;
+      primaryLayer.on("tileerror", () => {
+        if (fallbackApplied) return;
+        fallbackApplied = true;
+        L.tileLayer("https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", {
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+          maxZoom: 19,
+        }).addTo(map);
+      });
 
-    mapRef.current = map;
+      map.on("dragstart", () => {
+        onFollowChangeRef.current(null);
+      });
+
+      mapRef.current = map;
+      setMapReady(true);
+
+      resizeTimer = window.setTimeout(() => {
+        map.invalidateSize();
+      }, 150);
+      if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+        observer = new ResizeObserver(() => {
+          map.invalidateSize();
+        });
+        observer.observe(containerRef.current);
+      }
+    });
 
     return () => {
-      map.remove();
-      mapRef.current = null;
+      cancelled = true;
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      observer?.disconnect();
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+      setMapReady(false);
       destMarkersRef.current.clear();
       motoboyMarkersRef.current.clear();
       routeLinesRef.current.clear();
@@ -198,13 +241,14 @@ function LiveDeliveryMap({
     tilePane.style.filter = isDarkMode
       ? "invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%)"
       : "none";
-  }, [isDarkMode]);
+  }, [isDarkMode, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    const L = leafletRef.current;
+    if (!map || !L) return;
 
-    const boundsPoints: L.LatLngExpression[] = [];
+    const boundsPoints: LeafletNS.LatLngExpression[] = [];
     const activeOrderIds = new Set<string>();
     const activeMotoboyIds = new Set<string>();
     const activeRouteIds = new Set<string>();
@@ -239,7 +283,7 @@ function LiveDeliveryMap({
     // 1. Destinos ativos (marcadores persistentes)
     for (const order of visibleOrders) {
       if (order.destinationLat == null || order.destinationLng == null) continue;
-      const pt: L.LatLngExpression = [order.destinationLat, order.destinationLng];
+      const pt: LeafletNS.LatLngExpression = [order.destinationLat, order.destinationLng];
       boundsPoints.push(pt);
       activeOrderIds.add(order.id);
 
@@ -277,11 +321,12 @@ function LiveDeliveryMap({
     // 2. Motoboys com movimento suave via setLatLng + trajeto tracejado persistente
     for (const mb of visibleMotoboys) {
       if (!mb.location) continue;
-      const pt: L.LatLngExpression = [mb.location.lat, mb.location.lng];
+      const pt: LeafletNS.LatLngExpression = [mb.location.lat, mb.location.lng];
       boundsPoints.push(pt);
       activeMotoboyIds.add(mb.userId);
 
       const inRoute = mb.status === "in_route";
+      const routeTarget = mb.activeOrder ?? mb.nextOrder ?? null;
       const visualKey = `${inRoute}|${mb.isOnline}`;
       const speedKmh =
         mb.location.speed != null && Number.isFinite(mb.location.speed)
@@ -290,11 +335,11 @@ function LiveDeliveryMap({
 
       const popupHtml = `<div style="min-width:205px;font-family:system-ui,sans-serif;font-size:12px;line-height:1.45;">
             <strong style="font-size:13px;">🛵 ${mb.name}</strong><br/>
-            <span>Status: <b>${inRoute ? "Em Rota" : "Disponível"}</b> (${mb.isOnline ? "GPS Online" : "Offline"})</span><br/>
+            <span>Status: <b>${inRoute ? "Em Rota" : mb.nextOrder ? "Pedido aceito (a caminho do despacho)" : "Disponível"}</b> (${mb.isOnline ? "GPS Online" : "Offline"})</span><br/>
             <span>Velocidade: ${speedKmh} • GPS ${formatRelativeAgo(mb.location.updatedAt)}</span>
             ${
-              mb.activeOrder
-                ? `<br/><span style="color:#0369a1;font-weight:600;">Indo para: ${mb.activeOrder.customerName}</span><br/><span style="color:#64748b;">${mb.activeOrder.deliveryAddress}</span>`
+              routeTarget
+                ? `<br/><span style="color:#0369a1;font-weight:600;">${inRoute ? "Indo para" : "Próxima entrega"}: ${routeTarget.customerName}</span><br/><span style="color:#64748b;">${routeTarget.deliveryAddress}</span>`
                 : ""
             }
           </div>`;
@@ -315,19 +360,20 @@ function LiveDeliveryMap({
       }
 
       if (
-        mb.activeOrder &&
-        mb.activeOrder.destinationLat != null &&
-        mb.activeOrder.destinationLng != null
+        routeTarget &&
+        routeTarget.destinationLat != null &&
+        routeTarget.destinationLng != null
       ) {
         activeRouteIds.add(mb.userId);
-        const linePts: L.LatLngExpression[] = [
+        const linePts: LeafletNS.LatLngExpression[] = [
           pt,
-          [mb.activeOrder.destinationLat, mb.activeOrder.destinationLng],
+          [routeTarget.destinationLat, routeTarget.destinationLng],
         ];
+        const lineColor = inRoute ? "#10b981" : "#f59e0b";
         const existingLine = routeLinesRef.current.get(mb.userId);
         if (!existingLine) {
           const line = L.polyline(linePts, {
-            color: "#10b981",
+            color: lineColor,
             weight: 4,
             opacity: 0.9,
             dashArray: "8 6",
@@ -335,6 +381,7 @@ function LiveDeliveryMap({
           routeLinesRef.current.set(mb.userId, line);
         } else {
           existingLine.setLatLngs(linePts);
+          existingLine.setStyle({ color: lineColor });
         }
       }
     }
@@ -360,26 +407,25 @@ function LiveDeliveryMap({
         map.fitBounds(L.latLngBounds(boundsPoints), { padding: [50, 50], maxZoom: 16 });
       }
       hasAutoFittedRef.current = true;
-    } else if (followMotoboy) {
-      const targetMb =
-        visibleMotoboys.find((m) => m.status === "in_route" && m.location) ??
-        visibleMotoboys.find((m) => Boolean(m.location));
+    } else if (followMotoboyId) {
+      const targetMb = motoboys.find((m) => m.userId === followMotoboyId && m.location);
       if (targetMb?.location) {
-        map.panTo([targetMb.location.lat, targetMb.location.lng], { animate: true });
+        map.panTo([targetMb.location.lat, targetMb.location.lng], { animate: true, duration: 0.8 });
       }
     }
-  }, [visibleMotoboys, visibleOrders, followMotoboy]);
+  }, [visibleMotoboys, visibleOrders, followMotoboyId, motoboys, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusPoint) return;
     map.setView([focusPoint.lat, focusPoint.lng], 16, { animate: true });
-  }, [focusPoint]);
+  }, [focusPoint, mapReady]);
 
   const handleRecenter = () => {
     const map = mapRef.current;
-    if (!map) return;
-    const pts: L.LatLngExpression[] = [];
+    const L = leafletRef.current;
+    if (!map || !L) return;
+    const pts: LeafletNS.LatLngExpression[] = [];
     visibleMotoboys.forEach((m) => {
       if (m.location) pts.push([m.location.lat, m.location.lng]);
     });
@@ -396,7 +442,7 @@ function LiveDeliveryMap({
   };
 
   return (
-    <div className="relative h-[540px] lg:h-[650px] w-full overflow-hidden rounded-3xl border border-border bg-card shadow-sm">
+    <div className="relative h-[480px] sm:h-[560px] xl:h-full xl:min-h-[600px] w-full overflow-hidden rounded-2xl border border-border bg-card">
       <div ref={containerRef} data-testid="restaurant-live-map" className="h-full w-full z-0" />
 
       {/* Barra Flutuante Superior: Filtro Rápido por Motoboy + Seguir + Centralizar */}
@@ -448,28 +494,34 @@ function LiveDeliveryMap({
           <Button
             type="button"
             size="sm"
-            variant={followMotoboy ? "default" : "outline"}
+            variant={followMotoboyId ? "default" : "outline"}
             data-testid="live-follow-motoboy-btn"
             onClick={() => {
-              const next = !followMotoboy;
-              setFollowMotoboy(next);
-              if (next && mapRef.current) {
-                const targetMb =
-                  visibleMotoboys.find((m) => m.status === "in_route" && m.location) ??
-                  visibleMotoboys.find((m) => Boolean(m.location));
-                if (targetMb?.location) {
-                  mapRef.current.panTo([targetMb.location.lat, targetMb.location.lng], { animate: true });
-                }
+              if (followMotoboyId) {
+                onFollowChange(null);
+                return;
+              }
+              const targetMb =
+                (selectedMotoboyFilter !== "all"
+                  ? motoboys.find((m) => m.userId === selectedMotoboyFilter && m.location)
+                  : null) ??
+                visibleMotoboys.find((m) => m.status === "in_route" && m.location) ??
+                visibleMotoboys.find((m) => Boolean(m.location));
+              if (targetMb?.location) {
+                onFollowChange(targetMb.userId);
+                mapRef.current?.panTo([targetMb.location.lat, targetMb.location.lng], { animate: true });
+              } else {
+                toast.info("Nenhum motoboy com sinal GPS para seguir agora.");
               }
             }}
             className={`h-9 rounded-2xl text-xs font-bold shadow-md cursor-pointer ${
-              followMotoboy
+              followMotoboyId
                 ? "bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500"
                 : "bg-card/95 backdrop-blur border-border text-foreground"
             }`}
           >
             <Navigation className="w-3.5 h-3.5 mr-1.5" />
-            Seguir Motoboy
+            {followMotoboyId ? "Seguindo" : "Seguir Motoboy"}
           </Button>
           <Button
             type="button"
@@ -494,6 +546,7 @@ export function RestaurantTrackingWorkspace() {
   const [activeTab, setActiveTab] = useState<TrackingTab>("live");
   const [selectedMotoboyFilter, setSelectedMotoboyFilter] = useState<string>("all");
   const [focusPoint, setFocusPoint] = useState<{ lat: number; lng: number; token: number } | null>(null);
+  const [followMotoboyId, setFollowMotoboyId] = useState<string | null>(null);
   const [assignChoiceByTicket, setAssignChoiceByTicket] = useState<Record<string, string>>({});
   const [showNewMotoboyModal, setShowNewMotoboyModal] = useState(false);
   const [motoboyForm, setMotoboyForm] = useState({ name: "", email: "", phone: "", password: "" });
@@ -508,10 +561,73 @@ export function RestaurantTrackingWorkspace() {
   const liveQuery = trpc.delivery.liveOverview.useQuery(undefined, {
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: activeTab === "live" ? 4_000 : false,
+    refetchInterval: activeTab === "live" ? LIVE_REFRESH_SECONDS * 1_000 : false,
     refetchIntervalInBackground: true,
     refetchOnWindowFocus: true,
   });
+
+  // Tempo real via Socket.IO: aplica coordenadas GPS no cache instantaneamente e recarrega status de entregas
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const socket = io(socketOrigin(), {
+      path: "/api/ws/whatsapp",
+      withCredentials: true,
+      transports: ["websocket", "polling"],
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 2000,
+    });
+
+    const handleLocation = (payload?: {
+      motoboyUserId?: string;
+      lat?: number;
+      lng?: number;
+      speed?: number | null;
+      heading?: number | null;
+      updatedAt?: string;
+    }) => {
+      if (!payload?.motoboyUserId || typeof payload.lat !== "number" || typeof payload.lng !== "number") return;
+      let matched = false;
+      utils.delivery.liveOverview.setData(undefined, (old) => {
+        if (!old) return old;
+        const nextMotoboys = old.motoboys.map((mb) => {
+          if (mb.userId !== payload.motoboyUserId) return mb;
+          matched = true;
+          return {
+            ...mb,
+            isOnline: true,
+            location: {
+              lat: payload.lat as number,
+              lng: payload.lng as number,
+              speed: payload.speed ?? mb.location?.speed ?? null,
+              heading: payload.heading ?? mb.location?.heading ?? null,
+              updatedAt: payload.updatedAt || new Date().toISOString(),
+            },
+          };
+        });
+        return matched ? { ...old, motoboys: nextMotoboys } : old;
+      });
+      if (!matched) {
+        void utils.delivery.liveOverview.invalidate();
+      }
+    };
+
+    const handleUpdated = () => {
+      void utils.delivery.liveOverview.invalidate();
+      if (activeTab === "payouts") {
+        void utils.delivery.payoutReport.invalidate();
+      }
+    };
+
+    socket.on("delivery:location", handleLocation);
+    socket.on("delivery:updated", handleUpdated);
+
+    return () => {
+      socket.off("delivery:location", handleLocation);
+      socket.off("delivery:updated", handleUpdated);
+      socket.disconnect();
+    };
+  }, [activeTab, utils.delivery.liveOverview, utils.delivery.payoutReport]);
 
   const payoutQuery = trpc.delivery.payoutReport.useQuery(
     {
@@ -557,6 +673,11 @@ export function RestaurantTrackingWorkspace() {
   const onlineCount = motoboys.filter((m) => m.isOnline).length;
   const inRouteCount = motoboys.filter((m) => m.status === "in_route").length;
   const payout = payoutQuery.data;
+
+  const focusMotoboyOnMap = (mb: { location: { lat: number; lng: number } | null }) => {
+    if (!mb.location) return;
+    setFocusPoint({ lat: mb.location.lat, lng: mb.location.lng, token: Date.now() });
+  };
 
   const handleExportCsv = () => {
     if (!payout || payout.deliveries.length === 0) {
@@ -610,364 +731,410 @@ export function RestaurantTrackingWorkspace() {
   return (
     <div
       data-testid="restaurant-tracking-workspace"
-      className="min-h-full w-full space-y-5 p-4 sm:p-6 bg-background text-foreground"
+      className="min-h-full w-full space-y-4 p-4 sm:p-6 bg-background text-foreground"
     >
-      {/* Cabeçalho Executivo — Torre de Controle */}
-      <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between rounded-3xl border border-border bg-card p-4 sm:p-5 shadow-xs">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-            <Bike className="h-6 w-6" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-black tracking-tight text-foreground truncate">
-                Torre de Controle &amp; Rastreamento
-              </h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
-                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                AO VIVO
-              </span>
+      {/* Cabeçalho limpo: título + ações na mesma faixa, KPIs como chips compactos (sem card/borda no topo) */}
+      <header data-testid="tracking-header" className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <Bike className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg sm:text-xl font-black tracking-tight text-foreground truncate">
+                  Torre de Controle &amp; Rastreamento
+                </h1>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                  AO VIVO
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                GPS em tempo real, pedidos por entregador, despacho rápido e fechamento financeiro.
+              </p>
             </div>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              Monitoramento GPS em tempo real dos entregadores, despacho rápido e fechamento financeiro.
-            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-2xl bg-muted/60 p-1">
+              <button
+                type="button"
+                data-testid="tracking-tab-live"
+                onClick={() => setActiveTab("live")}
+                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                  activeTab === "live"
+                    ? "bg-card text-emerald-600 dark:text-emerald-400 shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                Operação ao Vivo
+              </button>
+              <button
+                type="button"
+                data-testid="tracking-tab-payouts"
+                onClick={() => setActiveTab("payouts")}
+                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                  activeTab === "payouts"
+                    ? "bg-card text-emerald-600 dark:text-emerald-400 shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                Fechamento &amp; Repasses
+              </button>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              data-testid="tracking-new-motoboy-btn"
+              onClick={() => setShowNewMotoboyModal(true)}
+              className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+            >
+              <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+              + Novo Motoboy
+            </Button>
+
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (activeTab === "live") void liveQuery.refetch();
+                else void payoutQuery.refetch();
+              }}
+              className="h-9 rounded-xl text-xs font-semibold cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 mr-1.5 ${
+                  liveQuery.isFetching || payoutQuery.isFetching ? "animate-spin" : ""
+                }`}
+              />
+              Atualizar
+            </Button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-2xl border border-border bg-muted/60 p-1">
-            <button
-              type="button"
-              data-testid="tracking-tab-live"
-              onClick={() => setActiveTab("live")}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
-                activeTab === "live"
-                  ? "bg-card text-emerald-600 dark:text-emerald-400 shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+        {activeTab === "live" && (
+          <div data-testid="tracking-kpi-strip" className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+              <Radio className="h-3.5 w-3.5" />
+              Online {onlineCount}/{motoboys.length}
+            </span>
+            <span className="inline-flex items-center gap-2 rounded-full bg-sky-500/10 px-3 py-1.5 text-xs font-bold text-sky-700 dark:text-sky-300">
+              <Bike className="h-3.5 w-3.5" />
+              Em rota {inRouteCount}
+            </span>
+            <span className="inline-flex items-center gap-2 rounded-full bg-indigo-500/10 px-3 py-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+              <MapPin className="h-3.5 w-3.5" />
+              Entregas ativas {activeOrders.length}
+            </span>
+            <span
+              className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${
+                unassignedOrders.length > 0
+                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  : "bg-muted text-muted-foreground"
               }`}
             >
-              <MapIcon className="h-3.5 w-3.5" />
-              Operação ao Vivo
-            </button>
-            <button
-              type="button"
-              data-testid="tracking-tab-payouts"
-              onClick={() => setActiveTab("payouts")}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
-                activeTab === "payouts"
-                  ? "bg-card text-emerald-600 dark:text-emerald-400 shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Wallet className="h-3.5 w-3.5" />
-              Fechamento &amp; Repasses
-            </button>
+              <Package className="h-3.5 w-3.5" />
+              Aguardando atribuição {unassignedOrders.length}
+            </span>
+            <span className="ml-auto inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              Sync {LIVE_REFRESH_SECONDS}s
+            </span>
           </div>
-
-          <Button
-            type="button"
-            size="sm"
-            data-testid="tracking-new-motoboy-btn"
-            onClick={() => setShowNewMotoboyModal(true)}
-            className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-          >
-            <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-            + Novo Motoboy
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              if (activeTab === "live") void liveQuery.refetch();
-              else void payoutQuery.refetch();
-            }}
-            className="h-9 rounded-xl text-xs font-semibold cursor-pointer"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 mr-1.5 ${
-                liveQuery.isFetching || payoutQuery.isFetching ? "animate-spin" : ""
-              }`}
-            />
-            Atualizar
-          </Button>
-        </div>
+        )}
       </header>
 
-      {/* ─── ABA 1: OPERAÇÃO AO VIVO ──────────────────────────────────────── */}
+      {/* ─── ABA 1: OPERAÇÃO AO VIVO — Lista à esquerda, Mapa à direita ───────── */}
       {activeTab === "live" && (
-        <div className="space-y-5">
-          {/* Barra Compacta de 4 KPIs */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-2xl border border-border bg-card p-4 shadow-xs flex items-center justify-between gap-3">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                  Motoboys Online
-                </span>
-                <p className="mt-1 text-2xl font-black text-foreground">
-                  {onlineCount}{" "}
-                  <span className="text-xs font-semibold text-muted-foreground">/ {motoboys.length}</span>
-                </p>
-              </div>
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <Radio className="h-5 w-5" />
-              </span>
-            </div>
+        <div data-testid="tracking-live-layout" className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          {/* ESQUERDA: motoboys + pedidos sob responsabilidade + despacho rápido */}
+          <div
+            data-testid="tracking-left-panel"
+            className="xl:col-span-5 space-y-4 xl:max-h-[calc(100vh-230px)] xl:overflow-y-auto xl:pr-1"
+          >
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground px-1">
+                Entregadores e pedidos ({motoboys.length})
+              </h2>
 
-            <div className="rounded-2xl border border-border bg-card p-4 shadow-xs flex items-center justify-between gap-3">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                  Em Rota Agora
-                </span>
-                <p className="mt-1 text-2xl font-black text-sky-600 dark:text-sky-400">
-                  {inRouteCount}
-                </p>
-              </div>
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                <Bike className="h-5 w-5" />
-              </span>
-            </div>
+              {motoboys.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border p-5 text-center space-y-2.5">
+                  <p className="text-xs text-muted-foreground">
+                    Nenhum motoboy cadastrado ainda. Crie o login de acesso do entregador em 1 clique.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowNewMotoboyModal(true)}
+                    className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+                    Cadastrar Primeiro Motoboy
+                  </Button>
+                </div>
+              ) : (
+                motoboys.map((mb) => {
+                  const speedKmh =
+                    mb.location?.speed != null && Number.isFinite(mb.location.speed)
+                      ? `${Math.round(mb.location.speed * 3.6)} km/h`
+                      : null;
+                  const routeDuration = formatRouteDuration(mb.activeOrder?.startedAt);
+                  const isSelected = selectedMotoboyFilter === mb.userId;
+                  const isFollowing = followMotoboyId === mb.userId;
+                  const mbOrders = mb.orders ?? [];
 
-            <div className="rounded-2xl border border-border bg-card p-4 shadow-xs flex items-center justify-between gap-3">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                  Entregas Ativas
-                </span>
-                <p className="mt-1 text-2xl font-black text-foreground">{activeOrders.length}</p>
-              </div>
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
-                <MapPin className="h-5 w-5" />
-              </span>
-            </div>
+                  return (
+                    <article
+                      key={mb.userId}
+                      data-testid={`tracking-motoboy-card-${mb.userId}`}
+                      onClick={() => {
+                        setSelectedMotoboyFilter((curr) => (curr === mb.userId ? "all" : mb.userId));
+                        if (mb.location) focusMotoboyOnMap(mb);
+                      }}
+                      className={`rounded-2xl border p-3.5 transition cursor-pointer space-y-3 ${
+                        isSelected
+                          ? "border-emerald-500 bg-emerald-500/10"
+                          : "border-border bg-card hover:border-emerald-500/40"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="relative shrink-0">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-black text-xs">
+                              {getInitials(mb.name)}
+                            </span>
+                            <span
+                              className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${
+                                mb.isOnline ? "bg-emerald-500" : "bg-slate-400"
+                              }`}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-extrabold text-foreground truncate">{mb.name}</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {mb.location
+                                ? `${mb.isOnline ? "GPS online" : "GPS offline"} • ${formatRelativeAgo(mb.location.updatedAt)}`
+                                : "Sem sinal GPS"}
+                              {speedKmh ? ` • ${speedKmh}` : ""}
+                            </p>
+                          </div>
+                        </div>
 
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 shadow-xs flex items-center justify-between gap-3">
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">
-                  Aguardando Atribuição
-                </span>
-                <p className="mt-1 text-2xl font-black text-amber-700 dark:text-amber-400">
-                  {unassignedOrders.length}
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
+                            mb.status === "in_route"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : mb.queuedCount > 0
+                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                : "bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {mb.status === "in_route"
+                            ? "Em Rota"
+                            : mb.queuedCount > 0
+                              ? "Com pedido"
+                              : "Disponível"}
+                        </span>
+                      </div>
+
+                      {mbOrders.length > 0 ? (
+                        <ul className="space-y-1.5">
+                          {mbOrders.map((order) => {
+                            const state = describeOrderState(order);
+                            const hasDest = order.destinationLat != null && order.destinationLng != null;
+                            return (
+                              <li
+                                key={order.id}
+                                data-testid={`tracking-order-row-${order.id}`}
+                                className="rounded-xl bg-muted/50 px-3 py-2 text-xs space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <strong className="truncate text-foreground">
+                                    {order.ticketNumber
+                                      ? `#${String(order.ticketNumber).padStart(4, "0")} · `
+                                      : ""}
+                                    {order.customerName}
+                                  </strong>
+                                  <span
+                                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${state.className}`}
+                                  >
+                                    {state.label}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-muted-foreground truncate">{order.deliveryAddress}</p>
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="h-3 w-3" />
+                                    {order.deliveryStatus === "in_route"
+                                      ? formatRouteDuration(order.startedAt) ?? "Em rota"
+                                      : order.acceptedAt
+                                        ? `Aceito ${formatRelativeAgo(order.acceptedAt)}`
+                                        : "Aguardando o motoboy aceitar"}
+                                  </span>
+                                  {hasDest && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setFocusPoint({
+                                          lat: order.destinationLat as number,
+                                          lng: order.destinationLng as number,
+                                          token: Date.now(),
+                                        });
+                                      }}
+                                      className="font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                                    >
+                                      Ver destino
+                                    </button>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">Sem pedidos sob responsabilidade agora.</p>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {routeDuration ?? `Fila: ${mb.queuedCount} ${mb.queuedCount === 1 ? "pedido" : "pedidos"}`}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!mb.location}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedMotoboyFilter(mb.userId);
+                              focusMotoboyOnMap(mb);
+                            }}
+                            className="h-7 rounded-lg px-2.5 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Crosshair className="h-3 w-3 mr-1" />
+                            Focar
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={isFollowing ? "default" : "outline"}
+                            disabled={!mb.location}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isFollowing) {
+                                setFollowMotoboyId(null);
+                                return;
+                              }
+                              setSelectedMotoboyFilter(mb.userId);
+                              setFollowMotoboyId(mb.userId);
+                              focusMotoboyOnMap(mb);
+                            }}
+                            className={`h-7 rounded-lg px-2.5 text-[11px] font-bold cursor-pointer ${
+                              isFollowing ? "bg-emerald-600 hover:bg-emerald-500 text-white" : ""
+                            }`}
+                          >
+                            <Navigation className="h-3 w-3 mr-1" />
+                            {isFollowing ? "Seguindo" : "Seguir"}
+                          </Button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </section>
+
+            {/* Fila de Despacho Rápido */}
+            <section className="rounded-2xl border border-border bg-card p-4 space-y-3">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                Despacho Rápido ({unassignedOrders.length})
+              </h2>
+
+              {unassignedOrders.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-2 text-center">
+                  Todos os pedidos ativos já estão atribuídos.
                 </p>
-              </div>
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-amber-500/20 text-amber-700 dark:text-amber-300">
-                <Package className="h-5 w-5" />
-              </span>
-            </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {unassignedOrders.map((order) => {
+                    const chosen = assignChoiceByTicket[order.ticketId] ?? "";
+                    return (
+                      <div
+                        key={order.id}
+                        className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-foreground truncate">
+                            {order.ticketNumber ? `#${String(order.ticketNumber).padStart(4, "0")} · ` : ""}
+                            {order.customerName}
+                          </span>
+                          <span className="shrink-0 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
+                            {formatBRL(order.deliveryFee)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground truncate">{order.deliveryAddress}</p>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={chosen}
+                            onChange={(e) =>
+                              setAssignChoiceByTicket((prev) => ({
+                                ...prev,
+                                [order.ticketId]: e.target.value,
+                              }))
+                            }
+                            className="min-w-0 flex-1 h-8 rounded-xl border border-border bg-background px-2.5 text-xs text-foreground"
+                          >
+                            <option value="">Escolher entregador...</option>
+                            {motoboys.map((mb) => (
+                              <option key={mb.userId} value={mb.userId}>
+                                {mb.name} ({mb.status === "in_route" ? "Em rota" : "Livre"})
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={!chosen || assignMutation.isPending}
+                            onClick={() =>
+                              assignMutation.mutate({
+                                ticketId: order.ticketId,
+                                motoboyUserId: chosen,
+                              })
+                            }
+                            className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 cursor-pointer"
+                          >
+                            <UserCheck className="h-3.5 w-3.5 mr-1" />
+                            Despachar
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
 
-          {/* Grid Principal: Mapa (~65%) + Painel Operacional (~35%) */}
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-            <div className="xl:col-span-8">
+          {/* DIREITA: mapa interativo em tempo real */}
+          <div data-testid="tracking-map-panel" className="xl:col-span-7 xl:sticky xl:top-4 xl:self-start">
+            <div className="xl:h-[calc(100vh-230px)]">
               <LiveDeliveryMap
                 motoboys={motoboys}
                 activeOrders={activeOrders}
                 focusPoint={focusPoint}
                 selectedMotoboyFilter={selectedMotoboyFilter}
                 onSelectMotoboyFilter={setSelectedMotoboyFilter}
+                followMotoboyId={followMotoboyId}
+                onFollowChange={setFollowMotoboyId}
                 isDarkMode={isDarkMode}
               />
-            </div>
-
-            <div className="xl:col-span-4 space-y-4">
-              {/* Painel de Entregadores */}
-              <section className="rounded-3xl border border-border bg-card p-4 shadow-xs space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-                    Entregadores ({motoboys.length})
-                  </h2>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    Sync 5s
-                  </span>
-                </div>
-
-                {motoboys.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-border p-5 text-center space-y-2.5">
-                    <p className="text-xs text-muted-foreground">
-                      Nenhum motoboy cadastrado ainda. Crie o login de acesso do entregador em 1 clique.
-                    </p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => setShowNewMotoboyModal(true)}
-                      className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                    >
-                      <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-                      Cadastrar Primeiro Motoboy
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-                    {motoboys.map((mb) => {
-                      const speedKmh =
-                        mb.location?.speed != null && Number.isFinite(mb.location.speed)
-                          ? `${Math.round(mb.location.speed * 3.6)} km/h`
-                          : null;
-                      const routeDuration = formatRouteDuration(mb.activeOrder?.startedAt);
-                      const isSelected = selectedMotoboyFilter === mb.userId;
-
-                      return (
-                        <div
-                          key={mb.userId}
-                          onClick={() => {
-                            setSelectedMotoboyFilter((curr) => (curr === mb.userId ? "all" : mb.userId));
-                            if (mb.location) {
-                              setFocusPoint({
-                                lat: mb.location.lat,
-                                lng: mb.location.lng,
-                                token: Date.now(),
-                              });
-                            }
-                          }}
-                          className={`rounded-2xl border p-3.5 transition cursor-pointer space-y-2.5 ${
-                            isSelected
-                              ? "border-emerald-500 bg-emerald-500/10"
-                              : "border-border bg-muted/25 hover:border-emerald-500/40 hover:bg-muted/40"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2.5">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="relative shrink-0">
-                                <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-black text-xs border border-emerald-500/30">
-                                  {getInitials(mb.name)}
-                                </span>
-                                <span
-                                  className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card ${
-                                    mb.isOnline ? "bg-emerald-500" : "bg-slate-400"
-                                  }`}
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-sm font-extrabold text-foreground truncate">
-                                  {mb.name}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground">
-                                  {mb.location ? `GPS ${formatRelativeAgo(mb.location.updatedAt)}` : "Sem GPS"}
-                                  {speedKmh ? ` • ${speedKmh}` : ""}
-                                </p>
-                              </div>
-                            </div>
-
-                            <span
-                              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase ${
-                                mb.status === "in_route"
-                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
-                                  : "bg-muted text-muted-foreground border border-border"
-                              }`}
-                            >
-                              {mb.status === "in_route" ? "Em Rota" : "Disponível"}
-                            </span>
-                          </div>
-
-                          {mb.activeOrder ? (
-                            <div className="rounded-xl border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-xs space-y-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <strong className="text-sky-900 dark:text-sky-200 truncate">
-                                  {mb.activeOrder.ticketNumber
-                                    ? `#${String(mb.activeOrder.ticketNumber).padStart(4, "0")} · `
-                                    : ""}
-                                  {mb.activeOrder.customerName}
-                                </strong>
-                                {routeDuration && (
-                                  <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                                    <Clock className="h-3 w-3" />
-                                    {routeDuration}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-sky-800/80 dark:text-sky-200/80 truncate">
-                                {mb.activeOrder.deliveryAddress}
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-0.5">
-                              <span>Sem corrida em trânsito</span>
-                              <span className="font-bold text-foreground">
-                                Fila: {mb.queuedCount} {mb.queuedCount === 1 ? "pedido" : "pedidos"}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-
-              {/* Fila de Despacho Rápido */}
-              <section className="rounded-3xl border border-border bg-card p-4 shadow-xs space-y-3">
-                <h2 className="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                  Despacho Rápido ({unassignedOrders.length})
-                </h2>
-
-                {unassignedOrders.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-3 text-center">
-                    Todos os pedidos ativos já estão atribuídos.
-                  </p>
-                ) : (
-                  <div className="space-y-2.5 max-h-[250px] overflow-y-auto pr-1">
-                    {unassignedOrders.map((order) => {
-                      const chosen = assignChoiceByTicket[order.ticketId] ?? "";
-                      return (
-                        <div
-                          key={order.id}
-                          className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-foreground truncate">
-                              {order.ticketNumber
-                                ? `#${String(order.ticketNumber).padStart(4, "0")} · `
-                                : ""}
-                              {order.customerName}
-                            </span>
-                            <span className="shrink-0 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-300">
-                              {formatBRL(order.deliveryFee)}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-muted-foreground truncate">
-                            {order.deliveryAddress}
-                          </p>
-                          <div className="flex items-center gap-1.5">
-                            <select
-                              value={chosen}
-                              onChange={(e) =>
-                                setAssignChoiceByTicket((prev) => ({
-                                  ...prev,
-                                  [order.ticketId]: e.target.value,
-                                }))
-                              }
-                              className="min-w-0 flex-1 h-8 rounded-xl border border-border bg-background px-2.5 text-xs text-foreground"
-                            >
-                              <option value="">Escolher entregador...</option>
-                              {motoboys.map((mb) => (
-                                <option key={mb.userId} value={mb.userId}>
-                                  {mb.name} ({mb.status === "in_route" ? "Em rota" : "Livre"})
-                                </option>
-                              ))}
-                            </select>
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={!chosen || assignMutation.isPending}
-                              onClick={() =>
-                                assignMutation.mutate({
-                                  ticketId: order.ticketId,
-                                  motoboyUserId: chosen,
-                                })
-                              }
-                              className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 cursor-pointer"
-                            >
-                              <UserCheck className="h-3.5 w-3.5 mr-1" />
-                              Despachar
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
             </div>
           </div>
         </div>

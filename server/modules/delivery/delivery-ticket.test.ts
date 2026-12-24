@@ -675,7 +675,10 @@ function createFakeDeliveryPool(
       }
 
       if (q.startsWith("UPDATE megadesk_delivery_orders SET motoboy_user_id = ?")) {
-        const key = `${String(params[5])}:${String(params[6])}`;
+        const hasResetAccepted = q.includes("accepted_at = CASE WHEN");
+        const key = hasResetAccepted
+          ? `${String(params[6])}:${String(params[7])}`
+          : `${String(params[5])}:${String(params[6])}`;
         const existing = orders.get(key);
         if (existing) {
           existing.motoboy_user_id = params[0] ? String(params[0]) : null;
@@ -683,6 +686,9 @@ function createFakeDeliveryPool(
           existing.delivery_fee = Number(params[2]);
           existing.delivery_status = String(params[3]);
           existing.stage_label = String(params[4]);
+          if (hasResetAccepted && Number(params[5]) === 1) {
+            existing.accepted_at = null;
+          }
         }
         return [{ affectedRows: existing ? 1 : 0 }, []];
       }
@@ -693,6 +699,7 @@ function createFakeDeliveryPool(
         if (existing) {
           existing.delivery_status = "in_route";
           existing.stage_label = "Em Rota com Motoboy";
+          existing.accepted_at = existing.accepted_at ?? new Date();
           existing.started_at = existing.started_at ?? new Date();
           existing.tracking_expires_at = params[0] instanceof Date ? params[0] : null;
         }
@@ -716,9 +723,13 @@ function createFakeDeliveryPool(
         const lng = Number(params[1]);
         const cid = String(params[2]);
         const motoboyId = String(params[3]);
+        const includeAssigned = q.includes("IN ('assigned', 'in_route')");
         let count = 0;
         for (const r of orders.values()) {
-          if (r.client_id === cid && r.motoboy_user_id === motoboyId && r.delivery_status === "in_route") {
+          const matchStatus = includeAssigned
+            ? r.delivery_status === "assigned" || r.delivery_status === "in_route"
+            : r.delivery_status === "in_route";
+          if (r.client_id === cid && r.motoboy_user_id === motoboyId && matchStatus) {
             r.current_lat = lat;
             r.current_lng = lng;
             r.location_updated_at = new Date();
@@ -2038,5 +2049,108 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
       expect(pubAfterOrderNewer.order.motoboyLocation?.lat).toBeCloseTo(-25.4344, 5);
       expect(pubAfterOrderNewer.order.motoboyLocation?.lng).toBeCloseTo(-49.2655, 5);
     }
+  });
+
+  it("ao aceitar corrida (assigned), updateMotoboyLocation reflete no pedido/mapa, liveOverview lista pedidos por motoboy sem confundir admin e reatribuir zera aceite", async () => {
+    const pool = createFakeDeliveryPool(
+      [{ client_id: "tenant-rest", niche_profile: "restaurante", enabled_modules: null }],
+      [
+        {
+          client_id: "tenant-rest",
+          user_id: "admin-1",
+          name: "Admin Restaurante",
+          email: "admin@rest.com",
+          role: "admin",
+          status: "active",
+          permissions_json: JSON.stringify(["home", "atendimento", "motoboy", "delivery", "rastreamento"]),
+        },
+        {
+          client_id: "tenant-rest",
+          user_id: "mb-1",
+          name: "Lucas Moto",
+          email: "lucas@rest.com",
+          role: "agent",
+          status: "active",
+          permissions_json: JSON.stringify(["home", "settings", "notifications", "motoboy", "delivery"]),
+        },
+        {
+          client_id: "tenant-rest",
+          user_id: "mb-2",
+          name: "Bruno Moto",
+          email: "bruno@rest.com",
+          role: "agent",
+          status: "active",
+          permissions_json: JSON.stringify(["motoboy"]),
+        },
+      ]
+    );
+
+    const created = await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-rest",
+        customerId: "cust-acc",
+        customerName: "Carla Lima",
+        customerPhone: "5541999112233",
+        actor: { userId: "admin-1", userName: "Admin Restaurante" },
+        orderSource: "manual",
+        itemsSummary: "2x X-Burger",
+        orderTotal: 64,
+        deliveryFee: 8,
+        paymentMethod: "Pix",
+        deliveryAddress: "Av. Batel, 1200",
+        destinationLat: -25.441,
+        destinationLng: -49.285,
+      },
+      { pool, createTicket: vi.fn().mockResolvedValue({ id: "t-acc-1", number: 912 }) as any }
+    );
+
+    await assignMotoboyToOrder(
+      { clientId: "tenant-rest", ticketId: created.ticket.id, motoboyUserId: "mb-1" },
+      pool
+    );
+
+    const accepted = await acceptDeliveryOrder(
+      { clientId: "tenant-rest", ticketId: created.ticket.id, motoboyUserId: "mb-1", actorUserName: "Lucas Moto" },
+      pool
+    );
+    expect(accepted.deliveryStatus).toBe("assigned");
+    expect(accepted.acceptedAt).toBeTruthy();
+
+    // Motoboy envia GPS imediatamente após aceitar a corrida (ainda em status 'assigned')
+    await updateMotoboyLocation(
+      {
+        clientId: "tenant-rest",
+        motoboyUserId: "mb-1",
+        lat: -25.437,
+        lng: -49.279,
+        speed: 4.5,
+        heading: 210,
+        activeOrderId: accepted.id,
+      },
+      pool
+    );
+
+    const orderAfterGps = await getDeliveryOrderByTicket("tenant-rest", created.ticket.id, pool);
+    expect(orderAfterGps?.currentLat).toBeCloseTo(-25.437, 5);
+    expect(orderAfterGps?.currentLng).toBeCloseTo(-49.279, 5);
+
+    const live = await getDeliveryLiveOverview("tenant-rest", pool);
+    // Admin com módulo 'motoboy' NÃO aparece como motoboy na Torre de Controle
+    expect(live.motoboys.some((m) => m.userId === "admin-1")).toBe(false);
+
+    const lucas = live.motoboys.find((m) => m.userId === "mb-1");
+    expect(lucas?.isOnline).toBe(true);
+    expect(lucas?.location?.lat).toBeCloseTo(-25.437, 5);
+    expect(lucas?.nextOrder?.id).toBe(accepted.id);
+    expect(lucas?.orders).toHaveLength(1);
+    expect(lucas?.orders[0]?.customerName).toBe("Carla Lima");
+
+    // Reatribuir para outro motoboy deve zerar acceptedAt para exigir novo aceite
+    const reassigned = await assignMotoboyToOrder(
+      { clientId: "tenant-rest", ticketId: created.ticket.id, motoboyUserId: "mb-2" },
+      pool
+    );
+    expect(reassigned.motoboyUserId).toBe("mb-2");
+    expect(reassigned.acceptedAt).toBeNull();
   });
 });

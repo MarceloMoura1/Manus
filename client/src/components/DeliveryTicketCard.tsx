@@ -93,7 +93,11 @@ export function DeliveryTicketCard({
   const upsertMutation = trpc.delivery.upsertForTicket.useMutation({
     onSuccess: async () => {
       toast.success("Dados da entrega vinculados ao ticket!");
-      await utils.delivery.getByTicket.invalidate({ ticketId });
+      await Promise.all([
+        utils.delivery.getByTicket.invalidate({ ticketId }),
+        utils.delivery.liveOverview.invalidate(),
+        utils.delivery.myQueue.invalidate(),
+      ]);
       onStatusChanged?.();
     },
     onError: (err) => toast.error(err.message || "Não foi possível salvar os dados de entrega."),
@@ -102,7 +106,11 @@ export function DeliveryTicketCard({
   const assignMutation = trpc.delivery.assignMotoboy.useMutation({
     onSuccess: async () => {
       toast.success("Motoboy e ordem da fila atualizados!");
-      await utils.delivery.getByTicket.invalidate({ ticketId });
+      await Promise.all([
+        utils.delivery.getByTicket.invalidate({ ticketId }),
+        utils.delivery.liveOverview.invalidate(),
+        utils.delivery.myQueue.invalidate(),
+      ]);
       onStatusChanged?.();
     },
     onError: (err) => toast.error(err.message || "Falha ao atribuir motoboy."),
@@ -111,7 +119,11 @@ export function DeliveryTicketCard({
   const stageMutation = trpc.delivery.updateStage.useMutation({
     onSuccess: async () => {
       toast.success("Status do pedido atualizado!");
-      await utils.delivery.getByTicket.invalidate({ ticketId });
+      await Promise.all([
+        utils.delivery.getByTicket.invalidate({ ticketId }),
+        utils.delivery.liveOverview.invalidate(),
+        utils.delivery.myQueue.invalidate(),
+      ]);
       onStatusChanged?.();
     },
     onError: (err) => toast.error(err.message || "Falha ao atualizar etapa."),
@@ -126,7 +138,11 @@ export function DeliveryTicketCard({
           `Rota iniciada (Em Rota com Motoboy), mas o disparo WhatsApp não concluiu: ${res.whatsappError || "verifique a conexão WhatsApp"}`
         );
       }
-      await utils.delivery.getByTicket.invalidate({ ticketId });
+      await Promise.all([
+        utils.delivery.getByTicket.invalidate({ ticketId }),
+        utils.delivery.liveOverview.invalidate(),
+        utils.delivery.myQueue.invalidate(),
+      ]);
       onStatusChanged?.();
     },
     onError: (err) => toast.error(err.message || "Não foi possível iniciar a rota."),

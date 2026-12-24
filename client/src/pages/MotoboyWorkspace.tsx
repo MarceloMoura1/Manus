@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { io } from "socket.io-client";
+import { socketOrigin } from "@/lib/trpc-url";
 import {
   Bike,
   Building,
@@ -134,8 +136,11 @@ export function MotoboyWorkspace({
 
   const acceptOrderMutation = trpc.delivery.acceptOrder.useMutation({
     onSuccess: async () => {
-      toast.success("Corrida aceita! Status atualizado para Pronto p/ Motoboy.");
-      await utils.delivery.myQueue.invalidate();
+      toast.success("Corrida aceita! GPS ativado e status atualizado para Pronto p/ Motoboy.");
+      await Promise.all([
+        utils.delivery.myQueue.invalidate(),
+        utils.delivery.liveOverview.invalidate(),
+      ]);
     },
     onError: (err) => {
       toast.error(err.message || "Não foi possível aceitar a corrida.");
@@ -180,7 +185,10 @@ export function MotoboyWorkspace({
     [orders]
   );
   const hasActiveRoute = Boolean(activeRouteOrder);
-  const activeOrderId = activeRouteOrder?.id ?? null;
+  // O GPS passa a ser compartilhado assim que há qualquer corrida atribuída/aceita (assigned) ou em rota,
+  // para que o motoboy apareça no mapa da Torre de Controle imediatamente após aceitar o pedido.
+  const shouldShareGps = orders.length > 0;
+  const activeOrderId = activeRouteOrder?.id ?? orders[0]?.id ?? null;
 
   const sendGpsReading = (pos: GeolocationPosition, targetOrderId?: string | null) => {
     lastEmitRef.current = Date.now();
@@ -267,6 +275,27 @@ export function MotoboyWorkspace({
     };
   }, []);
 
+  // Sincronização em tempo real: novos tickets despachados ao motoboy aparecem imediatamente
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const socket = io(socketOrigin(), {
+      path: "/api/ws/whatsapp",
+      withCredentials: true,
+      transports: ["websocket", "polling"],
+      reconnection: true,
+      reconnectionAttempts: 10,
+      reconnectionDelay: 2000,
+    });
+    const handleDeliveryUpdated = () => {
+      void utils.delivery.myQueue.invalidate();
+    };
+    socket.on("delivery:updated", handleDeliveryUpdated);
+    return () => {
+      socket.off("delivery:updated", handleDeliveryUpdated);
+      socket.disconnect();
+    };
+  }, [utils.delivery.myQueue]);
+
   useEffect(() => {
     if (!lastGpsSentAt) return;
     const interval = window.setInterval(() => {
@@ -276,7 +305,7 @@ export function MotoboyWorkspace({
   }, [lastGpsSentAt]);
 
   useEffect(() => {
-    if (!hasActiveRoute) {
+    if (!shouldShareGps) {
       setGpsStatus("idle");
       setGpsErrorMsg(null);
       if (wakeLockSentinelRef.current) {
@@ -331,7 +360,7 @@ export function MotoboyWorkspace({
 
     void acquireWakeLock();
     const handleVisibility = () => {
-      if (document.visibilityState === "visible" && hasActiveRoute) {
+      if (document.visibilityState === "visible" && shouldShareGps) {
         void acquireWakeLock();
         forceGpsHeartbeat();
       }
@@ -375,7 +404,7 @@ export function MotoboyWorkspace({
         setWakeLockActive(false);
       }
     };
-  }, [hasActiveRoute, activeOrderId]);
+  }, [shouldShareGps, activeOrderId]);
 
   const historyData = historyQuery.data;
 
@@ -738,7 +767,24 @@ export function MotoboyWorkspace({
                           type="button"
                           data-testid={`motoboy-accept-order-${order.ticketId}`}
                           disabled={acceptOrderMutation.isPending}
-                          onClick={() => acceptOrderMutation.mutate({ ticketId: order.ticketId })}
+                          onClick={() => {
+                            if (typeof navigator !== "undefined" && "geolocation" in navigator) {
+                              navigator.geolocation.getCurrentPosition(
+                                (pos) => {
+                                  sendGpsReadingRef.current(pos, order.id);
+                                },
+                                (err) => {
+                                  if (err.code === err.PERMISSION_DENIED) {
+                                    setGpsPermission("denied");
+                                    setGpsStatus("error");
+                                    setGpsErrorMsg("Permita o acesso ao GPS para transmitir sua localização.");
+                                  }
+                                },
+                                { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 }
+                              );
+                            }
+                            acceptOrderMutation.mutate({ ticketId: order.ticketId });
+                          }}
                           className="w-full h-14 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-base font-black gap-2 shadow-md cursor-pointer"
                         >
                           <CheckCircle2 className="h-5 w-5" />

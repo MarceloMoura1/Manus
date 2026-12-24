@@ -8,7 +8,20 @@ import { evoSendText } from "../../evolution/client";
 import { instanceNameFor } from "../../evolution/session-store";
 import { emitOperationalTenantEvent } from "../whatsapp/socket/whatsapp.socket";
 import { isTenantAdminRole } from "../ai-memory/tenant-ai-memory";
+import { isMotoboyAccount } from "../../../shared/tenant-modules";
 import { assertTenantNiche, getTenantNicheContext, hasTenantDeliveryAccess, type NicheQueryExecutor } from "../niche-guard";
+
+function emitDeliveryRealtime(clientId: string, event: "delivery:updated" | "delivery:location", payload: Record<string, unknown>): void {
+  try {
+    emitOperationalTenantEvent(clientId, event, {
+      clientId,
+      ...payload,
+      occurredAt: new Date().toISOString(),
+    });
+  } catch {
+    // Emissão best-effort: nunca bloqueia a persistência canônica nem falha em testes unitários sem Socket.IO
+  }
+}
 
 export type DeliveryOrderSource = "site" | "whatsapp" | "manual";
 export type DeliveryAddressType = "casa" | "apartamento" | "comercial" | "outro";
@@ -1323,7 +1336,14 @@ export async function createDeliveryOrderForTicket(
     [id, input.clientId]
   )) as any[];
 
-  return mapRowToDeliveryOrder(rows[0]);
+  const createdOrder = mapRowToDeliveryOrder(rows[0]);
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "order_upserted",
+    ticketId: input.ticketId,
+    orderId: createdOrder.id,
+    motoboyUserId: createdOrder.motoboyUserId,
+  });
+  return createdOrder;
 }
 
 export async function createRestaurantOrderWithTicket(
@@ -1456,47 +1476,26 @@ export async function assignMotoboyToOrder(
     throw new TRPCError({ code: "NOT_FOUND", message: "Pedido de delivery não encontrado para este ticket." });
   }
 
+  const motoboyChanged = (existing.motoboyUserId ?? null) !== (input.motoboyUserId ?? null);
   const nextStatus: DeliveryOrderStatus =
-    existing.deliveryStatus === "in_route" || existing.deliveryStatus === "delivered"
+    existing.deliveryStatus === "delivered"
       ? existing.deliveryStatus
-      : input.motoboyUserId
-        ? "assigned"
-        : "pending";
+      : existing.deliveryStatus === "in_route" && !motoboyChanged
+        ? "in_route"
+        : input.motoboyUserId
+          ? "assigned"
+          : "pending";
   const nextStage =
-    existing.deliveryStatus === "in_route" || existing.deliveryStatus === "delivered"
+    existing.deliveryStatus === "delivered"
       ? existing.stageLabel
-      : input.motoboyUserId
-        ? "Pronto p/ Motoboy"
-        : "Novo Pedido";
+      : existing.deliveryStatus === "in_route" && !motoboyChanged
+        ? existing.stageLabel
+        : input.motoboyUserId
+          ? "Pronto p/ Motoboy"
+          : "Novo Pedido";
 
   const nextSeq = Math.max(1, Number(input.routeSequence ?? existing.routeSequence));
   const nextFee = input.deliveryFee !== undefined ? Number(input.deliveryFee) : existing.deliveryFee;
-
-  await pool.execute(
-    `UPDATE megadesk_delivery_orders
-     SET motoboy_user_id = ?,
-         route_sequence = ?,
-         delivery_fee = ?,
-         delivery_status = ?,
-         stage_label = ?
-     WHERE client_id = ? AND ticket_id = ?`,
-    [
-      input.motoboyUserId,
-      nextSeq,
-      nextFee,
-      nextStatus,
-      nextStage,
-      input.clientId,
-      input.ticketId,
-    ]
-  );
-
-  if (nextStatus === "assigned") {
-    await pool.execute(
-      "UPDATE megadesk_domain_chamados SET status = 'waiting', updatedAt = NOW() WHERE clientId = ? AND chamadoId = ?",
-      [input.clientId, input.ticketId]
-    ).catch(() => {});
-  }
 
   let motoboyName: string | null = null;
   if (input.motoboyUserId) {
@@ -1507,6 +1506,40 @@ export async function assignMotoboyToOrder(
       )) as any[];
       motoboyName = uRows?.[0]?.name ? String(uRows[0].name) : null;
     } catch {}
+  }
+
+  await pool.execute(
+    `UPDATE megadesk_delivery_orders
+     SET motoboy_user_id = ?,
+         route_sequence = ?,
+         delivery_fee = ?,
+         delivery_status = ?,
+         stage_label = ?,
+         accepted_at = CASE WHEN ? THEN NULL ELSE accepted_at END
+     WHERE client_id = ? AND ticket_id = ?`,
+    [
+      input.motoboyUserId,
+      nextSeq,
+      nextFee,
+      nextStatus,
+      nextStage,
+      motoboyChanged ? 1 : 0,
+      input.clientId,
+      input.ticketId,
+    ]
+  );
+
+  if (nextStatus === "assigned") {
+    await pool.execute(
+      "UPDATE megadesk_domain_chamados SET status = 'waiting', updatedAt = NOW() WHERE clientId = ? AND chamadoId = ?",
+      [input.clientId, input.ticketId]
+    ).catch(() => {});
+    if (input.motoboyUserId && motoboyName) {
+      await pool.execute(
+        "UPDATE megadesk_domain_chamados SET assignedTo = ?, assigned_to_user_id = ?, updatedAt = NOW() WHERE clientId = ? AND chamadoId = ?",
+        [motoboyName, input.motoboyUserId, input.clientId, input.ticketId]
+      ).catch(() => {});
+    }
   }
 
   const feeStr = `R$ ${nextFee.toFixed(2).replace(".", ",")}`;
@@ -1530,6 +1563,12 @@ export async function assignMotoboyToOrder(
   });
 
   const updated = await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool);
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "assigned",
+    ticketId: input.ticketId,
+    orderId: updated?.id ?? existing.id,
+    motoboyUserId: input.motoboyUserId,
+  });
   return updated!;
 }
 
@@ -1602,6 +1641,12 @@ export async function acceptDeliveryOrder(
   });
 
   const updated = await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool);
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "accepted",
+    ticketId: input.ticketId,
+    orderId: updated?.id ?? existing.id,
+    motoboyUserId: input.motoboyUserId,
+  });
   return updated!;
 }
 
@@ -1691,6 +1736,12 @@ export async function updateDeliveryStage(
   });
 
   const updated = await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool);
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "stage_changed",
+    ticketId: input.ticketId,
+    orderId: updated?.id ?? existing.id,
+    stageLabel: input.stageLabel,
+  });
   return updated!;
 }
 
@@ -1747,6 +1798,7 @@ export async function startDeliveryRoute(
     `UPDATE megadesk_delivery_orders
      SET delivery_status = 'in_route',
          stage_label = 'Em Rota com Motoboy',
+         accepted_at = COALESCE(accepted_at, NOW()),
          started_at = COALESCE(started_at, NOW()),
          tracking_expires_at = ?
      WHERE client_id = ? AND ticket_id = ?`,
@@ -1819,6 +1871,13 @@ export async function startDeliveryRoute(
       stageLabel: "Em Rota com Motoboy",
       whatsappSent,
     },
+  });
+
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "route_started",
+    ticketId: input.ticketId,
+    orderId: updated.id,
+    motoboyUserId: updated.motoboyUserId,
   });
 
   return {
@@ -1997,9 +2056,19 @@ export async function updateMotoboyLocation(
          location_updated_at = NOW()
      WHERE client_id = ?
        AND motoboy_user_id = ?
-       AND delivery_status = 'in_route'`,
+       AND delivery_status IN ('assigned', 'in_route')`,
     [input.lat, input.lng, input.clientId, input.motoboyUserId]
   );
+
+  emitDeliveryRealtime(input.clientId, "delivery:location", {
+    motoboyUserId: input.motoboyUserId,
+    lat: input.lat,
+    lng: input.lng,
+    speed: input.speed ?? null,
+    heading: input.heading ?? null,
+    activeOrderId: input.activeOrderId ?? null,
+    updatedAt: nowIso,
+  });
 
   return {
     ok: true,
@@ -2117,6 +2186,12 @@ export async function completeDeliveryOrder(
   ).catch(() => {});
 
   const updated = (await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool))!;
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "completed",
+    ticketId: input.ticketId,
+    orderId: updated.id,
+    motoboyUserId: input.motoboyUserId,
+  });
   return {
     ok: true,
     deliveryOrder: updated,
@@ -2143,9 +2218,7 @@ export async function listTenantMotoboys(
       const parsed = JSON.parse(r.permissions_json || "[]");
       if (Array.isArray(parsed)) perms = parsed.map(String);
     } catch {}
-    const isMotoboy =
-      String(r.role || "").toLowerCase() === "motoboy" ||
-      perms.some((p) => p.toLowerCase() === "motoboy");
+    const isMotoboy = isMotoboyAccount(r.role, perms);
     return {
       userId: String(r.user_id),
       name: String(r.name),
@@ -2204,6 +2277,10 @@ export interface LiveMotoboySnapshot {
     updatedAt: string;
   } | null;
   activeOrder: DeliveryOrderRecord | null;
+  /** Próxima corrida aceita/atribuída (assigned) quando ainda não há rota iniciada. */
+  nextOrder: DeliveryOrderRecord | null;
+  /** Todos os pedidos sob responsabilidade do motoboy (in_route primeiro, depois assigned). */
+  orders: DeliveryOrderRecord[];
   queuedCount: number;
 }
 
@@ -2328,6 +2405,7 @@ export async function getDeliveryLiveOverview(
   const unassignedOrders: DeliveryOrderRecord[] = [];
   const inRouteByMotoboy = new Map<string, DeliveryOrderRecord>();
   const queuedCountByMotoboy = new Map<string, number>();
+  const ordersByMotoboy = new Map<string, DeliveryOrderRecord[]>();
 
   for (const order of mappedOrders) {
     if (order.deliveryStatus === "pending") {
@@ -2336,8 +2414,13 @@ export async function getDeliveryLiveOverview(
       const mName = order.motoboyUserId ? userNameMap.get(order.motoboyUserId)?.name ?? "Motoboy" : null;
       activeOrders.push({ ...order, motoboyName: mName });
       if (order.motoboyUserId) {
+        const bucket = ordersByMotoboy.get(order.motoboyUserId) ?? [];
+        bucket.push(order);
+        ordersByMotoboy.set(order.motoboyUserId, bucket);
         if (order.deliveryStatus === "in_route") {
-          inRouteByMotoboy.set(order.motoboyUserId, order);
+          if (!inRouteByMotoboy.has(order.motoboyUserId)) {
+            inRouteByMotoboy.set(order.motoboyUserId, order);
+          }
         } else if (order.deliveryStatus === "assigned") {
           queuedCountByMotoboy.set(
             order.motoboyUserId,
@@ -2362,6 +2445,11 @@ export async function getDeliveryLiveOverview(
   const motoboys: LiveMotoboySnapshot[] = [...motoboyIds].map((userId) => {
     const info = userNameMap.get(userId);
     const activeOrder = inRouteByMotoboy.get(userId) ?? null;
+    const motoboyOrders = [...(ordersByMotoboy.get(userId) ?? [])].sort((a, b) => {
+      if (a.deliveryStatus !== b.deliveryStatus) return a.deliveryStatus === "in_route" ? -1 : 1;
+      return a.routeSequence - b.routeSequence;
+    });
+    const nextOrder = activeOrder ? null : motoboyOrders.find((o) => o.deliveryStatus === "assigned") ?? null;
     const loc = pickFreshestMotoboyCoordinate(
       locMap.get(userId) ?? null,
       activeOrder
@@ -2391,6 +2479,8 @@ export async function getDeliveryLiveOverview(
           }
         : null,
       activeOrder,
+      nextOrder,
+      orders: motoboyOrders,
       queuedCount,
     };
   });
@@ -2855,7 +2945,14 @@ export async function cancelDeliveryOrder(
     metadata: { eventType: "delivery_canceled", reason: input.reason ?? null },
   });
 
-  return (await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool))!;
+  const updated = (await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool))!;
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "canceled",
+    ticketId: input.ticketId,
+    orderId: updated.id,
+    motoboyUserId: updated.motoboyUserId,
+  });
+  return updated;
 }
 
 /**
