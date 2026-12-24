@@ -449,7 +449,7 @@ function outboundReceipt(status: unknown, pending: boolean): { status: "pending"
 
 function LoadingSpinner() {
   return (
-    <div className="flex items-center justify-center min-h-screen">
+    <div className="flex items-center justify-center min-h-screen bg-white text-slate-900" style={{ colorScheme: "light" }}>
       <div className="space-y-4 text-center">
         <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-blue-100 animate-pulse">
           <Zap className="w-8 h-8 text-blue-600" />
@@ -7614,13 +7614,38 @@ const Sun = (props: any) => (
   </svg>
 );
 
-function MegaDeskLoginGate({ onLogin }: { onLogin: (session: MegaDeskSession) => void }) {
+export function MegaDeskLoginGate({ onLogin }: { onLogin: (session: MegaDeskSession) => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState("");
   const [forgotSent, setForgotSent] = useState(false);
+
+  // Mantém a tela de login sempre no tema claro normal, mesmo quando o modo escuro está ativo no painel.
+  React.useLayoutEffect(() => {
+    const root = document.documentElement;
+    const hadDarkClass = root.classList.contains("dark");
+    const prevColorScheme = root.style.colorScheme;
+    if (hadDarkClass) {
+      root.classList.remove("dark");
+    }
+    root.style.colorScheme = "light";
+    return () => {
+      let storedTheme: string | null = null;
+      try {
+        storedTheme = localStorage.getItem("megadesk_theme");
+      } catch {
+        storedTheme = null;
+      }
+      if (storedTheme === "dark" || (!storedTheme && hadDarkClass)) {
+        root.classList.add("dark");
+        root.style.colorScheme = "dark";
+      } else {
+        root.style.colorScheme = prevColorScheme || "light";
+      }
+    };
+  }, []);
 
   const loginMutation = trpc.megadesk.loginByEmail.useMutation({
     onSuccess: (data) => {
@@ -7657,7 +7682,21 @@ function MegaDeskLoginGate({ onLogin }: { onLogin: (session: MegaDeskSession) =>
   ];
 
   return (
-    <div className="flex h-screen h-[100dvh] overflow-y-auto bg-white">
+    <div
+      data-theme="light"
+      data-testid="megadesk-login-gate"
+      style={{
+        colorScheme: "light",
+        ["--bg-primary" as string]: "#f6f8fb",
+        ["--bg-secondary" as string]: "#ffffff",
+        ["--bg-tertiary" as string]: "#f1f5f9",
+        ["--text-primary" as string]: "#0f172a",
+        ["--text-secondary" as string]: "#475569",
+        ["--text-tertiary" as string]: "#94a3b8",
+        ["--border-color" as string]: "#e2e8f0",
+      }}
+      className="flex h-screen h-[100dvh] overflow-y-auto bg-white text-slate-950"
+    >
       <div className="relative hidden w-[52%] flex-col justify-between overflow-hidden bg-slate-950 p-12 lg:flex">
         <div className="pointer-events-none absolute inset-0">
           <div className="login-orb-1 absolute -left-32 -top-32 h-[500px] w-[500px] rounded-full bg-blue-600/20 blur-[120px]" />

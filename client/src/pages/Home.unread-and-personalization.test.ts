@@ -344,4 +344,35 @@ describe("Não lidas ao clicar (estilo WhatsApp) e personalização de cores", (
       isTimelineBehindConversationPreview(previewAfterOffFocusMessage, updatedOffFocusCache.messages)
     ).toBe(false);
   });
+
+  it("mantém a tela de login sempre no estilo claro normal mesmo com o modo escuro ativo", () => {
+    const homeSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    const loginStart = homeSource.indexOf("export function MegaDeskLoginGate");
+    expect(loginStart).toBeGreaterThan(-1);
+    const loginEnd = homeSource.indexOf("\nfunction ", loginStart + 1);
+    const loginBlock = homeSource.slice(loginStart, loginEnd > loginStart ? loginEnd : loginStart + 12000);
+
+    // Isola o documento durante o login removendo `.dark` e restaurando ao autenticar/desmontar
+    expect(loginBlock).toContain('root.classList.remove("dark")');
+    expect(loginBlock).toContain('root.style.colorScheme = "light"');
+    expect(loginBlock).toContain('storedTheme = localStorage.getItem("megadesk_theme")');
+    expect(loginBlock).toContain('root.classList.add("dark")');
+
+    // Mantém superfície clara, texto escuro, inputs claros e botão azul de entrada sem classes dark:
+    expect(loginBlock).toContain('data-theme="light"');
+    expect(loginBlock).toContain('data-testid="megadesk-login-gate"');
+    expect(loginBlock).toContain('bg-white text-slate-950');
+    expect(loginBlock).toContain('bg-slate-50 py-3.5 pl-11 pr-4 text-sm text-slate-900');
+    expect(loginBlock).toContain('bg-blue-600 py-3.5 text-sm font-bold text-white');
+    expect(loginBlock).not.toContain('dark:');
+
+    // LoadingSpinner antes do gate de login também força fundo claro
+    const spinnerStart = homeSource.indexOf("function LoadingSpinner()");
+    const spinnerBlock = homeSource.slice(spinnerStart, spinnerStart + 600);
+    expect(spinnerBlock).toContain('bg-white text-slate-900');
+    expect(spinnerBlock).toContain('colorScheme: "light"');
+  });
 });
