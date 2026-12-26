@@ -12,6 +12,27 @@ export interface SelectedDeliveryItem {
 const formatBRL = (value: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value || 0));
 
+export function buildRestaurantOrderTitle(
+  customerName: string | null | undefined,
+  items: readonly SelectedDeliveryItem[] = [],
+): string {
+  const cleanCustomer = String(customerName ?? "").trim();
+  const shortItems = items
+    .slice(0, 2)
+    .map((it) => `${it.quantity}x ${it.name}`)
+    .join(", ");
+  if (cleanCustomer && shortItems) {
+    return `Pedido — ${cleanCustomer} (${shortItems})`.slice(0, 120);
+  }
+  if (cleanCustomer) {
+    return `Pedido — ${cleanCustomer}`.slice(0, 120);
+  }
+  if (shortItems) {
+    return `Pedido — ${shortItems}`.slice(0, 120);
+  }
+  return "Novo Pedido";
+}
+
 export function computeDeliveryTotals(items: readonly SelectedDeliveryItem[], deliveryFee: number) {
   const itemsSubtotal = Number(
     items.reduce((acc, it) => acc + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0).toFixed(2)
@@ -105,11 +126,11 @@ export function DeliveryMenuItemsPicker({
     <div data-testid="delivery-menu-picker" className="space-y-3">
       {/* Busca e Dropdown de Produtos do Cardápio (ERP > Produtos) */}
       <div className="relative">
-        <label className="block text-xs font-semibold text-slate-700 mb-1">
+        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
           Itens do Cardápio (ERP &gt; Produtos)
         </label>
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
           <input
             type="text"
             value={search}
@@ -126,16 +147,16 @@ export function DeliveryMenuItemsPicker({
                   ? "Nenhum produto ativo em ERP > Produtos"
                   : "Buscar produto do cardápio por nome, categoria ou código..."
             }
-            className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none"
+            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
           />
         </div>
 
         {dropdownOpen && (
-          <div className="absolute z-40 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg divide-y divide-slate-100">
+          <div className="absolute z-40 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl divide-y divide-slate-100 dark:divide-slate-800">
             {catalogQuery.isLoading ? (
-              <div className="px-3 py-3 text-xs text-slate-500">Carregando produtos...</div>
+              <div className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">Carregando produtos...</div>
             ) : filteredCatalog.length === 0 ? (
-              <div className="px-3 py-3 text-xs text-slate-500">
+              <div className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">
                 {catalog.length === 0
                   ? "Cadastre pratos e bebidas em ERP > Produtos para selecioná-los aqui."
                   : "Nenhum item do cardápio encontrado com essa busca."}
@@ -149,15 +170,15 @@ export function DeliveryMenuItemsPicker({
                     e.preventDefault();
                     addProduct(prod);
                   }}
-                  className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-emerald-50 transition cursor-pointer"
+                  className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 truncate">{prod.name}</p>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{prod.name}</p>
                     {prod.category && (
-                      <span className="text-[10px] text-slate-500">{prod.category}</span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">{prod.category}</span>
                     )}
                   </div>
-                  <span className="shrink-0 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-bold text-emerald-700">
+                  <span className="shrink-0 rounded-md bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                     {formatBRL(prod.price)}
                   </span>
                 </button>
@@ -169,15 +190,15 @@ export function DeliveryMenuItemsPicker({
 
       {/* Lista de Itens Selecionados */}
       {items.length > 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/80">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 divide-y divide-slate-200/80 dark:divide-slate-800 max-h-52 overflow-y-auto">
           {items.map((item) => (
             <div
               key={item.productPublicId}
               className={`flex items-center justify-between gap-2 ${compact ? "px-2.5 py-2" : "px-3 py-2.5"}`}
             >
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-slate-900 truncate">{item.name}</p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{item.name}</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {formatBRL(item.unitPrice)} un.
                 </p>
               </div>
@@ -186,18 +207,18 @@ export function DeliveryMenuItemsPicker({
                 <button
                   type="button"
                   onClick={() => updateQty(item.productPublicId, -1)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   aria-label="Diminuir quantidade"
                 >
                   <Minus className="h-3 w-3" />
                 </button>
-                <span className="w-7 text-center text-xs font-extrabold text-slate-900">
+                <span className="w-7 text-center text-xs font-extrabold text-slate-900 dark:text-slate-100">
                   {item.quantity}
                 </span>
                 <button
                   type="button"
                   onClick={() => updateQty(item.productPublicId, 1)}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   aria-label="Aumentar quantidade"
                 >
                   <Plus className="h-3 w-3" />
@@ -205,7 +226,7 @@ export function DeliveryMenuItemsPicker({
               </div>
 
               <div className="w-20 text-right shrink-0">
-                <span className="text-xs font-extrabold text-slate-900">
+                <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100">
                   {formatBRL(item.quantity * item.unitPrice)}
                 </span>
               </div>
@@ -213,7 +234,7 @@ export function DeliveryMenuItemsPicker({
               <button
                 type="button"
                 onClick={() => removeItem(item.productPublicId)}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
                 aria-label="Remover item"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -222,23 +243,23 @@ export function DeliveryMenuItemsPicker({
           ))}
         </div>
       ) : (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-3 py-3 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-          <ShoppingBag className="h-4 w-4 text-slate-400" />
-          <span>Selecione um ou mais produtos do cardápio acima para montar o pedido.</span>
+        <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 px-3 py-4 text-center text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center gap-2">
+          <ShoppingBag className="h-4 w-4 text-slate-400 dark:text-slate-500 shrink-0" />
+          <span>Selecione um ou mais produtos do cardápio acima para montar a sacola.</span>
         </div>
       )}
 
       {/* Subtotal + Taxa de Entrega + Total Calculado Automaticamente */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 p-3">
         <div>
-          <span className="block text-[11px] font-semibold text-slate-600">Subtotal dos itens</span>
-          <strong className="text-sm font-extrabold text-slate-900">
+          <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400">Subtotal dos itens</span>
+          <strong className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
             {formatBRL(totals.itemsSubtotal)}
           </strong>
         </div>
 
         <div>
-          <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
             Taxa de entrega (R$)
           </label>
           <input
@@ -247,15 +268,15 @@ export function DeliveryMenuItemsPicker({
             min="0"
             value={deliveryFee}
             onChange={(e) => onDeliveryFeeChange(e.target.value)}
-            className="w-full h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-900"
+            className="w-full h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
           />
         </div>
 
         <div className="sm:text-right">
-          <span className="block text-[11px] font-bold uppercase text-emerald-700">
+          <span className="block text-[11px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
             Total do Pedido
           </span>
-          <strong data-testid="delivery-picker-total" className="text-base font-black text-emerald-700">
+          <strong data-testid="delivery-picker-total" className="text-base font-black text-emerald-700 dark:text-emerald-300">
             {formatBRL(totals.orderTotal)}
           </strong>
         </div>
@@ -263,4 +284,3 @@ export function DeliveryMenuItemsPicker({
     </div>
   );
 }
-

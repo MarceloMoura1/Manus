@@ -17,7 +17,7 @@ import { AIAssistant } from "./AIAssistant";
 import { AITokenUsagePage } from "./AITokenUsagePage";
 import { AdminUnifiedHub, type AdminHubSubTab } from "@/components/AdminUnifiedHub";
 import { DeliveryTicketCard } from "@/components/DeliveryTicketCard";
-import { DeliveryMenuItemsPicker, computeDeliveryTotals, type SelectedDeliveryItem } from "@/components/DeliveryMenuItemsPicker";
+import { DeliveryMenuItemsPicker, buildRestaurantOrderTitle, computeDeliveryTotals, type SelectedDeliveryItem } from "@/components/DeliveryMenuItemsPicker";
 import { MotoboyWorkspace } from "./MotoboyWorkspace";
 import { RestaurantTrackingWorkspace } from "./RestaurantTrackingWorkspace";
 import { ERPWorkspace, getErpTopbarItems, type ErpSection } from "./erp/ERPWorkspace";
@@ -4409,8 +4409,11 @@ export function TicketsPage({
   };
 
   const handleCreateChamado = async () => {
+    const resolvedTitle = isRestaurantNiche
+      ? (newChamadoForm.title.trim() || buildRestaurantOrderTitle(selectedCrmCustomer?.name || customerSearch, newDeliveryItems))
+      : newChamadoForm.title;
     // Validar formulário
-    const errors = validateNewChamado(newChamadoForm);
+    const errors = validateNewChamado({ ...newChamadoForm, title: resolvedTitle });
     if (errors.length > 0) {
       setValidationErrors(errors);
       showToast(errors[0].message, 'error');
@@ -4422,7 +4425,7 @@ export function TicketsPage({
       const deliveryTotals = computeDeliveryTotals(newDeliveryItems, Number(newDeliveryForm.deliveryFee || 0));
       const result = await createChamadoMutation.mutateAsync({
         customerId: newChamadoForm.customerId,
-        title: newChamadoForm.title,
+        title: resolvedTitle,
         observations: newChamadoForm.observations,
         priority: newChamadoForm.priority,
         ticketMode: activeTicketMode,
@@ -5122,190 +5125,349 @@ export function TicketsPage({
         </div>
       )}
 
-      {/* Modal de Novo Chamado */}
+      {/* Modal de Novo Chamado / Novo Pedido (Horizontal no nicho Restaurante + Modo Escuro) */}
       <Dialog open={showNewChamadoModal} onOpenChange={setShowNewChamadoModal}>
-        <DialogContent className="max-w-md bg-white border border-slate-300 shadow-lg rounded-lg p-0">
-          <DialogTitle className="sr-only">Novo Chamado</DialogTitle>
-          <div className="bg-blue-600 p-4 rounded-t-lg">
-            <h2 className="text-white text-lg font-bold flex items-center gap-2">
+        <DialogContent
+          data-testid={isRestaurantNiche ? "restaurant-new-order-modal" : "standard-new-ticket-modal"}
+          className={`${
+            isRestaurantNiche ? "sm:max-w-4xl lg:max-w-5xl" : "max-w-md"
+          } max-h-[90vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 shadow-2xl rounded-2xl p-0 overflow-hidden`}
+        >
+          <DialogTitle className="sr-only">
+            {isRestaurantNiche ? "Novo Pedido" : "Novo Chamado"}
+          </DialogTitle>
+          <div className={`px-6 py-4 flex items-center justify-between gap-3 shrink-0 ${
+            isRestaurantNiche
+              ? "bg-emerald-600 dark:bg-emerald-700"
+              : "bg-blue-600 dark:bg-blue-700"
+          }`}>
+            <h2 className="text-white text-base sm:text-lg font-bold flex items-center gap-2">
               <Plus className="w-5 h-5" />
-              Novo Chamado
+              {isRestaurantNiche ? "Novo Pedido" : "Novo Chamado"}
             </h2>
+            {isRestaurantNiche && (
+              <span className="rounded-full bg-white/15 px-3 py-0.5 text-[11px] font-semibold text-white">
+                Restaurante &amp; Delivery
+              </span>
+            )}
           </div>
-          <div className="p-6">
-            <div className="space-y-4">
-              {/* Cliente canônico do ERP */}
-              <div className="relative">
-                <label htmlFor="new-ticket-customer" className="text-sm font-semibold text-black block mb-2">
-                  Cliente <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <Input
-                    id="new-ticket-customer"
-                    role="combobox"
-                    aria-autocomplete="list"
-                    aria-expanded={showCustomerDropdown}
-                    aria-controls="new-ticket-customer-options"
-                    placeholder="Buscar cliente por nome, CPF/CNPJ, telefone..."
-                    value={customerSearch}
-                    onChange={e => handleCustomerSearch(e.target.value)}
-                    onFocus={() => customerSearch.trim().length >= 2 && !selectedCrmCustomer && setShowCustomerDropdown(true)}
-                    onBlur={() => window.setTimeout(() => setShowCustomerDropdown(false), 200)}
-                    autoComplete="off"
-                    className={`bg-white border-2 transition-colors pr-8 text-black ${validationErrors.find(e => e.field === 'customerId')
-                      ? 'border-red-500'
-                      : selectedCrmCustomer ? 'border-green-500' : 'border-slate-400 focus:border-blue-500'
-                      }`}
-                  />
-                  {(customerSearchQuery.isLoading || customerSearchQuery.isFetching || customerSearch.trim() !== debouncedCustomerSearch) && customerSearch.trim().length >= 2 && !selectedCrmCustomer && (
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                      <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-                    </div>
-                  )}
-                  {selectedCrmCustomer && (
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2 text-green-500">✓</div>
-                  )}
-                </div>
-                {showCustomerDropdown && (customerSearchQuery.data?.customers.length ?? 0) > 0 && (
-                  <div id="new-ticket-customer-options" role="listbox" className="absolute z-50 w-full mt-1 bg-white border border-slate-300 rounded-lg shadow-lg max-h-56 overflow-y-auto">
-                    {customerSearchQuery.data?.customers.map((customer: any) => (
-                      <button
-                        key={customer.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selectedCrmCustomer?.id === customer.id}
-                        onMouseDown={() => handleSelectCustomer(customer)}
-                        className="w-full text-left px-4 py-3 hover:bg-blue-50 transition-colors border-b border-slate-200 last:border-0 text-black"
-                      >
-                        <div className="font-semibold text-black text-sm">{customer.name}</div>
-                        {(customer.document || customer.phone) && (
-                          <div className="text-xs text-slate-600">
-                            {[customer.document, customer.phone].filter(Boolean).join(' · ')}
+
+          <div className="flex-1 overflow-y-auto p-5 sm:p-6">
+            {isRestaurantNiche ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                {/* Coluna Esquerda: Dados do Cliente & Entrega */}
+                <div className="lg:col-span-5 space-y-4">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4 space-y-4">
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+                      Dados do Cliente &amp; Entrega
+                    </p>
+
+                    {/* Cliente canônico do ERP */}
+                    <div className="relative">
+                      <label htmlFor="new-ticket-customer" className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                        Cliente <span className="text-red-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <Input
+                          id="new-ticket-customer"
+                          role="combobox"
+                          aria-autocomplete="list"
+                          aria-expanded={showCustomerDropdown}
+                          aria-controls="new-ticket-customer-options"
+                          placeholder="Buscar cliente por nome, CPF/CNPJ, telefone..."
+                          value={customerSearch}
+                          onChange={e => handleCustomerSearch(e.target.value)}
+                          onFocus={() => customerSearch.trim().length >= 2 && !selectedCrmCustomer && setShowCustomerDropdown(true)}
+                          onBlur={() => window.setTimeout(() => setShowCustomerDropdown(false), 200)}
+                          autoComplete="off"
+                          className={`bg-white dark:bg-slate-950 border transition-colors pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${validationErrors.find(e => e.field === 'customerId')
+                            ? 'border-red-500'
+                            : selectedCrmCustomer ? 'border-emerald-500' : 'border-slate-300 dark:border-slate-700 focus:border-emerald-500'
+                            }`}
+                        />
+                        {(customerSearchQuery.isLoading || customerSearchQuery.isFetching || customerSearch.trim() !== debouncedCustomerSearch) && customerSearch.trim().length >= 2 && !selectedCrmCustomer && (
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                            <div className="w-4 h-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
                           </div>
                         )}
-                      </button>
-                    ))}
+                        {selectedCrmCustomer && (
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2 text-emerald-500 font-bold">✓</div>
+                        )}
+                      </div>
+                      {showCustomerDropdown && (customerSearchQuery.data?.customers.length ?? 0) > 0 && (
+                        <div id="new-ticket-customer-options" role="listbox" className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl max-h-56 overflow-y-auto">
+                          {customerSearchQuery.data?.customers.map((customer: any) => (
+                            <button
+                              key={customer.id}
+                              type="button"
+                              role="option"
+                              aria-selected={selectedCrmCustomer?.id === customer.id}
+                              onMouseDown={() => handleSelectCustomer(customer)}
+                              className="w-full text-left px-4 py-2.5 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors border-b border-slate-100 dark:border-slate-800 last:border-0 text-slate-900 dark:text-slate-100"
+                            >
+                              <div className="font-semibold text-sm">{customer.name}</div>
+                              {(customer.document || customer.phone) && (
+                                <div className="text-xs text-slate-500 dark:text-slate-400">
+                                  {[customer.document, customer.phone].filter(Boolean).join(' · ')}
+                                </div>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {showCustomerDropdown && customerSearchQuery.data && customerSearchQuery.data.customers.length === 0 && !customerSearchQuery.isFetching && customerSearch.trim() === debouncedCustomerSearch && (
+                        <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+                          Nenhum cliente encontrado. Cadastre o cliente em CRM &gt; Clientes para abrir o pedido.
+                        </div>
+                      )}
+                      {customerSearchQuery.isError && showCustomerDropdown && (
+                        <p className="text-xs text-red-600 dark:text-red-400 mt-1 font-medium">Não foi possível buscar os clientes. Tente novamente.</p>
+                      )}
+                      {validationErrors.find(e => e.field === 'customerId') && (
+                        <p className="text-xs text-red-600 dark:text-red-400 mt-1 font-medium">{validationErrors.find(e => e.field === 'customerId')?.message}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                        Tipo de entrega
+                      </label>
+                      <select
+                        value={newDeliveryForm.addressType}
+                        onChange={(e) => setNewDeliveryForm((d) => ({ ...d, addressType: e.target.value as any }))}
+                        className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                      >
+                        <option value="casa">Casa</option>
+                        <option value="apartamento">Apartamento</option>
+                        <option value="comercial">Comercial</option>
+                        <option value="outro">Outro</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                        Endereço completo
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Rua, número, bairro, cidade"
+                        value={newDeliveryForm.deliveryAddress}
+                        onChange={(e) => setNewDeliveryForm((d) => ({ ...d, deliveryAddress: e.target.value }))}
+                        className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                        Complemento / Referência
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Bloco, apto, portão ou ponto de referência"
+                        value={newDeliveryForm.addressComplement}
+                        onChange={(e) => setNewDeliveryForm((d) => ({ ...d, addressComplement: e.target.value }))}
+                        className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                        Observações
+                      </label>
+                      <Input
+                        placeholder="Sem cebola, ponto da carne, troco..."
+                        value={newChamadoForm.observations}
+                        onChange={e => setNewChamadoForm({ ...newChamadoForm, observations: e.target.value })}
+                        className="bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-emerald-500 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                      />
+                    </div>
                   </div>
-                )}
-                {showCustomerDropdown && customerSearchQuery.data && customerSearchQuery.data.customers.length === 0 && !customerSearchQuery.isFetching && customerSearch.trim() === debouncedCustomerSearch && (
-                  <div className="absolute z-50 w-full mt-1 bg-white border border-slate-300 rounded-lg shadow-lg px-4 py-3 text-sm text-slate-600">
-                    Nenhum cliente encontrado. Cadastre o cliente em ERP &gt; Clientes para abrir o chamado.
-                  </div>
-                )}
-                {customerSearchQuery.isError && showCustomerDropdown && (
-                  <p className="text-xs text-red-600 mt-1 font-medium">Não foi possível buscar os clientes. Tente novamente.</p>
-                )}
-                {validationErrors.find(e => e.field === 'customerId') && (
-                  <p className="text-xs text-red-600 mt-1 font-medium">{validationErrors.find(e => e.field === 'customerId')?.message}</p>
-                )}
-              </div>
+                </div>
 
-              <div>
-                <label className="text-sm font-semibold text-black block mb-2">Título</label>
-                <Input
-                  placeholder=""
-                  value={newChamadoForm.title}
-                  onChange={e => setNewChamadoForm({ ...newChamadoForm, title: e.target.value })}
-                  className={`bg-white border-2 transition-colors text-black ${validationErrors.find(e => e.field === 'title')
-                    ? 'border-red-500'
-                    : 'border-slate-400 focus:border-blue-500'
-                    }`}
-                />
-                {validationErrors.find(e => e.field === 'title') && (
-                  <p className="text-xs text-red-600 mt-1 font-medium">{validationErrors.find(e => e.field === 'title')?.message}</p>
-                )}
-              </div>
+                {/* Coluna Direita: Itens do Cardápio & Pagamento */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4 space-y-4">
+                    <p className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      Itens do Cardápio &amp; Pagamento
+                    </p>
 
-              <div>
-                <label className="text-sm font-semibold text-black block mb-2">Observações</label>
-                <Input
-                  placeholder="Detalhes adicionais..."
-                  value={newChamadoForm.observations}
-                  onChange={e => setNewChamadoForm({ ...newChamadoForm, observations: e.target.value })}
-                  className="bg-white border-2 border-slate-400 focus:border-blue-500 transition-colors text-black"
-                />
-              </div>
-
-              <div>
-                <label className="text-sm font-semibold text-black block mb-2">Prioridade</label>
-                <Select value={newChamadoForm.priority} onValueChange={priority => setNewChamadoForm({ ...newChamadoForm, priority: priority as 'media' | 'baixa' | 'alta' | 'critica' })}>
-                  <SelectTrigger className="bg-white border-2 border-slate-400 focus:border-blue-500 transition-colors text-black">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-white border border-slate-300">
-                    <SelectItem value="baixa">🟢 Baixa</SelectItem>
-                    <SelectItem value="media">🟡 Média</SelectItem>
-                    <SelectItem value="alta">🔴 Alta</SelectItem>
-                    <SelectItem value="critica">🔴 Crítica</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {isRestaurantNiche && (
-                <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5">
-                  <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">
-                    🛵 Dados de Pedido &amp; Delivery (Restaurante)
-                  </p>
-                  <DeliveryMenuItemsPicker
-                    compact
-                    items={newDeliveryItems}
-                    onChange={setNewDeliveryItems}
-                    deliveryFee={newDeliveryForm.deliveryFee}
-                    onDeliveryFeeChange={(nextFee) => setNewDeliveryForm((d) => ({ ...d, deliveryFee: nextFee }))}
-                  />
-                  <div className="grid grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      placeholder="Pagamento (Pix, Cartão, Dinheiro)"
-                      value={newDeliveryForm.paymentMethod}
-                      onChange={(e) => setNewDeliveryForm((d) => ({ ...d, paymentMethod: e.target.value }))}
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                    <DeliveryMenuItemsPicker
+                      compact
+                      items={newDeliveryItems}
+                      onChange={setNewDeliveryItems}
+                      deliveryFee={newDeliveryForm.deliveryFee}
+                      onDeliveryFeeChange={(nextFee) => setNewDeliveryForm((d) => ({ ...d, deliveryFee: nextFee }))}
                     />
-                    <select
-                      value={newDeliveryForm.addressType}
-                      onChange={(e) => setNewDeliveryForm((d) => ({ ...d, addressType: e.target.value as any }))}
-                      className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
-                    >
-                      <option value="casa">Casa</option>
-                      <option value="apartamento">Apartamento</option>
-                      <option value="comercial">Comercial</option>
-                      <option value="outro">Outro</option>
-                    </select>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                          Forma de pagamento
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Pix, Cartão, Dinheiro..."
+                          value={newDeliveryForm.paymentMethod}
+                          onChange={(e) => setNewDeliveryForm((d) => ({ ...d, paymentMethod: e.target.value }))}
+                          className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                          Prioridade
+                        </label>
+                        <Select value={newChamadoForm.priority} onValueChange={priority => setNewChamadoForm({ ...newChamadoForm, priority: priority as 'media' | 'baixa' | 'alta' | 'critica' })}>
+                          <SelectTrigger className="h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                            <SelectItem value="baixa">🟢 Baixa</SelectItem>
+                            <SelectItem value="media">🟡 Média</SelectItem>
+                            <SelectItem value="alta">🔴 Alta</SelectItem>
+                            <SelectItem value="critica">🔴 Crítica</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
                   </div>
-                  <input
-                    type="text"
-                    placeholder="Endereço completo de entrega"
-                    value={newDeliveryForm.deliveryAddress}
-                    onChange={(e) => setNewDeliveryForm((d) => ({ ...d, deliveryAddress: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Cliente canônico do ERP */}
+                <div className="relative">
+                  <label htmlFor="new-ticket-customer" className="text-sm font-semibold text-slate-900 dark:text-slate-100 block mb-2">
+                    Cliente <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Input
+                      id="new-ticket-customer"
+                      role="combobox"
+                      aria-autocomplete="list"
+                      aria-expanded={showCustomerDropdown}
+                      aria-controls="new-ticket-customer-options"
+                      placeholder="Buscar cliente por nome, CPF/CNPJ, telefone..."
+                      value={customerSearch}
+                      onChange={e => handleCustomerSearch(e.target.value)}
+                      onFocus={() => customerSearch.trim().length >= 2 && !selectedCrmCustomer && setShowCustomerDropdown(true)}
+                      onBlur={() => window.setTimeout(() => setShowCustomerDropdown(false), 200)}
+                      autoComplete="off"
+                      className={`bg-white dark:bg-slate-950 border-2 transition-colors pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${validationErrors.find(e => e.field === 'customerId')
+                        ? 'border-red-500'
+                        : selectedCrmCustomer ? 'border-green-500' : 'border-slate-300 dark:border-slate-700 focus:border-blue-500'
+                        }`}
+                    />
+                    {(customerSearchQuery.isLoading || customerSearchQuery.isFetching || customerSearch.trim() !== debouncedCustomerSearch) && customerSearch.trim().length >= 2 && !selectedCrmCustomer && (
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                        <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+                      </div>
+                    )}
+                    {selectedCrmCustomer && (
+                      <div className="absolute right-3 top-1/2 -translate-y-1/2 text-green-500">✓</div>
+                    )}
+                  </div>
+                  {showCustomerDropdown && (customerSearchQuery.data?.customers.length ?? 0) > 0 && (
+                    <div id="new-ticket-customer-options" role="listbox" className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg max-h-56 overflow-y-auto">
+                      {customerSearchQuery.data?.customers.map((customer: any) => (
+                        <button
+                          key={customer.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selectedCrmCustomer?.id === customer.id}
+                          onMouseDown={() => handleSelectCustomer(customer)}
+                          className="w-full text-left px-4 py-3 hover:bg-blue-50 dark:hover:bg-slate-800 transition-colors border-b border-slate-200 dark:border-slate-800 last:border-0 text-slate-900 dark:text-slate-100"
+                        >
+                          <div className="font-semibold text-sm">{customer.name}</div>
+                          {(customer.document || customer.phone) && (
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                              {[customer.document, customer.phone].filter(Boolean).join(' · ')}
+                            </div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {showCustomerDropdown && customerSearchQuery.data && customerSearchQuery.data.customers.length === 0 && !customerSearchQuery.isFetching && customerSearch.trim() === debouncedCustomerSearch && (
+                    <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg px-4 py-3 text-sm text-slate-600 dark:text-slate-300">
+                      Nenhum cliente encontrado. Cadastre o cliente em ERP &gt; Clientes para abrir o chamado.
+                    </div>
+                  )}
+                  {customerSearchQuery.isError && showCustomerDropdown && (
+                    <p className="text-xs text-red-600 dark:text-red-400 mt-1 font-medium">Não foi possível buscar os clientes. Tente novamente.</p>
+                  )}
+                  {validationErrors.find(e => e.field === 'customerId') && (
+                    <p className="text-xs text-red-600 dark:text-red-400 mt-1 font-medium">{validationErrors.find(e => e.field === 'customerId')?.message}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-sm font-semibold text-slate-900 dark:text-slate-100 block mb-2">Título</label>
+                  <Input
+                    placeholder=""
+                    value={newChamadoForm.title}
+                    onChange={e => setNewChamadoForm({ ...newChamadoForm, title: e.target.value })}
+                    className={`bg-white dark:bg-slate-950 border-2 transition-colors text-slate-900 dark:text-slate-100 ${validationErrors.find(e => e.field === 'title')
+                      ? 'border-red-500'
+                      : 'border-slate-300 dark:border-slate-700 focus:border-blue-500'
+                      }`}
                   />
-                  <input
-                    type="text"
-                    placeholder="Complemento / Referência (bloco, apto, portão)"
-                    value={newDeliveryForm.addressComplement}
-                    onChange={(e) => setNewDeliveryForm((d) => ({ ...d, addressComplement: e.target.value }))}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                  {validationErrors.find(e => e.field === 'title') && (
+                    <p className="text-xs text-red-600 dark:text-red-400 mt-1 font-medium">{validationErrors.find(e => e.field === 'title')?.message}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-sm font-semibold text-slate-900 dark:text-slate-100 block mb-2">Observações</label>
+                  <Input
+                    placeholder="Detalhes adicionais..."
+                    value={newChamadoForm.observations}
+                    onChange={e => setNewChamadoForm({ ...newChamadoForm, observations: e.target.value })}
+                    className="bg-white dark:bg-slate-950 border-2 border-slate-300 dark:border-slate-700 focus:border-blue-500 transition-colors text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                   />
                 </div>
-              )}
 
-              <div className="flex gap-3 pt-4 border-t border-slate-300 mt-4">
-                <Button
-                  onClick={handleCreateChamado}
-                  disabled={createChamadoMutation.isPending || !newChamadoForm.customerId}
-                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-md hover:shadow-lg transition-all"
-                >
-                  {createChamadoMutation.isPending ? '⏳ Criando...' : '✅ Criar Ticket'}
-                </Button>
-                <Button
-                  onClick={() => setShowNewChamadoModal(false)}
-                  variant="outline"
-                  className="flex-1 border-2 border-slate-400 text-black hover:bg-slate-100 font-semibold transition-colors"
-                >
-                  ✕ Cancelar
-                </Button>
+                <div>
+                  <label className="text-sm font-semibold text-slate-900 dark:text-slate-100 block mb-2">Prioridade</label>
+                  <Select value={newChamadoForm.priority} onValueChange={priority => setNewChamadoForm({ ...newChamadoForm, priority: priority as 'media' | 'baixa' | 'alta' | 'critica' })}>
+                    <SelectTrigger className="bg-white dark:bg-slate-950 border-2 border-slate-300 dark:border-slate-700 focus:border-blue-500 transition-colors text-slate-900 dark:text-slate-100">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100">
+                      <SelectItem value="baixa">🟢 Baixa</SelectItem>
+                      <SelectItem value="media">🟡 Média</SelectItem>
+                      <SelectItem value="alta">🔴 Alta</SelectItem>
+                      <SelectItem value="critica">🔴 Crítica</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-            </div>
+            )}
+          </div>
+
+          <div className="px-5 sm:px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/95 flex items-center justify-end gap-3 shrink-0">
+            <Button
+              onClick={() => setShowNewChamadoModal(false)}
+              variant="outline"
+              className="border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 font-semibold transition-colors cursor-pointer"
+            >
+              Cancelar
+            </Button>
+            <Button
+              onClick={handleCreateChamado}
+              disabled={createChamadoMutation.isPending || !newChamadoForm.customerId}
+              className={`${
+                isRestaurantNiche
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-blue-600 hover:bg-blue-700"
+              } text-white font-semibold shadow-sm transition-all cursor-pointer`}
+            >
+              {createChamadoMutation.isPending
+                ? 'Criando...'
+                : isRestaurantNiche
+                  ? 'Criar Pedido'
+                  : 'Criar Ticket'}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

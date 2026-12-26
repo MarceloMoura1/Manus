@@ -32,10 +32,22 @@ const RESTAURANT_STAGES = [
 type RestaurantStage = (typeof RESTAURANT_STAGES)[number];
 
 const ADDRESS_TYPE_LABELS: Record<string, { label: string; color: string }> = {
-  casa: { label: "Casa", color: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  apartamento: { label: "Apartamento", color: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-  comercial: { label: "Comercial", color: "bg-amber-50 text-amber-700 border-amber-200" },
-  outro: { label: "Outro", color: "bg-slate-100 text-slate-700 border-slate-200" },
+  casa: {
+    label: "Casa",
+    color: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70",
+  },
+  apartamento: {
+    label: "Apartamento",
+    color: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70",
+  },
+  comercial: {
+    label: "Comercial",
+    color: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70",
+  },
+  outro: {
+    label: "Outro",
+    color: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
+  },
 };
 
 const formatCurrency = (value: number) =>
@@ -169,8 +181,8 @@ export function DeliveryTicketCard({
 
   if (orderQuery.isLoading) {
     return (
-      <section className="mx-4 mt-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:mx-6 lg:mx-8">
-        <p className="text-sm text-slate-500">Carregando dados da entrega e motoboy...</p>
+      <section className="mx-4 mt-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm sm:mx-6 lg:mx-8">
+        <p className="text-sm text-slate-500 dark:text-slate-400">Carregando dados da entrega e motoboy...</p>
       </section>
     );
   }
@@ -180,16 +192,16 @@ export function DeliveryTicketCard({
     return (
       <section
         data-testid="delivery-ticket-card-empty"
-        className="mx-4 mt-4 rounded-xl border border-amber-200 bg-white p-5 shadow-sm sm:mx-6 lg:mx-8 space-y-4"
+        className="mx-4 mt-4 rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-white dark:bg-slate-900 p-5 shadow-sm sm:mx-6 lg:mx-8 space-y-4 text-slate-900 dark:text-slate-100"
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200/70 dark:border-amber-800/60">
               <Bike className="h-5 w-5" />
             </span>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Dados da Entrega &amp; Motoboy</h3>
-              <p className="text-xs text-slate-500">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Dados da Entrega &amp; Motoboy</h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Selecione os produtos do cardápio (ERP &gt; Produtos) e informe o endereço para gerar o código de 4 dígitos, o link de rastreio e a venda no ERP.
               </p>
             </div>
@@ -205,21 +217,21 @@ export function DeliveryTicketCard({
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Forma de pagamento</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Forma de pagamento</label>
             <input
               type="text"
               value={draft.paymentMethod}
               onChange={(e) => setDraft((d) => ({ ...d, paymentMethod: e.target.value }))}
               placeholder="Pix, Cartão na entrega, Pago online, Dinheiro/Troco"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo de endereço</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Tipo de endereço</label>
             <select
               value={draft.addressType}
               onChange={(e) => setDraft((d) => ({ ...d, addressType: e.target.value as any }))}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 bg-white"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
             >
               <option value="casa">Casa</option>
               <option value="apartamento">Apartamento</option>
@@ -228,23 +240,23 @@ export function DeliveryTicketCard({
             </select>
           </div>
           <div className="md:col-span-2">
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Endereço completo</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Endereço completo</label>
             <input
               type="text"
               value={draft.deliveryAddress}
               onChange={(e) => setDraft((d) => ({ ...d, deliveryAddress: e.target.value }))}
               placeholder="Rua, número, bairro, cidade"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
           <div className="md:col-span-2">
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Complemento / Referência (bloco, apto, portão)</label>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Complemento / Referência (bloco, apto, portão)</label>
             <input
               type="text"
               value={draft.addressComplement}
               onChange={(e) => setDraft((d) => ({ ...d, addressComplement: e.target.value }))}
               placeholder="Ex: Bloco B, Apto 302, interfone 32"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
             />
           </div>
         </div>
@@ -272,7 +284,7 @@ export function DeliveryTicketCard({
               addressComplement: draft.addressComplement.trim() || null,
             })
           }
-          className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+          className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
         >
           {upsertMutation.isPending
             ? "Salvando..."
@@ -283,30 +295,34 @@ export function DeliveryTicketCard({
   }
 
   const addrBadge = ADDRESS_TYPE_LABELS[order.addressType] ?? ADDRESS_TYPE_LABELS.outro;
+  const activeStageIndex = RESTAURANT_STAGES.indexOf(order.stageLabel as RestaurantStage);
+  const itemsSubtotal = Math.max(0, Number((Number(order.orderTotal || 0) - Number(order.deliveryFee || 0)).toFixed(2)));
 
   return (
     <section
       data-testid="delivery-ticket-card"
-      className="mx-4 mt-4 rounded-xl border border-emerald-200 bg-white p-5 shadow-sm sm:mx-6 lg:mx-8 space-y-5"
+      className="mx-4 mt-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm sm:mx-6 lg:mx-8 space-y-5 text-slate-900 dark:text-slate-100"
     >
-      {/* Cabeçalho + Etapa do Restaurante */}
-      <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 md:flex-row md:items-center md:justify-between">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+      {/* Topo: Ícone + Título + Badges + Ação Principal */}
+      <div className="flex flex-col gap-3 border-b border-slate-200/80 dark:border-slate-800 pb-4 md:flex-row md:items-center md:justify-between">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
             <Bike className="h-5 w-5" />
           </span>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-bold text-slate-900">Dados da Entrega &amp; Motoboy</h3>
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase text-slate-600">
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Dados da Entrega &amp; Motoboy
+              </h3>
+              <span className="rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-300">
                 Origem: {order.orderSource}
               </span>
-              <span className="rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-xs font-bold text-sky-700">
+              <span className="rounded-full bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800/70 px-2.5 py-0.5 text-xs font-bold text-sky-700 dark:text-sky-300">
                 {order.stageLabel}
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Gerencie a preparação, atribua o motoboy e inicie a rota com disparo automático no WhatsApp.
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Acompanhe o progresso do pedido, atribua o motoboy e dispare o link ao vivo no WhatsApp.
             </p>
           </div>
         </div>
@@ -320,7 +336,7 @@ export function DeliveryTicketCard({
             order.deliveryStatus === "canceled"
           }
           onClick={() => startRouteMutation.mutate({ ticketId })}
-          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-9 px-4 gap-1.5 cursor-pointer"
+          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-9 px-4 rounded-xl gap-1.5 shadow-xs shrink-0 cursor-pointer"
         >
           <Play className="h-3.5 w-3.5" />
           {startRouteMutation.isPending
@@ -331,81 +347,107 @@ export function DeliveryTicketCard({
         </Button>
       </div>
 
-      {/* Etapas rápidas de status de Restaurante */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {RESTAURANT_STAGES.map((stage) => {
-          const isActive = order.stageLabel === stage;
-          return (
-            <button
-              key={stage}
-              type="button"
-              disabled={stageMutation.isPending}
-              onClick={() => stageMutation.mutate({ ticketId, stageLabel: stage as RestaurantStage })}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
-                isActive
-                  ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
-                  : "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-slate-100"
-              }`}
-            >
-              {stage}
-            </button>
-          );
-        })}
+      {/* Stepper Horizontal de Etapas */}
+      <div
+        data-testid="delivery-stage-stepper"
+        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-2"
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+          {RESTAURANT_STAGES.map((stage, idx) => {
+            const isActive = order.stageLabel === stage;
+            const isCompleted = activeStageIndex > idx;
+            return (
+              <button
+                key={stage}
+                type="button"
+                disabled={stageMutation.isPending}
+                onClick={() => stageMutation.mutate({ ticketId, stageLabel: stage as RestaurantStage })}
+                className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
+                  isActive
+                    ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                    : isCompleted
+                      ? "border-emerald-300/80 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/80"
+                      : "border-transparent bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700 hover:text-slate-900 dark:hover:text-slate-100"
+                }`}
+              >
+                <span
+                  className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    isActive
+                      ? "bg-white/20 text-white"
+                      : isCompleted
+                        ? "bg-emerald-600 text-white"
+                        : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                  }`}
+                >
+                  {isCompleted ? <Check className="h-2.5 w-2.5" /> : idx + 1}
+                </span>
+                <span className="truncate">{stage}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Grid: Resumo do Pedido + Endereço + Código/Link */}
+      {/* Grid Principal (3 colunas bem proporcionadas) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        {/* 1. Pedido e Valores */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
-              <Package className="h-3.5 w-3.5 text-slate-400" />
-              Pedido &amp; Pagamento
-            </p>
-            {order.erpSalePublicId && (
-              <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                ERP &gt; Vendas ✓
-              </span>
+        {/* 1. Pedido e Pagamento */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 flex flex-col justify-between gap-3">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Package className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" />
+                Pedido &amp; Pagamento
+              </p>
+              {order.erpSalePublicId && (
+                <span className="rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                  ERP &gt; Vendas ✓
+                </span>
+              )}
+            </div>
+            {order.items && order.items.length > 0 ? (
+              <ul className="space-y-1.5 text-xs text-slate-800 dark:text-slate-200">
+                {order.items.map((it, idx) => (
+                  <li key={`${it.productPublicId || it.name}-${idx}`} className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium">
+                      <strong className="text-slate-900 dark:text-slate-100">{it.quantity}x</strong> {it.name}
+                    </span>
+                    <span className="shrink-0 font-semibold text-slate-600 dark:text-slate-300">
+                      {formatCurrency(it.subtotal)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                {order.itemsSummary || "Sem itens detalhados."}
+              </p>
             )}
           </div>
-          {order.items && order.items.length > 0 ? (
-            <ul className="space-y-1 text-xs text-slate-800">
-              {order.items.map((it, idx) => (
-                <li key={`${it.productPublicId || it.name}-${idx}`} className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium">
-                    <strong>{it.quantity}x</strong> {it.name}
-                  </span>
-                  <span className="shrink-0 font-semibold text-slate-600">
-                    {formatCurrency(it.subtotal)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-slate-800 whitespace-pre-wrap">
-              {order.itemsSummary || "Sem itens detalhados."}
-            </p>
-          )}
-          <div className="pt-2 border-t border-slate-200/80 grid grid-cols-2 gap-2 text-xs">
+
+          <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-3 gap-2 text-xs">
             <div>
-              <span className="text-slate-500 block">Total do Pedido</span>
-              <strong className="text-slate-900 text-sm">{formatCurrency(order.orderTotal)}</strong>
+              <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Subtotal</span>
+              <strong className="text-slate-800 dark:text-slate-200 font-bold">{formatCurrency(itemsSubtotal)}</strong>
             </div>
             <div>
-              <span className="text-slate-500 block">Taxa da Rota</span>
-              <strong className="text-emerald-700 text-sm">{formatCurrency(order.deliveryFee)}</strong>
+              <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Taxa Rota</span>
+              <strong className="text-emerald-700 dark:text-emerald-400 font-bold">{formatCurrency(order.deliveryFee)}</strong>
             </div>
-            <div className="col-span-2">
-              <span className="text-slate-500 block">Pagamento</span>
-              <strong className="text-slate-800">{order.paymentMethod}</strong>
+            <div className="text-right">
+              <span className="text-slate-500 dark:text-slate-400 block text-[11px]">Total</span>
+              <strong className="text-slate-900 dark:text-slate-100 text-sm font-extrabold">{formatCurrency(order.orderTotal)}</strong>
+            </div>
+            <div className="col-span-3 pt-1 flex items-center justify-between text-[11px] border-t border-slate-200/60 dark:border-slate-800/80">
+              <span className="text-slate-500 dark:text-slate-400">Pagamento</span>
+              <strong className="text-slate-800 dark:text-slate-200">{order.paymentMethod}</strong>
             </div>
           </div>
         </div>
 
-        {/* 2. Endereço com destaque Casa/Apto + Complemento */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+        {/* 2. Endereço de Entrega */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
               <MapPin className="h-3.5 w-3.5 text-rose-500" />
               Endereço de Entrega
             </p>
@@ -420,10 +462,12 @@ export function DeliveryTicketCard({
               {addrBadge.label}
             </span>
           </div>
-          <p className="text-sm font-semibold text-slate-900">{order.deliveryAddress}</p>
+          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-relaxed">
+            {order.deliveryAddress}
+          </p>
           {order.addressComplement && (
-            <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-indigo-900">
-              <span className="font-bold block text-[11px] uppercase text-indigo-700">
+            <div className="rounded-lg border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/40 px-3 py-2 text-xs text-indigo-900 dark:text-indigo-200">
+              <span className="font-bold block text-[11px] uppercase text-indigo-700 dark:text-indigo-300">
                 Complemento / Referência
               </span>
               {order.addressComplement}
@@ -431,44 +475,48 @@ export function DeliveryTicketCard({
           )}
         </div>
 
-        {/* 3. Código 4 Dígitos & Link Temporário */}
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
-          <p className="text-xs font-bold uppercase tracking-wide text-emerald-800 flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+        {/* 3. Código 4D & Rastreio Temporário */}
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/25 p-4 space-y-3">
+          <p className="text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
             Código &amp; Rastreio Temporário
           </p>
-          <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-white px-3 py-2">
-            <span className="text-xs text-slate-500">Código de confirmação</span>
+          <div className="flex items-center justify-between rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-white dark:bg-slate-950 px-3.5 py-2.5">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Código 4D</span>
             <span
               data-testid="delivery-code-value"
-              className="font-mono text-2xl font-extrabold tracking-widest text-emerald-700"
+              className="font-mono text-2xl font-extrabold tracking-widest text-emerald-700 dark:text-emerald-300"
             >
               {order.deliveryCode}
             </span>
           </div>
-          <div className="space-y-1">
-            <span className="text-[11px] font-medium text-slate-600 block">Link temporário do cliente</span>
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 block">
+              Link temporário do cliente
+            </span>
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
                 readOnly
                 value={order.trackingUrl}
-                className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-700"
+                title={order.trackingUrl}
+                className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-slate-700 dark:text-slate-200 truncate"
               />
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 onClick={() => void handleCopyLink(order.trackingUrl)}
-                className="h-8 px-2.5 text-xs cursor-pointer"
+                className="h-8 px-2.5 shrink-0 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                title="Copiar link"
               >
-                {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               </Button>
               <a
                 href={order.trackingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex h-8 items-center justify-center rounded-md border border-slate-200 bg-white px-2.5 text-slate-600 hover:text-slate-900"
+                className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                 title="Abrir link de rastreio"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -478,14 +526,14 @@ export function DeliveryTicketCard({
         </div>
       </div>
 
-      {/* Atribuição de Motoboy e Fila */}
-      <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+      {/* Faixa de Despacho do Motoboy */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-bold uppercase tracking-wide text-slate-700">
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-700 dark:text-slate-300">
             Atribuição de Motoboy &amp; Ordem na Fila
           </p>
           {motoboys.length === 0 && isAdmin && allUsers.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-amber-700">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300">
               <span>Nenhum usuário marcado como motoboy ainda:</span>
               {allUsers.slice(0, 4).map((u) => (
                 <button
@@ -493,7 +541,7 @@ export function DeliveryTicketCard({
                   type="button"
                   disabled={toggleTagMutation.isPending}
                   onClick={() => toggleTagMutation.mutate({ userId: u.userId, enabled: true })}
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-950 cursor-pointer"
                 >
                   <UserPlus className="h-3 w-3" />
                   Marcar {u.name}
@@ -503,13 +551,15 @@ export function DeliveryTicketCard({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-          <div className="sm:col-span-2">
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Motoboy responsável</label>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-12 items-end">
+          <div className="md:col-span-5">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              Motoboy responsável
+            </label>
             <select
               value={selectedMotoboy}
               onChange={(e) => setSelectedMotoboy(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-900"
+              className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs font-medium text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
             >
               <option value="">Sem motoboy atribuído</option>
               {motoboys.map((m) => (
@@ -519,49 +569,51 @@ export function DeliveryTicketCard({
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Ordem na fila</label>
+          <div className="md:col-span-2">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              Ordem na fila
+            </label>
             <input
               type="number"
               min="1"
               value={routeSequence}
               onChange={(e) => setRouteSequence(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+              className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
             />
           </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Taxa da rota (R$)</label>
+          <div className="md:col-span-2">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+              Taxa da rota (R$)
+            </label>
             <input
               type="number"
               min="0"
               step="0.01"
               value={deliveryFeeInput}
               onChange={(e) => setDeliveryFeeInput(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
+              className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
             />
           </div>
-        </div>
-
-        <div className="flex justify-end">
-          <Button
-            type="button"
-            size="sm"
-            disabled={assignMutation.isPending}
-            onClick={() =>
-              assignMutation.mutate({
-                ticketId,
-                motoboyUserId: selectedMotoboy || null,
-                routeSequence: Math.max(1, Number(routeSequence || 1)),
-                deliveryFee: Math.max(0, Number(deliveryFeeInput || 0)),
-              })
-            }
-            className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
-          >
-            {assignMutation.isPending ? "Salvando..." : "Salvar Atribuição de Motoboy"}
-          </Button>
+          <div className="md:col-span-3">
+            <Button
+              type="button"
+              size="sm"
+              disabled={assignMutation.isPending}
+              onClick={() =>
+                assignMutation.mutate({
+                  ticketId,
+                  motoboyUserId: selectedMotoboy || null,
+                  routeSequence: Math.max(1, Number(routeSequence || 1)),
+                  deliveryFee: Math.max(0, Number(deliveryFeeInput || 0)),
+                })
+              }
+              className="w-full h-9 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              {assignMutation.isPending ? "Salvando..." : "Salvar Atribuição de Motoboy"}
+            </Button>
+          </div>
         </div>
       </div>
     </section>
   );
 }
-

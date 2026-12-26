@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { describeOrderState, LIVE_REFRESH_SECONDS } from "@/lib/tracking-orders";
+import { buildRestaurantOrderTitle } from "@/components/DeliveryMenuItemsPicker";
 import { getShellWorkspaceLayout } from "./Home";
 
 describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita + GPS em tempo real)", () => {
@@ -58,5 +59,61 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(acceptBlock).toContain("navigator.geolocation.getCurrentPosition(");
     expect(acceptBlock).toContain("sendGpsReadingRef.current(pos, order.id)");
     expect(acceptBlock).toContain("acceptOrderMutation.mutate({ ticketId: order.ticketId })");
+  });
+
+  it("gera título interno automático para pedidos do Restaurante e renderiza modal Novo Pedido horizontal sem campo Título e com modo escuro", () => {
+    expect(
+      buildRestaurantOrderTitle("João Silva", [
+        { productPublicId: "p1", name: "X-Burger", quantity: 2, unitPrice: 30 },
+        { productPublicId: "p2", name: "Coca-Cola", quantity: 1, unitPrice: 8 },
+      ])
+    ).toBe("Pedido — João Silva (2x X-Burger, 1x Coca-Cola)");
+    expect(buildRestaurantOrderTitle("Maria", [])).toBe("Pedido — Maria");
+    expect(buildRestaurantOrderTitle("", [])).toBe("Novo Pedido");
+
+    const homeSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    expect(homeSource).toContain("buildRestaurantOrderTitle(selectedCrmCustomer?.name || customerSearch, newDeliveryItems)");
+
+    const modalStart = homeSource.indexOf('data-testid={isRestaurantNiche ? "restaurant-new-order-modal"');
+    expect(modalStart).toBeGreaterThan(-1);
+    const branchSplit = homeSource.indexOf("            ) : (\r\n              <div className=\"space-y-4\">", modalStart);
+    const branchSplitLf = homeSource.indexOf("            ) : (\n              <div className=\"space-y-4\">", modalStart);
+    const splitIdx = branchSplit > -1 ? branchSplit : branchSplitLf;
+    expect(splitIdx).toBeGreaterThan(modalStart);
+
+    const restaurantBranch = homeSource.slice(modalStart, splitIdx);
+    // Horizontal 2 colunas + modo escuro + sem campo Título
+    expect(restaurantBranch).toContain("sm:max-w-4xl lg:max-w-5xl");
+    expect(restaurantBranch).toContain("dark:bg-slate-900");
+    expect(restaurantBranch).toContain("dark:bg-slate-950");
+    expect(restaurantBranch).toContain("lg:grid-cols-12");
+    expect(restaurantBranch).toContain("lg:col-span-5");
+    expect(restaurantBranch).toContain("lg:col-span-7");
+    expect(restaurantBranch).not.toContain(">Título<");
+    expect(restaurantBranch).not.toContain("newChamadoForm.title");
+  });
+
+  it("redesenha DeliveryTicketCard e DeliveryMenuItemsPicker com suporte completo ao modo escuro e stepper de etapas", () => {
+    const cardSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/DeliveryTicketCard.tsx"),
+      "utf8"
+    );
+    expect(cardSource).toContain('data-testid="delivery-stage-stepper"');
+    expect(cardSource).toContain("dark:bg-slate-900");
+    expect(cardSource).toContain("dark:bg-slate-950");
+    expect(cardSource).toContain("dark:border-slate-800");
+    expect(cardSource).toContain("dark:text-slate-100");
+    expect(cardSource).toContain("assignMutation.mutate(");
+
+    const pickerSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/DeliveryMenuItemsPicker.tsx"),
+      "utf8"
+    );
+    expect(pickerSource).toContain("dark:bg-slate-950");
+    expect(pickerSource).toContain("dark:border-slate-800");
+    expect(pickerSource).toContain("dark:text-slate-100");
   });
 });
