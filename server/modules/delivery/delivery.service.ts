@@ -3159,6 +3159,131 @@ export async function cancelDeliveryOrder(
   return updated;
 }
 
+export interface CustomerDeliveryOrdersSummary {
+  totalOrders: number;
+  canceledOrders: number;
+  totalSpent: number;
+  averageTicket: number;
+  lastOrderAt: string | null;
+  topItems: Array<{ name: string; count: number }>;
+}
+
+/**
+ * Consulta o histórico "Pedidos feitos" de um cliente do CRM no nicho Restaurante,
+ * estritamente isolado por `client_id`. Reconcilia pedidos vinculados via `customerId`
+ * do ticket ou telefone normalizado do cliente, já devolvendo o resumo pronto para
+ * segmentação futura em Campanhas (total, acumulado, ticket médio, último pedido e itens mais pedidos).
+ */
+export async function getCustomerDeliveryOrdersHistory(
+  input: {
+    clientId: string;
+    crmClientId: string;
+  },
+  pool: NicheQueryExecutor = getPool()
+): Promise<{
+  orders: DeliveryOrderRecord[];
+  summary: CustomerDeliveryOrdersSummary;
+}> {
+  await assertTenantNiche(input.clientId, ["restaurante"], pool);
+  await ensureDeliveryOrdersTable(pool);
+
+  const [clientRows] = (await pool.execute(
+    `SELECT crm_client_id, phone, whatsapp
+     FROM megadesk_crm_clients
+     WHERE client_id = ? AND crm_client_id = ?
+     LIMIT 1`,
+    [input.clientId, input.crmClientId]
+  )) as any[];
+
+  const clientRow = clientRows?.[0];
+  if (!clientRow) {
+    return {
+      orders: [],
+      summary: {
+        totalOrders: 0,
+        canceledOrders: 0,
+        totalSpent: 0,
+        averageTicket: 0,
+        lastOrderAt: null,
+        topItems: [],
+      },
+    };
+  }
+
+  const phoneTails = Array.from(
+    new Set(
+      [clientRow.phone, clientRow.whatsapp]
+        .map((raw) => String(raw ?? "").replace(/\D/g, ""))
+        .filter((d) => d.length >= 8)
+        .map((d) => d.slice(-8))
+    )
+  );
+
+  const [orderRows] = (await pool.execute(
+    `SELECT d.*, c.chamadoNumber AS ticket_number, c.customerId AS ticket_customer_id
+     FROM megadesk_delivery_orders d
+     LEFT JOIN megadesk_domain_chamados c
+       ON c.chamadoId = d.ticket_id AND c.clientId = d.client_id
+     WHERE d.client_id = ?
+     ORDER BY d.created_at DESC`,
+    [input.clientId]
+  )) as any[];
+
+  const matchedRows = (orderRows || []).filter((r: any) => {
+    if (r.ticket_customer_id && String(r.ticket_customer_id) === input.crmClientId) {
+      return true;
+    }
+    if (phoneTails.length > 0) {
+      const orderDigits = String(r.customer_phone ?? "").replace(/\D/g, "");
+      if (orderDigits.length >= 8 && phoneTails.some((tail) => orderDigits.endsWith(tail))) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  const orders: DeliveryOrderRecord[] = matchedRows.map(mapRowToDeliveryOrder);
+  const validOrders = orders.filter((o) => o.deliveryStatus !== "canceled");
+  const canceledOrders = orders.length - validOrders.length;
+  const totalSpent = Number(
+    validOrders.reduce((acc, o) => acc + Number(o.orderTotal || 0), 0).toFixed(2)
+  );
+  const averageTicket =
+    validOrders.length > 0 ? Number((totalSpent / validOrders.length).toFixed(2)) : 0;
+  const lastOrderAt = validOrders[0]?.createdAt ?? null;
+
+  const itemCounts = new Map<string, { name: string; count: number }>();
+  for (const o of validOrders) {
+    for (const item of o.items) {
+      const cleanName = String(item.name || "").trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      const prev = itemCounts.get(key);
+      const qty = Math.max(1, Number(item.quantity || 1));
+      if (prev) {
+        prev.count += qty;
+      } else {
+        itemCounts.set(key, { name: cleanName, count: qty });
+      }
+    }
+  }
+  const topItems = [...itemCounts.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, 5);
+
+  return {
+    orders,
+    summary: {
+      totalOrders: validOrders.length,
+      canceledOrders,
+      totalSpent,
+      averageTicket,
+      lastOrderAt,
+      topItems,
+    },
+  };
+}
+
 /**
  * Busca ou cria cliente no CRM (`megadesk_crm_clients`) a partir de telefone, e-mail ou CPF/CNPJ,
  * reaproveitando nome e endereço salvos na conta quando não informados no pedido.

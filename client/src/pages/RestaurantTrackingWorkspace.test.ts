@@ -120,4 +120,18 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(pickerSource).toContain("dark:border-slate-800");
     expect(pickerSource).toContain("dark:text-slate-100");
   });
+
+  it("expõe a aba Pedidos feitos na ficha do cliente exclusivamente para o nicho Restaurante com modo escuro e resumo p/ Campanhas", () => {
+    const clientesSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/ClientesPage.tsx"),
+      "utf8"
+    );
+    expect(clientesSource).toContain('{ id: "pedidos", label: "Pedidos feitos"');
+    expect(clientesSource).toContain('(isRestaurantNiche || tab.id !== "pedidos")');
+    expect(clientesSource).toContain('data-testid="client-restaurant-orders-tab"');
+    expect(clientesSource).toContain('data-testid="client-restaurant-orders-summary"');
+    expect(clientesSource).toContain("trpc.delivery.customerOrders.useQuery");
+    expect(clientesSource).toContain("Itens preferidos (base p/ campanhas)");
+    expect(clientesSource).toContain("dark:bg-slate-900");
+  });
 });

@@ -6,7 +6,7 @@ import type { CustomerType, CrmWhatsAppIntent } from "../../../shared/crm";
 import { customerTypeToCsv } from "../../../shared/crm";
 import { isValidCpf, isValidCnpj, suggestCustomerType } from "../../../shared/br-documents";
 import { normalizeContactPhone, sameContactPhone } from "../../../shared/contact-phone";
-import { Building2, Phone, Mail, MapPin, Search, Plus, User, Tag, FileText, MessageCircle, Ticket, DollarSign, Package, Paperclip, Clock, Edit3, X, ChevronLeft, ChevronRight, MoreHorizontal, Archive, RotateCcw, Trash2, Briefcase, Hash, Globe, Instagram, Facebook, Smartphone, CheckCircle, XCircle, AlertCircle, MinusCircle, TrendingDown, UploadCloud, Download, RefreshCw, AlertTriangle, CheckCircle2, MessageSquare, PlusCircle, ShoppingCart } from "lucide-react";
+import { Building2, Phone, Mail, MapPin, Search, Plus, User, Tag, FileText, MessageCircle, Ticket, DollarSign, Package, Paperclip, Clock, Edit3, X, ChevronLeft, ChevronRight, MoreHorizontal, Archive, RotateCcw, Trash2, Briefcase, Hash, Globe, Instagram, Facebook, Smartphone, CheckCircle, XCircle, AlertCircle, MinusCircle, TrendingDown, UploadCloud, Download, RefreshCw, AlertTriangle, CheckCircle2, MessageSquare, PlusCircle, ShoppingCart, ShoppingBag } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -90,7 +90,7 @@ export type CrmClient = {
   lifecycleVersion: number;
 };
 
-type ClientTab = "geral" | "chamados" | "conversas" | "timeline" | "financeiro" | "vendas" | "rastreamento" | "arquivos";
+type ClientTab = "geral" | "pedidos" | "chamados" | "conversas" | "timeline" | "financeiro" | "vendas" | "rastreamento" | "arquivos";
 export type AdditionalContact = {
   name?: string;
   role?: string;
@@ -1053,7 +1053,178 @@ function ClientSalesTab({ client, onSaleNavigate }: { client: CrmClient; onSaleN
   );
 }
 
-function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavigate, canAccessSales, whatsappConnected, canStartConversation, canPermanentlyDelete, onLifecycleChanged, onDeleted }: { client: CrmClient; onEdit: () => void; onClose: () => void; onSendMessage?: (intent: CrmWhatsAppIntent) => void; onSaleNavigate?: (salePublicId: string) => void; canAccessSales: boolean; whatsappConnected: boolean; canStartConversation: boolean; canPermanentlyDelete: boolean; onLifecycleChanged: () => Promise<void>; onDeleted: () => Promise<void> }) {
+const restaurantOrderStageStyles: Record<string, string> = {
+  "Novo Pedido": "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70",
+  "Em Preparo": "bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800/70",
+  "Pronto p/ Motoboy": "bg-indigo-100 text-indigo-800 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70",
+  "Em Rota com Motoboy": "bg-sky-100 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70",
+  "Entregue": "bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70",
+  "Cancelado": "bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/70",
+};
+
+function ClientRestaurantOrdersTab({ client }: { client: CrmClient }) {
+  const ordersQuery = trpc.delivery.customerOrders.useQuery(
+    { crmClientId: client.crmClientId },
+    { refetchOnWindowFocus: false }
+  );
+  const formatBRL = (value: number) =>
+    new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value || 0));
+
+  const orders = ordersQuery.data?.orders ?? [];
+  const summary = ordersQuery.data?.summary ?? {
+    totalOrders: 0,
+    canceledOrders: 0,
+    totalSpent: 0,
+    averageTicket: 0,
+    lastOrderAt: null,
+    topItems: [],
+  };
+
+  return (
+    <div data-testid="client-restaurant-orders-tab" className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">Pedidos feitos</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Histórico de pedidos de delivery deste cliente — base pronta para segmentação de campanhas.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void ordersQuery.refetch()}
+          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", ordersQuery.isFetching && "animate-spin")} />
+          Atualizar
+        </button>
+      </div>
+
+      {/* Resumo rápido (Total de pedidos, Valor acumulado e Ticket médio / Último pedido) */}
+      <div data-testid="client-restaurant-orders-summary" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 p-3.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Total de pedidos
+          </span>
+          <p className="mt-1 text-xl font-black text-slate-900 dark:text-slate-100">
+            {summary.totalOrders}
+            {summary.canceledOrders > 0 && (
+              <span className="ml-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                ({summary.canceledOrders} canc.)
+              </span>
+            )}
+          </p>
+        </div>
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 p-3.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+            Valor acumulado
+          </span>
+          <p className="mt-1 text-xl font-black text-emerald-700 dark:text-emerald-300">
+            {formatBRL(summary.totalSpent)}
+          </p>
+        </div>
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 p-3.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Ticket médio
+          </span>
+          <p className="mt-1 text-xl font-black text-slate-900 dark:text-slate-100">
+            {formatBRL(summary.averageTicket)}
+          </p>
+          {summary.lastOrderAt && (
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Último: {formatDateTime(summary.lastOrderAt)}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Itens mais pedidos pelo cliente (base de preferência para Campanhas) */}
+      {summary.topItems.length > 0 && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-3 space-y-2">
+          <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            Itens preferidos (base p/ campanhas)
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {summary.topItems.map((it) => (
+              <span
+                key={it.name}
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+              >
+                {it.name}
+                <span className="text-[10px] opacity-80">({it.count}x)</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {ordersQuery.isLoading ? (
+        <div className="flex h-36 items-center justify-center">
+          <RefreshCw className="h-5 w-5 animate-spin text-emerald-500" />
+        </div>
+      ) : ordersQuery.isError ? (
+        <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-800 dark:text-amber-200">
+          Não foi possível carregar os pedidos deste cliente.
+        </div>
+      ) : orders.length === 0 ? (
+        <div className="flex min-h-40 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-900/40 px-5 text-center">
+          <ShoppingBag className="mb-2.5 h-9 w-9 text-slate-300 dark:text-slate-600" />
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">Nenhum pedido registrado ainda</p>
+          <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
+            Os pedidos feitos por este cliente (manual, WhatsApp ou site) aparecerão automaticamente aqui.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {orders.map((order) => {
+            const stageClass =
+              restaurantOrderStageStyles[order.stageLabel] ??
+              "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700";
+            return (
+              <div
+                key={order.id}
+                data-testid={`client-order-row-${order.id}`}
+                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2 hover:border-emerald-300 dark:hover:border-emerald-800/70 transition-colors"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-extrabold text-slate-900 dark:text-slate-100">
+                      {order.ticketNumber ? `#${String(order.ticketNumber).padStart(4, "0")}` : order.ticketId}
+                    </span>
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {formatDateTime(order.createdAt)}
+                    </span>
+                    <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-bold", stageClass)}>
+                      {order.stageLabel}
+                    </span>
+                    {order.erpSalePublicId && (
+                      <span className="rounded-full border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                        ERP &gt; Vendas ✓
+                      </span>
+                    )}
+                  </div>
+                  <strong className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                    {formatBRL(order.orderTotal)}
+                  </strong>
+                </div>
+
+                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {order.itemsSummary || "Pedido sem resumo de itens."}
+                </p>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  <span>Pagamento: <strong className="text-slate-700 dark:text-slate-200">{order.paymentMethod}</strong></span>
+                  <span className="uppercase font-semibold">Origem: {order.orderSource}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavigate, canAccessSales, whatsappConnected, canStartConversation, canPermanentlyDelete, isRestaurantNiche = false, onLifecycleChanged, onDeleted }: { client: CrmClient; onEdit: () => void; onClose: () => void; onSendMessage?: (intent: CrmWhatsAppIntent) => void; onSaleNavigate?: (salePublicId: string) => void; canAccessSales: boolean; whatsappConnected: boolean; canStartConversation: boolean; canPermanentlyDelete: boolean; isRestaurantNiche?: boolean; onLifecycleChanged: () => Promise<void>; onDeleted: () => Promise<void> }) {
   const [activeTab, setActiveTab] = useState<ClientTab>("geral");
   const [newTimelineNote, setNewTimelineNote] = useState("");
   const [riskAction, setRiskAction] = useState<"deactivate" | "reactivate" | "archive" | "restore" | "delete" | null>(null);
@@ -1061,7 +1232,8 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
   const [riskError, setRiskError] = useState<string | null>(null);
   useEffect(() => {
     if (!canAccessSales && activeTab === "vendas") setActiveTab("geral");
-  }, [activeTab, canAccessSales]);
+    if (!isRestaurantNiche && activeTab === "pedidos") setActiveTab("geral");
+  }, [activeTab, canAccessSales, isRestaurantNiche]);
   const lifecycleMutation = trpc.crm.changeLifecycle.useMutation();
   const deleteMutation = trpc.crm.deletePermanently.useMutation();
   const riskPending = lifecycleMutation.isPending || deleteMutation.isPending;
@@ -1109,6 +1281,7 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
 
   const allTabs: { id: ClientTab; label: string; icon: React.ReactNode }[] = [
     { id: "geral", label: "Geral", icon: <User className="w-4 h-4" /> },
+    { id: "pedidos", label: "Pedidos feitos", icon: <ShoppingBag className="w-4 h-4" /> },
     { id: "chamados", label: "Chamados", icon: <Ticket className="w-4 h-4" /> },
     {
       id: "conversas",
@@ -1137,7 +1310,9 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
       icon: <Paperclip className="w-4 h-4" />,
     },
   ];
-  const tabs = allTabs.filter(tab => canAccessSales || tab.id !== "vendas");
+  const tabs = allTabs.filter(
+    tab => (canAccessSales || tab.id !== "vendas") && (isRestaurantNiche || tab.id !== "pedidos")
+  );
 
   // Queries das abas
   const chamadosQuery = trpc.crm.getChamados.useQuery({ crmClientId: client.crmClientId }, { enabled: activeTab === "chamados", refetchOnWindowFocus: false });
@@ -1393,6 +1568,10 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
       <div className="flex-1 overflow-y-auto p-4 sm:p-5">
         {activeTab === "geral" && <ClientOverview client={client} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} onSendMessage={onSendMessage} />}
 
+        {activeTab === "pedidos" && isRestaurantNiche && (
+          <ClientRestaurantOrdersTab client={client} />
+        )}
+
         {activeTab === "chamados" && (
           <div className="space-y-3">
             {chamadosQuery.isLoading ? (
@@ -1612,6 +1791,7 @@ export function ClientesPage({
   canStartConversation = false,
   canPermanentlyDelete = false,
   canAccessSales = false,
+  isRestaurantNiche = false,
   onSaleNavigate,
 }: {
   initialSelectedId?: string;
@@ -1620,6 +1800,7 @@ export function ClientesPage({
   canStartConversation?: boolean;
   canPermanentlyDelete?: boolean;
   canAccessSales?: boolean;
+  isRestaurantNiche?: boolean;
   onSaleNavigate?: (salePublicId: string) => void;
 } = {}) {
   const handleSendMessage = useCallback(
@@ -2124,6 +2305,7 @@ export function ClientesPage({
             whatsappConnected={whatsappConnected}
             canStartConversation={canStartConversation}
             canPermanentlyDelete={canPermanentlyDelete}
+            isRestaurantNiche={isRestaurantNiche}
             onLifecycleChanged={async () => {
               await Promise.all([
                 utils.crm.list.invalidate(),

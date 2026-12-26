@@ -13,6 +13,7 @@ import {
   createDeliveryOrderForTicket,
   createRestaurantOrderWithTicket,
   ensureRestaurantTicketStatuses,
+  getCustomerDeliveryOrdersHistory,
   getDeliveryLiveOverview,
   getDeliveryOrderByTicket,
   getDeliveryPayoutReport,
@@ -413,6 +414,15 @@ export const deliveryRouter = router({
   liveOverview: megadeskProcedure.query(async ({ ctx }) => {
     return getDeliveryLiveOverview(ctx.tenantId);
   }),
+
+  customerOrders: megadeskProcedure
+    .input(z.object({ crmClientId: z.string().min(1) }))
+    .query(async ({ input, ctx }) => {
+      return getCustomerDeliveryOrdersHistory({
+        clientId: ctx.tenantId,
+        crmClientId: input.crmClientId,
+      });
+    }),
 
   payoutReport: megadeskProcedure
     .input(

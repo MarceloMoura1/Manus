@@ -81,6 +81,7 @@ export function CRMWorkspace({
   canStartConversation,
   canPermanentlyDeleteClients,
   enabledModules,
+  isRestaurantNiche = false,
 }: {
   section: CrmSection;
   onNavigate: (section: CrmSection) => void;
@@ -94,6 +95,7 @@ export function CRMWorkspace({
   canStartConversation: boolean;
   canPermanentlyDeleteClients: boolean;
   enabledModules?: string[];
+  isRestaurantNiche?: boolean;
 }) {
   const isEnabled = (key: TenantModuleKey) => isModuleEnabled(enabledModules, key);
   const denied = (
@@ -152,6 +154,7 @@ export function CRMWorkspace({
           whatsappConnected={whatsappConnected}
           canStartConversation={canStartConversation}
           canPermanentlyDelete={canPermanentlyDeleteClients}
+          isRestaurantNiche={isRestaurantNiche}
         />
       ) : (
         denied

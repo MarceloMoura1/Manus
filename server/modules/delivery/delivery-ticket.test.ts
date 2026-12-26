@@ -12,6 +12,7 @@ import {
   confirmRestaurantOrderToKitchen,
   createRestaurantOrderWithTicket,
   ensureRestaurantTicketStatuses,
+  getCustomerDeliveryOrdersHistory,
   getDeliveryLiveOverview,
   getDeliveryOrderByTicket,
   getDeliveryPayoutReport,
@@ -624,6 +625,21 @@ function createFakeDeliveryPool(
           }
         }
         return [{ affectedRows: existing ? 1 : 0 }, []];
+      }
+
+      if (q.startsWith("SELECT crm_client_id, phone, whatsapp FROM megadesk_crm_clients WHERE client_id = ? AND crm_client_id = ?")) {
+        const match = crmClients.find(
+          (c) => c.client_id === String(params[0]) && c.crm_client_id === String(params[1])
+        );
+        return [match ? [match] : [], []];
+      }
+
+      if (q.includes("c.customerId AS ticket_customer_id FROM megadesk_delivery_orders")) {
+        const cid = String(params[0]);
+        const rows = [...orders.values()]
+          .filter((r) => r.client_id === cid)
+          .sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+        return [rows, []];
       }
 
       if (q.startsWith("SELECT * FROM megadesk_delivery_orders WHERE id = ?")) {
@@ -2284,5 +2300,156 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     expect(canceledAgain.deliveryStatus).toBe("canceled");
     expect(pool.erpSales).toHaveLength(1);
     expect(pool.erpSales[0].status).toBe("cancelled");
+  });
+
+  it("retorna histórico 'Pedidos feitos' do cliente isolado por client_id com resumo acumulado e itens preferidos para Campanhas", async () => {
+    const pool = createFakeDeliveryPool(
+      [
+        { client_id: "tenant-rest-a", niche_profile: "restaurante", enabled_modules: null },
+        { client_id: "tenant-rest-b", niche_profile: "restaurante", enabled_modules: null },
+      ],
+      [],
+      {
+        crmClients: [
+          {
+            crm_client_id: "crm-a-1",
+            client_id: "tenant-rest-a",
+            company_name: "Beatriz Souza",
+            responsible_name: "Beatriz Souza",
+            cpf_cnpj: null,
+            phone: "5541997776655",
+            whatsapp: "5541997776655",
+            email: "bia@test.com",
+            address: "Rua A, 100",
+            city: "Curitiba",
+            state: "PR",
+            cep: "80000-000",
+            lifecycle_state: "active",
+          },
+          {
+            crm_client_id: "crm-b-1",
+            client_id: "tenant-rest-b",
+            company_name: "Beatriz Outro Tenant",
+            responsible_name: "Beatriz Outro Tenant",
+            cpf_cnpj: null,
+            phone: "5541997776655",
+            whatsapp: "5541997776655",
+            email: "bia-b@test.com",
+            address: "Rua B, 200",
+            city: "Curitiba",
+            state: "PR",
+            cep: "80000-000",
+            lifecycle_state: "active",
+          },
+        ],
+      }
+    );
+
+    let seq = 0;
+    const createTicketMock = vi.fn().mockImplementation(async () => ({ id: `t-hist-${++seq}`, number: 1000 + seq }));
+
+    // 2 pedidos válidos + 1 cancelado no tenant-rest-a
+    await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-rest-a",
+        customerId: "crm-a-1",
+        customerName: "Beatriz Souza",
+        customerPhone: "5541997776655",
+        actor: { userId: "op-1", userName: "Caixa" },
+        orderSource: "manual",
+        items: [
+          { name: "Pizza Calabresa", quantity: 2, unitPrice: 45 },
+          { name: "Guaraná 2L", quantity: 1, unitPrice: 12 },
+        ],
+        deliveryFee: 8,
+        paymentMethod: "Pix",
+        deliveryAddress: "Rua A, 100",
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+
+    await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-rest-a",
+        customerId: "crm-a-1",
+        customerName: "Beatriz Souza",
+        customerPhone: "5541997776655",
+        actor: { userId: "op-1", userName: "Caixa" },
+        orderSource: "whatsapp",
+        items: [{ name: "Pizza Calabresa", quantity: 1, unitPrice: 45 }],
+        deliveryFee: 5,
+        paymentMethod: "Cartão",
+        deliveryAddress: "Rua A, 100",
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+
+    const canceledOrder = await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-rest-a",
+        customerId: "crm-a-1",
+        customerName: "Beatriz Souza",
+        customerPhone: "5541997776655",
+        actor: { userId: "op-1", userName: "Caixa" },
+        orderSource: "site",
+        items: [{ name: "Esfiha", quantity: 5, unitPrice: 8 }],
+        deliveryFee: 5,
+        paymentMethod: "Pix",
+        deliveryAddress: "Rua A, 100",
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+    await cancelDeliveryOrder(
+      { clientId: "tenant-rest-a", ticketId: canceledOrder.ticket.id, reason: "Cancelado" },
+      pool
+    );
+
+    // Pedido no tenant-rest-b com o MESMO telefone não pode vazar para tenant-rest-a
+    await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-rest-b",
+        customerId: "crm-b-1",
+        customerName: "Beatriz Outro Tenant",
+        customerPhone: "5541997776655",
+        actor: { userId: "op-b", userName: "Caixa B" },
+        orderSource: "manual",
+        items: [{ name: "Hambúrguer B", quantity: 1, unitPrice: 30 }],
+        deliveryFee: 5,
+        paymentMethod: "Pix",
+        deliveryAddress: "Rua B, 200",
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+
+    const histA = await getCustomerDeliveryOrdersHistory(
+      { clientId: "tenant-rest-a", crmClientId: "crm-a-1" },
+      pool
+    );
+    expect(histA.orders).toHaveLength(3);
+    expect(histA.summary.totalOrders).toBe(2);
+    expect(histA.summary.canceledOrders).toBe(1);
+    // Pedido 1: 2*45 + 12 + 8 = 110; Pedido 2: 45 + 5 = 50 -> Total = 160; Ticket médio = 80
+    expect(histA.summary.totalSpent).toBe(160);
+    expect(histA.summary.averageTicket).toBe(80);
+    expect(histA.summary.lastOrderAt).toBeTruthy();
+    expect(histA.summary.topItems[0]).toEqual({ name: "Pizza Calabresa", count: 3 });
+    expect(histA.orders.every((o) => o.clientId === "tenant-rest-a")).toBe(true);
+
+    // Tenant B vê apenas o seu próprio pedido
+    const histB = await getCustomerDeliveryOrdersHistory(
+      { clientId: "tenant-rest-b", crmClientId: "crm-b-1" },
+      pool
+    );
+    expect(histB.orders).toHaveLength(1);
+    expect(histB.summary.totalOrders).toBe(1);
+    expect(histB.summary.totalSpent).toBe(35);
+
+    // Cross-tenant lookup retorna vazio
+    const crossTenant = await getCustomerDeliveryOrdersHistory(
+      { clientId: "tenant-rest-a", crmClientId: "crm-b-1" },
+      pool
+    );
+    expect(crossTenant.orders).toHaveLength(0);
+    expect(crossTenant.summary.totalOrders).toBe(0);
   });
 });
