@@ -39,19 +39,41 @@ import {
 } from "./db-chamados";
 import { getCrmClientById, listCrmClients } from "./db-crm";
 import { getPool } from "./db";
-import { createDeliveryOrderForTicket } from "./modules/delivery/delivery.service";
+import {
+  createDeliveryOrderForTicket,
+  syncDeliveryOrderOnTicketClose,
+} from "./modules/delivery/delivery.service";
+
+type DeliveryStageInfo = {
+  stageLabel: string;
+  deliveryStatus: string;
+  itemsSummary: string;
+};
+
+function resolveEffectiveDeliveryFields(
+  ticketStatus: string | null | undefined,
+  dlv: DeliveryStageInfo | undefined,
+): { deliveryStageLabel?: string; deliveryStatus?: string; deliveryItemsSummary?: string } {
+  if (!dlv) return {};
+  const isClosedNotCanceled = ticketStatus === "closed" && dlv.deliveryStatus !== "canceled";
+  return {
+    deliveryStageLabel: isClosedNotCanceled ? "Entregue" : dlv.stageLabel,
+    deliveryStatus: isClosedNotCanceled ? "delivered" : dlv.deliveryStatus,
+    ...(dlv.itemsSummary ? { deliveryItemsSummary: dlv.itemsSummary } : {}),
+  };
+}
 
 async function loadDeliveryStageMap(
   clientId: string,
   ticketIds: string[]
-): Promise<Map<string, { stageLabel: string; deliveryStatus: string }>> {
-  const map = new Map<string, { stageLabel: string; deliveryStatus: string }>();
+): Promise<Map<string, DeliveryStageInfo>> {
+  const map = new Map<string, DeliveryStageInfo>();
   if (!ticketIds.length) return map;
   try {
     const pool = getPool();
     const placeholders = ticketIds.map(() => "?").join(", ");
     const [rows] = (await pool.execute(
-      `SELECT ticket_id, stage_label, delivery_status
+      `SELECT ticket_id, stage_label, delivery_status, items_summary
        FROM megadesk_delivery_orders
        WHERE client_id = ? AND ticket_id IN (${placeholders})`,
       [clientId, ...ticketIds]
@@ -60,6 +82,7 @@ async function loadDeliveryStageMap(
       map.set(String(r.ticket_id), {
         stageLabel: String(r.stage_label || ""),
         deliveryStatus: String(r.delivery_status || ""),
+        itemsSummary: String(r.items_summary || "").trim(),
       });
     }
   } catch {
@@ -251,7 +274,7 @@ export const chamadosRouter = router({
         let enriched = rawChamados.map((c: any) => {
           const dlv = stageMap.get(String(c.id));
           return dlv
-            ? { ...c, deliveryStageLabel: dlv.stageLabel, deliveryStatus: dlv.deliveryStatus }
+            ? { ...c, ...resolveEffectiveDeliveryFields(c.status, dlv) }
             : c;
         });
 
@@ -332,7 +355,7 @@ export const chamadosRouter = router({
         return {
           chamado: {
             ...chamado,
-            ...(dlv ? { deliveryStageLabel: dlv.stageLabel, deliveryStatus: dlv.deliveryStatus } : {}),
+            ...resolveEffectiveDeliveryFields(chamado.status, dlv),
             customer: resolveTicketDetailCustomer(chamado, canonicalCustomer),
           },
         };
@@ -584,6 +607,10 @@ export const chamadosRouter = router({
           },
         });
         
+        if (updates.status === "closed") {
+          await syncDeliveryOrderOnTicketClose(clientId, chamadoId);
+        }
+
         const chamado = await getChamadoWithActivities(chamadoId, clientId);
         
         if (!chamado) {
@@ -596,12 +623,15 @@ export const chamadosRouter = router({
         const canonicalCustomer = customer ?? (chamado.customerId
           ? await getCrmClientById(chamado.customerId, clientId)
           : null);
+        const stageMap = await loadDeliveryStageMap(clientId, [String(chamado.id)]);
+        const dlv = stageMap.get(String(chamado.id));
 
         console.log('[SUCCESS] Chamado updated:', chamadoId);
         
         return { 
           chamado: {
             ...chamado,
+            ...resolveEffectiveDeliveryFields(chamado.status, dlv),
             customer: resolveTicketDetailCustomer(chamado, canonicalCustomer),
           },
           message: "Chamado atualizado com sucesso",
@@ -951,14 +981,17 @@ export const chamadosRouter = router({
               ? [clientId, input.ticketMode]
               : [clientId];
           const [stageRows] = (await pool.execute(
-            `SELECT COALESCE(d.stage_label,
-                      CASE c.status
-                        WHEN 'open' THEN 'Novo Pedido'
-                        WHEN 'in_progress' THEN 'Em Preparo'
-                        WHEN 'waiting' THEN 'Pronto p/ Motoboy'
-                        WHEN 'closed' THEN 'Entregue'
-                        ELSE c.status
-                      END) AS stage_name,
+            `SELECT CASE
+                      WHEN c.status = 'closed' AND COALESCE(d.delivery_status, '') <> 'canceled' THEN 'Entregue'
+                      ELSE COALESCE(d.stage_label,
+                        CASE c.status
+                          WHEN 'open' THEN 'Novo Pedido'
+                          WHEN 'in_progress' THEN 'Em Preparo'
+                          WHEN 'waiting' THEN 'Pronto p/ Motoboy'
+                          WHEN 'closed' THEN 'Entregue'
+                          ELSE c.status
+                        END)
+                    END AS stage_name,
                     COUNT(*) AS total
              FROM megadesk_domain_chamados c
              LEFT JOIN megadesk_delivery_orders d

@@ -23,6 +23,7 @@ import {
   resetDeliveryTableEnsuredState,
   RESTAURANT_TICKET_STATUSES,
   startDeliveryRoute,
+  syncDeliveryOrderOnTicketClose,
   updateDeliveryStage,
   updateMotoboyLocation,
 } from "./delivery.service";
@@ -2451,5 +2452,64 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     );
     expect(crossTenant.orders).toHaveLength(0);
     expect(crossTenant.summary.totalOrders).toBe(0);
+  });
+
+  it("sincroniza megadesk_delivery_orders ao encerrar chamado/ticket respeitando client_id e preservando pedidos cancelados", async () => {
+    const rows = [
+      {
+        client_id: "tenant-a",
+        ticket_id: "ticket-in-route",
+        stage_label: "Em Rota com Motoboy",
+        delivery_status: "in_route",
+        delivered_at: null as Date | null,
+      },
+      {
+        client_id: "tenant-a",
+        ticket_id: "ticket-canceled",
+        stage_label: "Cancelado",
+        delivery_status: "canceled",
+        delivered_at: null as Date | null,
+      },
+      {
+        client_id: "tenant-b",
+        ticket_id: "ticket-in-route",
+        stage_label: "Em Preparo",
+        delivery_status: "pending",
+        delivered_at: null as Date | null,
+      },
+    ];
+
+    const fakePool = {
+      async execute(sql: string, params: unknown[] = []) {
+        if (sql.includes("UPDATE megadesk_delivery_orders")) {
+          const [cid, tid] = [String(params[0]), String(params[1])];
+          let affectedRows = 0;
+          for (const r of rows) {
+            if (r.client_id === cid && r.ticket_id === tid && r.delivery_status !== "canceled") {
+              r.stage_label = "Entregue";
+              r.delivery_status = "delivered";
+              r.delivered_at = r.delivered_at ?? new Date();
+              affectedRows++;
+            }
+          }
+          return [{ affectedRows }, []];
+        }
+        return [[], []];
+      },
+    };
+
+    const closed = await syncDeliveryOrderOnTicketClose("tenant-a", "ticket-in-route", fakePool);
+    expect(closed).toEqual({ updated: true, stageLabel: "Entregue", deliveryStatus: "delivered" });
+    expect(rows[0].stage_label).toBe("Entregue");
+    expect(rows[0].delivery_status).toBe("delivered");
+    // Tenant B permanece isolado
+    expect(rows[2].stage_label).toBe("Em Preparo");
+    expect(rows[2].delivery_status).toBe("pending");
+
+    // Pedido cancelado não é sobrescrito para Entregue
+    const canceledAttempt = await syncDeliveryOrderOnTicketClose("tenant-a", "ticket-canceled", fakePool);
+    expect(canceledAttempt).toEqual({ updated: false });
+    expect(rows[1].stage_label).toBe("Cancelado");
+    expect(rows[1].delivery_status).toBe("canceled");
   });
 });

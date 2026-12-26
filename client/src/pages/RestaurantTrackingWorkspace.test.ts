@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { describeOrderState, LIVE_REFRESH_SECONDS } from "@/lib/tracking-orders";
-import { buildRestaurantOrderTitle } from "@/components/DeliveryMenuItemsPicker";
+import {
+  buildRestaurantOrderTitle,
+  formatRestaurantOrderDisplayTitle,
+  formatTicketStatusBadgeLabel,
+  resolveTicketCompanySubtitle,
+} from "@/components/DeliveryMenuItemsPicker";
 import { getShellWorkspaceLayout } from "./Home";
 
 describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita + GPS em tempo real)", () => {
@@ -61,21 +66,65 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(acceptBlock).toContain("acceptOrderMutation.mutate({ ticketId: order.ticketId })");
   });
 
-  it("gera título interno automático para pedidos do Restaurante e renderiza modal Novo Pedido horizontal sem campo Título e com modo escuro", () => {
+  it("gera título interno só com itens para pedidos do Restaurante e renderiza modal Novo Pedido horizontal sem campo Título e com modo escuro", () => {
     expect(
       buildRestaurantOrderTitle("João Silva", [
         { productPublicId: "p1", name: "X-Burger", quantity: 2, unitPrice: 30 },
         { productPublicId: "p2", name: "Coca-Cola", quantity: 1, unitPrice: 8 },
       ])
-    ).toBe("Pedido — João Silva (2x X-Burger, 1x Coca-Cola)");
-    expect(buildRestaurantOrderTitle("Maria", [])).toBe("Pedido — Maria");
-    expect(buildRestaurantOrderTitle("", [])).toBe("Novo Pedido");
+    ).toBe("2x X-Burger + 1x Coca-Cola");
+    expect(
+      buildRestaurantOrderTitle("FaYers Company", [
+        { productPublicId: "p3", name: "BoxTruss", quantity: 2, unitPrice: 150 },
+      ])
+    ).toBe("2x BoxTruss");
+    expect(buildRestaurantOrderTitle("Maria", [])).toBe("Itens a definir");
+    expect(buildRestaurantOrderTitle("", [])).toBe("Itens a definir");
+
+    // Formatação de pedidos legados na coluna Pedido (sem empresa e sem palavra "Pedido")
+    expect(
+      formatRestaurantOrderDisplayTitle("Pedido — FaYers Company (2x BoxTruss)", null)
+    ).toBe("2x BoxTruss");
+    expect(
+      formatRestaurantOrderDisplayTitle("Pedido — João Silva (2x X-Burger, 1x Coca-Cola)", null)
+    ).toBe("2x X-Burger + 1x Coca-Cola");
+    expect(
+      formatRestaurantOrderDisplayTitle("Pedido — Pizza Calabresa + Coca 2L", null)
+    ).toBe("Pizza Calabresa + Coca 2L");
+    expect(
+      formatRestaurantOrderDisplayTitle("Pedido cliente", "2x BoxTruss (R$ 300,00)")
+    ).toBe("2x BoxTruss");
+
+    // Deduplicação de nome em Pessoa Física na coluna "Nome e cliente"
+    expect(resolveTicketCompanySubtitle("Luiz", "Luiz")).toBeNull();
+    expect(resolveTicketCompanySubtitle(" luiz ", "LUIZ")).toBeNull();
+    expect(resolveTicketCompanySubtitle("Marcelo Moura", "FaYers Company")).toBe("FaYers Company");
+    expect(resolveTicketCompanySubtitle("Ana", "")).toBeNull();
+
+    // Badge "Em Rota com Motoboy" compacto em linha única com tooltip completo
+    expect(formatTicketStatusBadgeLabel("Em Rota com Motoboy")).toEqual({
+      text: "Em Rota",
+      fullTitle: "Em Rota com Motoboy",
+    });
+    expect(formatTicketStatusBadgeLabel("Em Preparo")).toEqual({
+      text: "Em Preparo",
+      fullTitle: "Em Preparo",
+    });
 
     const homeSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
       "utf8"
     );
     expect(homeSource).toContain("buildRestaurantOrderTitle(selectedCrmCustomer?.name || customerSearch, newDeliveryItems)");
+    expect(homeSource).toContain("{ key: 'title', label: isRestaurantNiche ? 'Pedido' : 'Título' }");
+    expect(homeSource).toContain("resolveTicketCompanySubtitle(chamado.customerName, chamado.company)");
+    expect(homeSource).toContain("formatRestaurantOrderDisplayTitle(chamado.title, chamado.deliveryItemsSummary)");
+    expect(homeSource).toContain("formatTicketStatusBadgeLabel(disp.label)");
+    expect(homeSource).toContain("whitespace-nowrap rounded-full border px-2.5 py-0.5");
+    expect(homeSource).toContain("bg-[#020617]");
+    expect(homeSource).toContain("rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-900");
+    expect(homeSource).toContain("transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg");
+    expect(homeSource).toContain("utils.delivery.getByTicket.invalidate({ ticketId: selectedChamado.id })");
 
     const modalStart = homeSource.indexOf('data-testid={isRestaurantNiche ? "restaurant-new-order-modal"');
     expect(modalStart).toBeGreaterThan(-1);

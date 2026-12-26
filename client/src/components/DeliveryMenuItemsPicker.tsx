@@ -13,24 +13,86 @@ const formatBRL = (value: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value || 0));
 
 export function buildRestaurantOrderTitle(
-  customerName: string | null | undefined,
+  _customerName: string | null | undefined,
   items: readonly SelectedDeliveryItem[] = [],
 ): string {
+  const formattedItems = items
+    .filter((it) => String(it.name ?? "").trim().length > 0 && Number(it.quantity ?? 0) > 0)
+    .map((it) => `${it.quantity}x ${String(it.name).trim()}`)
+    .join(" + ");
+  if (formattedItems) {
+    return formattedItems.slice(0, 120);
+  }
+  return "Itens a definir";
+}
+
+function cleanDeliveryItemsSummary(summary: string | null | undefined): string {
+  const raw = String(summary ?? "").trim();
+  if (!raw) return "";
+  return raw
+    .replace(/\s*\(R\$\s*[\d.,]+\)/gi, "")
+    .replace(/\s*,\s*/g, " + ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export function formatRestaurantOrderDisplayTitle(
+  title: string | null | undefined,
+  deliveryItemsSummary?: string | null,
+): string {
+  const fromSummary = cleanDeliveryItemsSummary(deliveryItemsSummary);
+  if (fromSummary) {
+    return fromSummary;
+  }
+
+  const rawTitle = String(title ?? "").trim();
+  if (!rawTitle) return "—";
+
+  // Formato legado: "Pedido — Empresa (2x BoxTruss, 1x Coca)" -> "2x BoxTruss + 1x Coca"
+  const legacyWithParens = rawTitle.match(/^Pedido\s*[—–-]\s*.*?\(([^()]+)\)\s*$/i);
+  if (legacyWithParens?.[1]?.trim()) {
+    return legacyWithParens[1]
+      .trim()
+      .replace(/\s*,\s*/g, " + ")
+      .replace(/\s{2,}/g, " ");
+  }
+
+  // Formato legado sem parênteses: "Pedido — Pizza Calabresa + Coca 2L"
+  const legacyPrefix = rawTitle.match(/^Pedido\s*[—–:-]\s*(.+)$/i);
+  if (legacyPrefix?.[1]?.trim()) {
+    return legacyPrefix[1].trim();
+  }
+
+  if (/^(novo\s+)?pedido$/i.test(rawTitle)) {
+    return "Itens a definir";
+  }
+
+  return rawTitle;
+}
+
+export function resolveTicketCompanySubtitle(
+  customerName: string | null | undefined,
+  company: string | null | undefined,
+): string | null {
+  const cleanCompany = String(company ?? "").trim();
+  if (!cleanCompany) return null;
   const cleanCustomer = String(customerName ?? "").trim();
-  const shortItems = items
-    .slice(0, 2)
-    .map((it) => `${it.quantity}x ${it.name}`)
-    .join(", ");
-  if (cleanCustomer && shortItems) {
-    return `Pedido — ${cleanCustomer} (${shortItems})`.slice(0, 120);
+  if (cleanCustomer && cleanCompany.toLocaleLowerCase() === cleanCustomer.toLocaleLowerCase()) {
+    return null;
   }
-  if (cleanCustomer) {
-    return `Pedido — ${cleanCustomer}`.slice(0, 120);
+  return cleanCompany;
+}
+
+export function formatTicketStatusBadgeLabel(label: string | null | undefined): {
+  text: string;
+  fullTitle: string;
+} {
+  const clean = String(label ?? "").trim();
+  if (!clean) return { text: "—", fullTitle: "—" };
+  if (clean.toLocaleLowerCase() === "em rota com motoboy") {
+    return { text: "Em Rota", fullTitle: "Em Rota com Motoboy" };
   }
-  if (shortItems) {
-    return `Pedido — ${shortItems}`.slice(0, 120);
-  }
-  return "Novo Pedido";
+  return { text: clean, fullTitle: clean };
 }
 
 export function computeDeliveryTotals(items: readonly SelectedDeliveryItem[], deliveryFee: number) {

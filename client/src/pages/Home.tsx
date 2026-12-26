@@ -17,7 +17,15 @@ import { AIAssistant } from "./AIAssistant";
 import { AITokenUsagePage } from "./AITokenUsagePage";
 import { AdminUnifiedHub, type AdminHubSubTab } from "@/components/AdminUnifiedHub";
 import { DeliveryTicketCard } from "@/components/DeliveryTicketCard";
-import { DeliveryMenuItemsPicker, buildRestaurantOrderTitle, computeDeliveryTotals, type SelectedDeliveryItem } from "@/components/DeliveryMenuItemsPicker";
+import {
+  DeliveryMenuItemsPicker,
+  buildRestaurantOrderTitle,
+  computeDeliveryTotals,
+  formatRestaurantOrderDisplayTitle,
+  formatTicketStatusBadgeLabel,
+  resolveTicketCompanySubtitle,
+  type SelectedDeliveryItem,
+} from "@/components/DeliveryMenuItemsPicker";
 import { MotoboyWorkspace } from "./MotoboyWorkspace";
 import { RestaurantTrackingWorkspace } from "./RestaurantTrackingWorkspace";
 import { ERPWorkspace, getErpTopbarItems, type ErpSection } from "./erp/ERPWorkspace";
@@ -4309,10 +4317,13 @@ export function TicketsPage({
     if (!selectedChamado) return;
 
     // Atualizacao otimista - atualiza status imediatamente
-    const oldStatus = selectedChamado.status;
+    const previousChamado = selectedChamado;
     setSelectedChamado({
       ...selectedChamado,
       status: newStatus,
+      ...(isRestaurantNiche && newStatus === 'closed'
+        ? { deliveryStageLabel: 'Entregue', deliveryStatus: 'delivered' }
+        : {}),
     });
     showToast('Status atualizado!', 'success');
 
@@ -4322,89 +4333,86 @@ export function TicketsPage({
         chamadoId: selectedChamado.id,
         status: newStatus,
       });
-      setSelectedChamado(result.chamado);
+      if (result?.chamado) {
+        setSelectedChamado(result.chamado);
+      }
 
       // Recarregar a lista de chamados e atualizar contadores
+      await Promise.all([
+        utils.chamados.list.invalidate(),
+        utils.chamados.getDetail.invalidate({ chamadoId: selectedChamado.id }),
+        utils.chamados.getStatusCounts.invalidate(),
+        utils.delivery?.getByTicket?.invalidate?.({ ticketId: selectedChamado.id }),
+      ]);
       await chamadosQuery.refetch();
-      await utils.chamados.list.invalidate();
-      await utils.chamados.getStatusCounts.invalidate();
     } catch (error) {
       console.error('Erro ao atualizar status:', error);
       // Reverter para status anterior se falhar
-      setSelectedChamado({
-        ...selectedChamado,
-        status: oldStatus,
-      });
+      setSelectedChamado(previousChamado);
       showToast('Erro ao atualizar status', 'error');
     }
   };
 
   const handleCloseChamado = async () => {
-    if (!selectedChamado || !closeResolution.trim()) {
-      showToast('Preencha a resolucao do chamado', 'error');
-      return;
-    }
+    if (!selectedChamado) return;
+
+    const trimmedResolution = closeResolution.trim();
+    const previousChamado = selectedChamado;
 
     // Atualizacao otimista - fecha modal e atualiza imediatamente
     const newActivity = {
       id: `activity-${Date.now()}`,
       date: Date.now(),
-      description: `Encerramento: ${closeResolution.trim()}`,
+      description: trimmedResolution ? `Encerramento: ${trimmedResolution}` : 'Chamado encerrado.',
       attendant: sessionData?.userName || 'Atendente',
       actionType: 'close',
     };
 
     setShowCloseModal(false);
     setCloseResolution('');
-    showToast('Chamado encerrado!', 'success');
+    showToast(isRestaurantNiche ? 'Pedido encerrado!' : 'Chamado encerrado!', 'success');
 
-    // Atualizar o chamado selecionado localmente
-    const updatedChamado = {
+    // Atualizar o chamado selecionado localmente (incluindo etapa de restaurante)
+    const optimisticClosed = {
       ...selectedChamado,
       status: 'closed',
-      observations: closeResolution.trim(),
+      ...(isRestaurantNiche ? { deliveryStageLabel: 'Entregue', deliveryStatus: 'delivered' } : {}),
+      ...(trimmedResolution ? { observations: trimmedResolution } : {}),
       activities: selectedChamado.activities ? [...selectedChamado.activities, newActivity] : [newActivity],
     };
-    setSelectedChamado(updatedChamado);
+    setSelectedChamado(optimisticClosed);
 
-    // Enviar para backend em background
+    // Enviar para backend
     try {
-      // Encerrar o chamado
       const result = await updateChamadoMutation.mutateAsync({
         chamadoId: selectedChamado.id,
         status: 'closed',
-        observations: closeResolution.trim(),
+        ...(trimmedResolution ? { observations: trimmedResolution } : {}),
       });
-      setSelectedChamado(result.chamado);
+      if (result?.chamado) {
+        setSelectedChamado(result.chamado);
+      }
 
-      // Criar atividade de encerramento no historico
-      if (false) await registerActivityMutation.mutateAsync({
-        chamadoId: selectedChamado.id,
-        description: `Encerramento: ${closeResolution.trim()}`,
-        actionType: 'close',
-      });
-
-      // Recarregar a lista de chamados e atualizar contadores
+      // Invalidar caches e recarregar lista, detalhe, KPIs e card de delivery
+      await Promise.all([
+        utils.chamados.list.invalidate(),
+        utils.chamados.getDetail.invalidate({ chamadoId: selectedChamado.id }),
+        utils.chamados.getStatusCounts.invalidate(),
+        utils.delivery.getByTicket.invalidate({ ticketId: selectedChamado.id }),
+      ]);
       const refetchedChamado = await chamadosQuery.refetch();
       if (refetchedChamado.data?.chamados) {
         const updated = refetchedChamado.data.chamados.find((c: any) => c.id === selectedChamado.id);
         if (updated) {
-          setSelectedChamado(updated);
+          setSelectedChamado((current: any) =>
+            current?.id === updated.id ? { ...current, ...updated } : current
+          );
         }
       }
-      await utils.chamados.list.invalidate();
-      await utils.chamados.getStatusCounts.invalidate();
     } catch (error) {
       console.error('Erro ao encerrar chamado:', error);
-      showToast('Erro ao sincronizar encerramento', 'error');
-      // Recarregar para reverter mudanca
-      const reloadChamado = await chamadosQuery.refetch();
-      if (reloadChamado.data?.chamados) {
-        const updated = reloadChamado.data.chamados.find((c: any) => c.id === selectedChamado.id);
-        if (updated) {
-          setSelectedChamado(updated);
-        }
-      }
+      setSelectedChamado(previousChamado);
+      showToast('Erro ao encerrar chamado. Tente novamente.', 'error');
     }
   };
 
@@ -4621,17 +4629,27 @@ export function TicketsPage({
     return merged;
   }, [customStatuses]);
 
+  const resolveRestaurantStageIcon = (stageName: string) => {
+    const normalized = stageName.trim().toLowerCase();
+    if (normalized === 'novo pedido') return AlertCircle;
+    if (normalized === 'em preparo') return Clock;
+    if (normalized === 'pronto p/ motoboy') return PackageSearch;
+    if (normalized === 'em rota com motoboy') return Bike;
+    if (normalized === 'entregue') return CheckCircle2;
+    return Tag;
+  };
+
   const statusCards: Array<{ id: string; label: string; value: number; gradient: string; bgGradient: string; icon: any; iconColor: string; customColor?: string }> =
     isRestaurantNiche
       ? [
-          { id: 'total', label: 'Total', value: statusCounts.total, gradient: 'from-slate-600 to-slate-900', bgGradient: 'from-slate-50 to-slate-100', icon: Ticket, iconColor: 'text-slate-700' },
+          { id: 'total', label: 'Total', value: statusCounts.total, gradient: 'from-slate-600 to-slate-900', bgGradient: 'from-slate-50 to-slate-100', icon: Ticket, iconColor: 'text-slate-700', customColor: '#475569' },
           ...restaurantStageList.map((cs) => ({
             id: `stage:${cs.name}`,
             label: cs.name,
             value: Number(stageCountMap[cs.name] ?? 0),
             gradient: 'from-slate-400 to-slate-600',
             bgGradient: 'from-slate-50 to-slate-100',
-            icon: Tag,
+            icon: resolveRestaurantStageIcon(cs.name),
             iconColor: 'text-slate-600',
             customColor: cs.color,
           })),
@@ -4701,7 +4719,7 @@ export function TicketsPage({
     { key: 'number', label: 'ID' },
     { key: 'createdAt', label: 'Abertura' },
     { key: 'customer', label: 'Nome e cliente' },
-    { key: 'title', label: 'Título' },
+    { key: 'title', label: isRestaurantNiche ? 'Pedido' : 'Título' },
     { key: 'assignee', label: 'Atendente' },
     { key: 'priority', label: 'Prioridade' },
     { key: 'status', label: 'Status' },
@@ -4801,75 +4819,116 @@ export function TicketsPage({
 
   return (
     <div className="relative min-h-full space-y-4">
-      {/* Cards de Status - Estilizados */}
-      <div className="flex flex-wrap gap-4">
+      {/* Cards de Status - Estilizados com destaque, contraste e animação */}
+      <div className={isRestaurantNiche ? "grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3.5" : "flex flex-wrap gap-4"}>
         {statusCards.map((card: any) => {
           const Icon = card.icon;
           const isSelected = selectedFilter === card.id;
-          // Para status personalizados, usar a cor hex diretamente
-          const cardStyle = card.customColor ? {
-            borderColor: isSelected ? card.customColor : 'transparent',
-            backgroundColor: isSelected ? `${card.customColor}15` : undefined,
-          } : {};
+          const accentColor = card.customColor as string | undefined;
+          const cardStyle: React.CSSProperties | undefined = accentColor
+            ? {
+                borderColor: isSelected ? accentColor : `${accentColor}40`,
+                boxShadow: isSelected
+                  ? `0 12px 28px -12px ${accentColor}70, 0 0 0 2px ${accentColor}55`
+                  : undefined,
+              }
+            : undefined;
           const darkAccentBorder =
             card.id === 'open'
-              ? 'dark:border-blue-500/35'
+              ? 'dark:border-blue-500/40'
               : card.id === 'in_progress'
-                ? 'dark:border-amber-500/35'
+                ? 'dark:border-amber-500/40'
                 : card.id === 'waiting'
-                  ? 'dark:border-orange-500/35'
+                  ? 'dark:border-orange-500/40'
                   : card.id === 'closed'
-                    ? 'dark:border-emerald-500/35'
-                    : 'dark:border-slate-800';
+                    ? 'dark:border-emerald-500/40'
+                    : 'dark:border-slate-700/80';
           return (
             <button
               key={card.id}
+              type="button"
+              data-testid={`ticket-status-card-${card.id}`}
+              aria-pressed={isSelected}
               onClick={() => {
                 setSelectedFilter(card.id);
                 setCurrentPage(1);
               }}
               style={cardStyle}
-              className={`group relative overflow-hidden rounded-2xl ${card.customColor ? 'bg-white dark:bg-slate-900/90' : `bg-gradient-to-br ${card.bgGradient} dark:from-slate-900/95 dark:to-slate-900/80`
-                } p-5 transition-all duration-300 border-2 min-w-[140px] flex-1 ${isSelected
-                  ? `${card.customColor ? '' : 'border-current dark:border-slate-500'} shadow-xl scale-105`
-                  : `border-transparent ${darkAccentBorder} hover:shadow-lg hover:scale-102 hover:-translate-y-1`
-                }`}
+              className={`group relative overflow-hidden rounded-2xl text-left ${
+                accentColor
+                  ? 'bg-white dark:bg-slate-900/95 border border-slate-200/90 dark:border-slate-700/80 shadow-sm shadow-slate-900/5 dark:shadow-black/40 p-4 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg'
+                  : `bg-gradient-to-br ${card.bgGradient} dark:from-slate-900/95 dark:to-slate-900/85 border-2 min-w-[140px] flex-1 p-5 shadow-sm shadow-slate-900/5 dark:shadow-black/30 transition-all duration-200 hover:-translate-y-0.5`
+              } ${
+                isSelected
+                  ? accentColor
+                    ? 'ring-2 ring-offset-2 ring-offset-slate-50 dark:ring-offset-slate-950 -translate-y-0.5'
+                    : 'border-current dark:border-slate-400 shadow-xl scale-105'
+                  : accentColor
+                    ? ''
+                    : `border-slate-200/80 ${darkAccentBorder} hover:shadow-lg hover:scale-102 hover:-translate-y-1`
+              }`}
             >
-              {!card.customColor && (
-                <div className={`absolute -top-8 -right-8 w-32 h-32 bg-gradient-to-br ${card.gradient} rounded-full blur-2xl opacity-10 group-hover:opacity-20 transition-all duration-300`} />
+              {/* Barra superior de cor para destaque imediato */}
+              {accentColor ? (
+                <div
+                  className="absolute inset-x-0 top-0 h-1 transition-opacity duration-200"
+                  style={{ backgroundColor: accentColor, opacity: isSelected ? 1 : 0.85 }}
+                />
+              ) : (
+                <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${card.gradient} opacity-85`} />
               )}
 
-              <div className="relative z-10">
-                <div className="flex items-center justify-between mb-3">
+              {/* Glow atmosférico sutil na cor do status */}
+              {accentColor ? (
+                <div
+                  className="pointer-events-none absolute -top-10 -right-10 h-28 w-28 rounded-full blur-2xl opacity-15 transition-opacity duration-200 group-hover:opacity-30 dark:opacity-20 dark:group-hover:opacity-35"
+                  style={{ backgroundColor: accentColor }}
+                />
+              ) : (
+                <div className={`pointer-events-none absolute -top-8 -right-8 w-32 h-32 bg-gradient-to-br ${card.gradient} rounded-full blur-2xl opacity-15 group-hover:opacity-25 transition-all duration-300`} />
+              )}
+
+              <div className="relative z-10 flex flex-col justify-between gap-3">
+                <div className="flex items-center justify-between gap-2">
                   <div
-                    className={`w-10 h-10 rounded-lg flex items-center justify-center ${card.customColor ? '' : `bg-gradient-to-br ${card.gradient}`
-                      }`}
-                    style={card.customColor ? { backgroundColor: card.customColor } : {}}
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-sm transition-transform duration-200 group-hover:scale-105 ${
+                      accentColor ? '' : `bg-gradient-to-br ${card.gradient}`
+                    }`}
+                    style={accentColor ? { backgroundColor: accentColor } : undefined}
                   >
                     <Icon className="w-5 h-5 text-white" />
                   </div>
-                  <div
-                    className={`w-1.5 h-1.5 rounded-full ${card.customColor ? '' : `bg-gradient-to-r ${card.gradient}`} ${isSelected ? 'animate-pulse' : ''}`}
-                    style={card.customColor ? { backgroundColor: card.customColor } : {}}
+                  <span
+                    className={`h-2 w-2 rounded-full transition-transform duration-200 ${
+                      accentColor ? '' : `bg-gradient-to-r ${card.gradient}`
+                    } ${isSelected ? 'scale-125 animate-pulse' : 'opacity-65 group-hover:opacity-100'}`}
+                    style={accentColor ? { backgroundColor: accentColor } : undefined}
                   />
                 </div>
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">{card.label}</p>
-                <p
-                  className={`text-3xl font-black group-hover:scale-110 transition-transform duration-300 origin-left ${card.customColor ? '' : `bg-gradient-to-r ${card.gradient} bg-clip-text text-transparent dark:text-slate-100`
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1" title={card.label}>
+                    {card.label}
+                  </p>
+                  <p
+                    className={`text-3xl font-black tabular-nums tracking-tight group-hover:scale-110 transition-transform duration-200 origin-left ${
+                      accentColor ? '' : `bg-gradient-to-r ${card.gradient} bg-clip-text text-transparent dark:text-slate-100`
                     }`}
-                  style={card.customColor ? { color: card.customColor } : {}}
-                >
-                  {card.value}
-                </p>
+                    style={accentColor ? { color: accentColor } : undefined}
+                  >
+                    {card.value}
+                  </p>
+                </div>
               </div>
 
-              {!card.customColor && (
+              {!accentColor && (
                 <div className={`absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r ${card.gradient} transform scale-x-0 group-hover:scale-x-100 transition-transform duration-300 origin-left`} />
               )}
-              {card.customColor && (
+              {accentColor && (
                 <div
-                  className="absolute bottom-0 left-0 right-0 h-0.5 transform scale-x-0 group-hover:scale-x-100 transition-transform duration-300 origin-left"
-                  style={{ backgroundColor: card.customColor }}
+                  className={`absolute bottom-0 left-0 right-0 h-0.5 transform transition-transform duration-200 origin-left ${
+                    isSelected ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+                  }`}
+                  style={{ backgroundColor: accentColor }}
                 />
               )}
             </button>
@@ -4907,7 +4966,7 @@ export function TicketsPage({
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
           <Input
-            placeholder="Buscar por nome, empresa, nº ou título..."
+            placeholder={isRestaurantNiche ? "Buscar por cliente, nº ou pedido..." : "Buscar por nome, empresa, nº ou título..."}
             value={searchTerm}
             onChange={e => {
               setSearchTerm(e.target.value);
@@ -4933,10 +4992,10 @@ export function TicketsPage({
               <col className="w-[6%]" />
               <col className="w-[10%]" />
               <col className="w-[21%]" />
-              <col className="w-[30%]" />
+              <col className="w-[27%]" />
               <col className="w-[16%]" />
               <col className="w-[8%]" />
-              <col className="w-[9%]" />
+              <col className="w-[12%]" />
             </colgroup>
             <thead className="border-b border-slate-200/80 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60">
               <tr>
@@ -4985,14 +5044,26 @@ export function TicketsPage({
                       <td className="px-5 py-3.5">
                         <div className="flex min-w-0 items-center gap-3">
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300" aria-hidden="true">{getInitials(chamado.customerName)}</span>
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{chamado.customerName || '—'}</div>
-                            {chamado.company && <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{chamado.company}</div>}
-                          </div>
+                          {(() => {
+                            const companySubtitle = resolveTicketCompanySubtitle(chamado.customerName, chamado.company);
+                            return (
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{chamado.customerName || companySubtitle || '—'}</div>
+                                {companySubtitle && <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{companySubtitle}</div>}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </td>
                       <td className="px-5 py-3.5">
-                        <div className="max-w-sm truncate text-sm font-medium text-slate-800 dark:text-slate-100" title={chamado.title}>{chamado.title}</div>
+                        {(() => {
+                          const displayOrderTitle = isRestaurantNiche
+                            ? formatRestaurantOrderDisplayTitle(chamado.title, chamado.deliveryItemsSummary)
+                            : chamado.title;
+                          return (
+                            <div className="max-w-sm truncate text-sm font-medium text-slate-800 dark:text-slate-100" title={displayOrderTitle}>{displayOrderTitle}</div>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3.5">
                         {assignees.length > 0 ? (
@@ -5012,11 +5083,13 @@ export function TicketsPage({
                       <td className="px-5 py-3.5">
                         <span className={`text-sm font-medium ${getPriorityColor(chamado.priority)}`}>{getPriorityLabel(chamado.priority)}</span>
                       </td>
-                      <td className="px-5 py-3.5">
+                      <td className="px-4 py-3.5">
                         {(() => {
                           const disp = resolveTicketDisplayStatus(chamado);
+                          const badge = formatTicketStatusBadgeLabel(disp.label);
                           return (
                             <span
+                              title={badge.fullTitle}
                               style={
                                 disp.color
                                   ? {
@@ -5026,11 +5099,11 @@ export function TicketsPage({
                                     }
                                   : undefined
                               }
-                              className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                              className={`inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold leading-tight ${
                                 disp.color ? '' : getStatusBadgeColor(chamado.status)
                               }`}
                             >
-                              {disp.label}
+                              {badge.text}
                             </span>
                           );
                         })()}
@@ -5044,23 +5117,23 @@ export function TicketsPage({
         </div>
       </div>
 
-      {/* Rodapé de Paginação Padronizado */}
+      {/* Rodapé de Paginação Padronizado (Padrão Vendas: faixa preta arredondada + texto branco + seletor branco) */}
       {chamadosQuery.data && (
         <div
-          className="grid gap-3 rounded-2xl border border-slate-200/90 bg-white/95 px-4 py-3 text-xs text-slate-600 shadow-[0_12px_30px_-20px_rgba(15,23,42,0.22)] backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300 dark:shadow-[0_18px_34px_-24px_rgba(2,6,23,0.9)] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+          className="grid gap-3 rounded-2xl border border-slate-800 bg-[#020617] bg-gradient-to-br from-slate-950 via-[#070d1e] to-slate-900 px-4 py-3 text-xs text-white shadow-[0_18px_34px_-24px_rgba(2,6,23,0.95)] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
           data-testid="tickets-premium-pagination"
         >
-          <span className="min-w-0 tabular-nums text-slate-600 dark:text-slate-300">
+          <span className="min-w-0 tabular-nums font-medium text-white">
             {totalChamados === 0
-              ? 'Nenhum chamado'
-              : `Mostrando ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, totalChamados)} de ${totalChamados} chamados`}
+              ? (isRestaurantNiche ? 'Nenhum pedido' : 'Nenhum chamado')
+              : `Mostrando ${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, totalChamados)} de ${totalChamados} ${isRestaurantNiche ? 'pedidos' : 'chamados'}`}
           </span>
           <div className="flex flex-wrap items-center gap-3 sm:justify-end">
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <label className="flex items-center gap-2 text-xs font-semibold text-white">
               Itens por página
               <select
                 aria-label="Itens por página"
-                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                className="h-8 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-900 shadow-sm hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 value={pageSize}
                 onChange={event => {
                   setPageSize(Number(event.target.value));
@@ -5068,7 +5141,7 @@ export function TicketsPage({
                 }}
               >
                 {[6, 10, 20, 50].map(value => (
-                  <option key={value} value={value} className="bg-white text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                  <option key={value} value={value} className="bg-white text-slate-900">
                     {value}
                   </option>
                 ))}
@@ -5079,7 +5152,7 @@ export function TicketsPage({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8 border-slate-200 bg-white px-2.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="h-8 rounded-xl border-slate-700 bg-slate-900 px-2.5 text-white hover:bg-slate-800 disabled:opacity-40"
                   aria-label="Página anterior"
                   disabled={currentPage <= 1}
                   onClick={() => setCurrentPage(value => Math.max(1, value - 1))}
@@ -5092,10 +5165,10 @@ export function TicketsPage({
                       key={item}
                       variant={item === currentPage ? 'default' : 'outline'}
                       size="sm"
-                      className={`h-8 min-w-8 px-2 font-bold ${
+                      className={`h-8 min-w-8 rounded-xl px-2 font-bold ${
                         item === currentPage
                           ? 'bg-blue-600 text-white hover:bg-blue-700'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                          : 'border-slate-700 bg-slate-900 text-white hover:bg-slate-800'
                       }`}
                       aria-current={item === currentPage ? 'page' : undefined}
                       aria-label={`Página ${item}`}
@@ -5104,7 +5177,7 @@ export function TicketsPage({
                       {item}
                     </Button>
                   ) : (
-                    <span key={item} className="px-1 text-slate-400 dark:text-slate-500" aria-hidden="true">
+                    <span key={item} className="px-1 text-slate-400" aria-hidden="true">
                       …
                     </span>
                   )
@@ -5112,7 +5185,7 @@ export function TicketsPage({
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8 border-slate-200 bg-white px-2.5 text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className="h-8 rounded-xl border-slate-700 bg-slate-900 px-2.5 text-white hover:bg-slate-800 disabled:opacity-40"
                   aria-label="Próxima página"
                   disabled={currentPage >= totalPages}
                   onClick={() => setCurrentPage(value => Math.min(totalPages, value + 1))}
@@ -5711,8 +5784,12 @@ export function TicketsPage({
               <h2 id="ticket-details-heading" className="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100"><ClipboardList className="h-5 w-5 text-blue-600 dark:text-blue-400" />Detalhes do Chamado</h2>
               <dl className="mt-5 space-y-4">
                 <div>
-                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Título</dt>
-                  <dd className="mt-1 text-sm font-medium text-slate-800 dark:text-slate-100">{selectedChamado.title || 'N/A'}</dd>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">{isRestaurantNiche ? 'Pedido' : 'Título'}</dt>
+                  <dd className="mt-1 text-sm font-medium text-slate-800 dark:text-slate-100">
+                    {isRestaurantNiche
+                      ? formatRestaurantOrderDisplayTitle(selectedChamado.title, selectedChamado.deliveryItemsSummary)
+                      : (selectedChamado.title || 'N/A')}
+                  </dd>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
@@ -5853,13 +5930,22 @@ export function TicketsPage({
 
           {/* Modal de Encerramento */}
           {showCloseModal && selectedChamado && (
-            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-              <div className="bg-white rounded-lg shadow-2xl border border-slate-200 p-6 w-full max-w-2xl mx-4">
+            <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center z-50 p-4">
+              <div
+                role="dialog"
+                aria-modal="true"
+                data-testid="ticket-close-modal"
+                className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 w-full max-w-2xl"
+              >
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-bold text-slate-900">Encerrar Chamado</h3>
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    {isRestaurantNiche ? 'Encerrar Pedido' : 'Encerrar Chamado'}
+                  </h3>
                   <button
+                    type="button"
+                    aria-label="Fechar encerramento"
                     onClick={() => setShowCloseModal(false)}
-                    className="text-slate-400 hover:text-slate-600 transition-colors"
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -5868,18 +5954,21 @@ export function TicketsPage({
                 <div className="space-y-4">
                   {/* Resolucao */}
                   <div>
-                    <label className="text-sm font-semibold text-slate-700 block mb-2">Resolucao do Chamado</label>
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 block mb-2">
+                      Resolução {isRestaurantNiche ? 'do Pedido' : 'do Chamado'} <span className="text-xs font-normal text-slate-400">(opcional)</span>
+                    </label>
                     <textarea
-                      placeholder="Descreva como o chamado foi resolvido..."
+                      placeholder={isRestaurantNiche ? "Observação de encerramento ou confirmação de entrega (opcional)..." : "Descreva como o chamado foi resolvido (opcional)..."}
                       value={closeResolution}
                       onChange={(e) => setCloseResolution(e.target.value)}
-                      className="w-full p-3 bg-slate-50 dark:bg-slate-700 border-2 border-slate-200 dark:border-slate-600 focus:border-blue-500 rounded-lg transition-colors resize-none h-32 text-sm"
+                      className="w-full p-3 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-500 focus:outline-none rounded-xl transition-colors resize-none h-32 text-sm"
                     />
                   </div>
 
                   {/* Botoes */}
-                  <div className="flex gap-3 pt-4 border-t border-slate-200 dark:border-slate-700">
+                  <div className="flex gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
                     <Button
+                      type="button"
                       onClick={handleCloseChamado}
                       disabled={updateChamadoMutation.isPending}
                       className="flex-1 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 text-white font-semibold shadow-md hover:shadow-lg transition-all"
@@ -5887,8 +5976,9 @@ export function TicketsPage({
                       {updateChamadoMutation.isPending ? 'Encerrando...' : 'Encerrar'}
                     </Button>
                     <Button
+                      type="button"
                       onClick={() => setShowCloseModal(false)}
-                      className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-900 font-semibold transition-colors"
+                      className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-900 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 font-semibold transition-colors"
                     >
                       Cancelar
                     </Button>

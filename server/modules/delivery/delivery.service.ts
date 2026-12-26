@@ -1393,9 +1393,15 @@ export async function createRestaurantOrderWithTicket(
   const normalizedItems = normalizeDeliveryItems(input.items);
   const summary = (input.itemsSummary ?? "").trim() || formatDeliveryItemsSummary(normalizedItems);
   const createTicketFn = deps.createTicket ?? createChamadoWithActivity;
-  const ticketTitle =
-    input.title?.trim() ||
-    `Pedido Delivery — ${input.customerName.trim()} (${ORDER_SOURCE_LABEL[input.orderSource]})`;
+  const itemsOnlyTitle = normalizedItems.length
+    ? normalizedItems.map((it) => `${it.quantity}x ${it.name}`).join(" + ").slice(0, 120)
+    : summary
+        .replace(/\s*\(R\$\s*[\d.,]+\)/gi, "")
+        .replace(/\s*,\s*/g, " + ")
+        .replace(/\s{2,}/g, " ")
+        .trim()
+        .slice(0, 120);
+  const ticketTitle = input.title?.trim() || itemsOnlyTitle || "Itens a definir";
   const obsParts = [
     input.observations?.trim(),
     summary ? `Itens: ${summary}` : "",
@@ -3605,4 +3611,51 @@ export async function quickCreateTenantMotoboy(
   } catch {}
 
   return { ok: true, userId, name: cleanName, email: cleanEmail };
+}
+
+/**
+ * Sincroniza `megadesk_delivery_orders` quando um ticket é encerrado (`status = 'closed'`)
+ * pela tela de Tickets/Chamados, garantindo isolamento estrito por `client_id` e evitando
+ * que pedidos encerrados fiquem presos em "Em Preparo" ou "Em Rota com Motoboy".
+ */
+export async function syncDeliveryOrderOnTicketClose(
+  clientId: string,
+  ticketId: string,
+  pool: NicheQueryExecutor = getPool()
+): Promise<{ updated: boolean; stageLabel?: string; deliveryStatus?: DeliveryOrderStatus }> {
+  const cleanClientId = String(clientId || "").trim();
+  const cleanTicketId = String(ticketId || "").trim();
+  if (!cleanClientId || !cleanTicketId) {
+    return { updated: false };
+  }
+
+  try {
+    const [res] = (await pool.execute(
+      `UPDATE megadesk_delivery_orders
+       SET stage_label = 'Entregue',
+           delivery_status = 'delivered',
+           delivered_at = COALESCE(delivered_at, NOW())
+       WHERE client_id = ? AND ticket_id = ? AND delivery_status <> 'canceled'`,
+      [cleanClientId, cleanTicketId]
+    )) as any[];
+
+    const affected = Number(res?.affectedRows ?? 0);
+    if (affected > 0) {
+      emitDeliveryRealtime(cleanClientId, "delivery:updated", {
+        action: "ticket_closed",
+        ticketId: cleanTicketId,
+        stageLabel: "Entregue",
+        deliveryStatus: "delivered",
+      });
+      return {
+        updated: true,
+        stageLabel: "Entregue",
+        deliveryStatus: "delivered",
+      };
+    }
+  } catch {
+    // Tabela opcional em tenants não-restaurante ou ambientes de teste sem delivery
+  }
+
+  return { updated: false };
 }
