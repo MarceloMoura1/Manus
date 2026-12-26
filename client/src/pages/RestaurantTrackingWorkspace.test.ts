@@ -102,6 +102,10 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
       "utf8"
     );
     expect(cardSource).toContain('data-testid="delivery-stage-stepper"');
+    expect(cardSource).toContain('data-testid="confirm-order-to-kitchen-btn"');
+    expect(cardSource).toContain('data-testid="cancel-delivery-order-btn"');
+    expect(cardSource).toContain("trpc.delivery.confirmOrderToKitchen.useMutation");
+    expect(cardSource).toContain("Aceitar e Enviar p/ Cozinha");
     expect(cardSource).toContain("dark:bg-slate-900");
     expect(cardSource).toContain("dark:bg-slate-950");
     expect(cardSource).toContain("dark:border-slate-800");

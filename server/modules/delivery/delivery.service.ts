@@ -1292,29 +1292,35 @@ export async function createDeliveryOrderForTicket(
     } catch {}
   }
 
-  // Sincronização 100% automática com ERP > Vendas quando há itens do catálogo
-  const syncedSale = await syncDeliveryOrderToErpSale(
-    {
-      clientId: input.clientId,
-      ticketId: input.ticketId,
-      ticketNumber: resolvedTicketNumber,
-      customerId: resolvedCustomerId,
-      customerName: input.customerName,
-      deliveryAddress: input.deliveryAddress,
-      addressComplement: input.addressComplement,
-      orderSource,
-      paymentMethod: input.paymentMethod ?? "A combinar",
-      deliveryFee,
-      items: normalizedItems,
-      actorUserId: input.actorUserId,
-      actorUserName: input.actorUserName,
-    },
-    pool
-  );
+  // Na Fase 2 (Restaurante), pedidos que entram em "Novo Pedido" aguardam conferência/aceite
+  // em 1 clique ("Aceitar e Enviar p/ Cozinha") antes de gerar venda definitiva em ERP > Vendas.
+  const syncedSale =
+    stageLabel !== "Novo Pedido"
+      ? await syncDeliveryOrderToErpSale(
+          {
+            clientId: input.clientId,
+            ticketId: input.ticketId,
+            ticketNumber: resolvedTicketNumber,
+            customerId: resolvedCustomerId,
+            customerName: input.customerName,
+            deliveryAddress: input.deliveryAddress,
+            addressComplement: input.addressComplement,
+            orderSource,
+            paymentMethod: input.paymentMethod ?? "A combinar",
+            deliveryFee,
+            items: normalizedItems,
+            actorUserId: input.actorUserId,
+            actorUserName: input.actorUserName,
+          },
+          pool
+        )
+      : null;
 
   // Registro automático no Histórico do Ticket
   const totalFormatted = `R$ ${computedOrderTotal.toFixed(2).replace(".", ",")}`;
-  const saleNote = syncedSale ? ` • Venda ${syncedSale.orderNumber} criada em ERP > Vendas.` : "";
+  const saleNote = syncedSale
+    ? ` • Venda ${syncedSale.orderNumber} criada em ERP > Vendas.`
+    : " • Aguardando conferência/aceite para envio à cozinha e geração em ERP > Vendas.";
   await recordDeliveryTicketActivity(pool, {
     clientId: input.clientId,
     ticketId: input.ticketId,
@@ -1650,6 +1656,185 @@ export async function acceptDeliveryOrder(
   return updated!;
 }
 
+async function ensureErpSaleForDeliveryOrder(
+  input: {
+    clientId: string;
+    order: DeliveryOrderRecord;
+    actorUserId?: string | null;
+    actorUserName?: string | null;
+  },
+  pool: NicheQueryExecutor = getPool()
+): Promise<{ publicId: string; orderNumber: string | null; created: boolean } | null> {
+  if (input.order.erpSalePublicId) {
+    return { publicId: input.order.erpSalePublicId, orderNumber: null, created: false };
+  }
+  let resolvedCustomerId: string | null = null;
+  let resolvedTicketNumber: number | null = input.order.ticketNumber ?? null;
+  try {
+    const [tRows] = (await pool.execute(
+      "SELECT customerId, chamadoNumber FROM megadesk_domain_chamados WHERE clientId = ? AND chamadoId = ? LIMIT 1",
+      [input.clientId, input.order.ticketId]
+    )) as any[];
+    if (tRows?.[0]) {
+      if (tRows[0].customerId) resolvedCustomerId = String(tRows[0].customerId);
+      if (resolvedTicketNumber == null && tRows[0].chamadoNumber != null) {
+        resolvedTicketNumber = Number(tRows[0].chamadoNumber);
+      }
+    }
+  } catch {}
+
+  if (!resolvedCustomerId && (input.order.customerPhone || input.order.customerName)) {
+    try {
+      const resolved = await resolveOrCreateDeliveryCustomer(
+        {
+          clientId: input.clientId,
+          customerName: input.order.customerName,
+          customerPhone: input.order.customerPhone,
+          deliveryAddress: input.order.deliveryAddress,
+          origin: input.order.orderSource === "manual" ? "outro" : input.order.orderSource,
+        },
+        pool
+      );
+      resolvedCustomerId = resolved.crmClientId;
+    } catch {}
+  }
+
+  const synced = await syncDeliveryOrderToErpSale(
+    {
+      clientId: input.clientId,
+      ticketId: input.order.ticketId,
+      ticketNumber: resolvedTicketNumber,
+      customerId: resolvedCustomerId,
+      customerName: input.order.customerName,
+      deliveryAddress: input.order.deliveryAddress,
+      addressComplement: input.order.addressComplement,
+      orderSource: input.order.orderSource,
+      paymentMethod: input.order.paymentMethod,
+      deliveryFee: input.order.deliveryFee,
+      items: input.order.items,
+      actorUserId: input.actorUserId,
+      actorUserName: input.actorUserName,
+    },
+    pool
+  );
+
+  if (!synced) return null;
+  return { publicId: synced.publicId, orderNumber: synced.orderNumber, created: true };
+}
+
+/**
+ * Aceite em 1 clique no estágio "Novo Pedido" (nicho Restaurante):
+ * 1) Avança o pedido para "Em Preparo" (cozinha) e atualiza o ticket para `in_progress`;
+ * 2) Gera automaticamente a venda vinculada em `ERP > Vendas` de forma idempotente (sem duplicar).
+ */
+export async function confirmRestaurantOrderToKitchen(
+  input: {
+    clientId: string;
+    ticketId: string;
+    actorUserId?: string | null;
+    actorUserName?: string | null;
+  },
+  pool: NicheQueryExecutor = getPool()
+): Promise<{
+  ok: true;
+  order: DeliveryOrderRecord;
+  erpSalePublicId: string | null;
+  erpSaleOrderNumber: string | null;
+  erpSaleCreated: boolean;
+  alreadyConfirmed: boolean;
+}> {
+  await assertTenantNiche(input.clientId, ["restaurante"], pool);
+  await ensureDeliveryOrdersTable(pool);
+
+  const existing = await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool);
+  if (!existing) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Pedido de delivery não encontrado para este ticket." });
+  }
+  if (existing.deliveryStatus === "canceled") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Não é possível aceitar um pedido cancelado." });
+  }
+  if (existing.deliveryStatus === "delivered") {
+    return {
+      ok: true,
+      order: existing,
+      erpSalePublicId: existing.erpSalePublicId,
+      erpSaleOrderNumber: null,
+      erpSaleCreated: false,
+      alreadyConfirmed: true,
+    };
+  }
+
+  const alreadyConfirmed = existing.stageLabel !== "Novo Pedido";
+  if (!alreadyConfirmed) {
+    const nextDeliveryStatus: DeliveryOrderStatus =
+      existing.deliveryStatus === "in_route" || existing.deliveryStatus === "assigned"
+        ? existing.deliveryStatus
+        : "pending";
+    await pool.execute(
+      `UPDATE megadesk_delivery_orders
+       SET delivery_status = ?,
+           stage_label = ?,
+           delivered_at = CASE WHEN ? = 'delivered' THEN COALESCE(delivered_at, NOW()) ELSE delivered_at END
+       WHERE client_id = ? AND ticket_id = ?`,
+      [nextDeliveryStatus, "Em Preparo", nextDeliveryStatus, input.clientId, input.ticketId]
+    );
+    await pool.execute(
+      "UPDATE megadesk_domain_chamados SET status = ?, updatedAt = NOW() WHERE clientId = ? AND chamadoId = ?",
+      ["in_progress", input.clientId, input.ticketId]
+    ).catch(() => {});
+  }
+
+  const saleResult = await ensureErpSaleForDeliveryOrder(
+    {
+      clientId: input.clientId,
+      order: existing,
+      actorUserId: input.actorUserId,
+      actorUserName: input.actorUserName,
+    },
+    pool
+  );
+
+  if (!alreadyConfirmed || saleResult?.created) {
+    const saleNote = saleResult?.orderNumber
+      ? ` • Venda ${saleResult.orderNumber} gerada automaticamente em ERP > Vendas.`
+      : saleResult?.publicId
+        ? " • Venda vinculada em ERP > Vendas."
+        : "";
+    await recordDeliveryTicketActivity(pool, {
+      clientId: input.clientId,
+      ticketId: input.ticketId,
+      actorUserId: input.actorUserId || "system",
+      actorUserName: input.actorUserName || "Operador",
+      actionType: "status_changed",
+      description: `Pedido aceito e enviado para a cozinha (Em Preparo)${saleNote}`,
+      metadata: {
+        eventType: "delivery_confirmed_to_kitchen",
+        fromStage: existing.stageLabel,
+        toStage: alreadyConfirmed ? existing.stageLabel : "Em Preparo",
+        erpSalePublicId: saleResult?.publicId ?? existing.erpSalePublicId ?? null,
+      },
+    });
+  }
+
+  const updated = (await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool))!;
+  emitDeliveryRealtime(input.clientId, "delivery:updated", {
+    action: "confirmed_to_kitchen",
+    ticketId: input.ticketId,
+    orderId: updated.id,
+    stageLabel: updated.stageLabel,
+    erpSalePublicId: updated.erpSalePublicId,
+  });
+
+  return {
+    ok: true,
+    order: updated,
+    erpSalePublicId: updated.erpSalePublicId ?? saleResult?.publicId ?? null,
+    erpSaleOrderNumber: saleResult?.orderNumber ?? null,
+    erpSaleCreated: Boolean(saleResult?.created),
+    alreadyConfirmed,
+  };
+}
+
 export async function updateDeliveryStage(
   input: {
     clientId: string;
@@ -1707,6 +1892,22 @@ export async function updateDeliveryStage(
     "UPDATE megadesk_domain_chamados SET status = ?, updatedAt = NOW() WHERE clientId = ? AND chamadoId = ?",
     [ticketStatus, input.clientId, input.ticketId]
   ).catch(() => {});
+
+  // Garante venda idempotente em ERP > Vendas ao avançar além de "Novo Pedido"
+  if (input.stageLabel !== "Novo Pedido" && !existing.erpSalePublicId) {
+    const ensured = await ensureErpSaleForDeliveryOrder(
+      {
+        clientId: input.clientId,
+        order: existing,
+        actorUserId: input.actorUserId,
+        actorUserName: input.actorUserName,
+      },
+      pool
+    );
+    if (ensured?.publicId) {
+      existing.erpSalePublicId = ensured.publicId;
+    }
+  }
 
   if (deliveryStatus === "delivered") {
     await updateErpSaleStatusForDelivery(
@@ -2907,6 +3108,9 @@ export async function cancelDeliveryOrder(
   const existing = await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool);
   if (!existing) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Pedido de delivery não encontrado." });
+  }
+  if (existing.deliveryStatus === "canceled") {
+    return existing;
   }
 
   await pool.execute(

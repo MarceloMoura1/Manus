@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   Bike,
   Check,
+  ChefHat,
   Copy,
   ExternalLink,
   Home as HomeIcon,
@@ -11,6 +12,7 @@ import {
   Play,
   ShieldCheck,
   UserPlus,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -139,6 +141,36 @@ export function DeliveryTicketCard({
       onStatusChanged?.();
     },
     onError: (err) => toast.error(err.message || "Falha ao atualizar etapa."),
+  });
+
+  const confirmKitchenMutation = trpc.delivery.confirmOrderToKitchen.useMutation({
+    onSuccess: async (res) => {
+      toast.success(
+        res.erpSaleCreated
+          ? "Pedido aceito, enviado para a cozinha (Em Preparo) e venda gerada em ERP > Vendas!"
+          : "Pedido confirmado e enviado para a cozinha (Em Preparo)!"
+      );
+      await Promise.all([
+        utils.delivery.getByTicket.invalidate({ ticketId }),
+        utils.delivery.liveOverview.invalidate(),
+        utils.delivery.myQueue.invalidate(),
+      ]);
+      onStatusChanged?.();
+    },
+    onError: (err) => toast.error(err.message || "Não foi possível aceitar o pedido."),
+  });
+
+  const cancelOrderMutation = trpc.delivery.cancelOrder.useMutation({
+    onSuccess: async () => {
+      toast.success("Pedido cancelado e sincronizado com o ERP.");
+      await Promise.all([
+        utils.delivery.getByTicket.invalidate({ ticketId }),
+        utils.delivery.liveOverview.invalidate(),
+        utils.delivery.myQueue.invalidate(),
+      ]);
+      onStatusChanged?.();
+    },
+    onError: (err) => toast.error(err.message || "Não foi possível cancelar o pedido."),
   });
 
   const startRouteMutation = trpc.delivery.startRoute.useMutation({
@@ -327,25 +359,80 @@ export function DeliveryTicketCard({
           </div>
         </div>
 
-        <Button
-          type="button"
-          data-testid="start-delivery-route-btn"
-          disabled={
-            startRouteMutation.isPending ||
-            order.deliveryStatus === "delivered" ||
-            order.deliveryStatus === "canceled"
-          }
-          onClick={() => startRouteMutation.mutate({ ticketId })}
-          className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-9 px-4 rounded-xl gap-1.5 shadow-xs shrink-0 cursor-pointer"
-        >
-          <Play className="h-3.5 w-3.5" />
-          {startRouteMutation.isPending
-            ? "Iniciando rota..."
-            : order.deliveryStatus === "in_route"
-              ? "Reenviar Link / Em Rota"
-              : "Iniciar Rota (WhatsApp)"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {order.stageLabel === "Novo Pedido" && order.deliveryStatus !== "canceled" && (
+            <Button
+              type="button"
+              data-testid="confirm-order-to-kitchen-btn"
+              disabled={confirmKitchenMutation.isPending}
+              onClick={() => confirmKitchenMutation.mutate({ ticketId })}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-9 px-4 rounded-xl gap-1.5 shadow-sm cursor-pointer"
+            >
+              <ChefHat className="h-4 w-4" />
+              {confirmKitchenMutation.isPending ? "Enviando..." : "Aceitar e Enviar p/ Cozinha"}
+            </Button>
+          )}
+
+          {order.stageLabel !== "Novo Pedido" && (
+            <Button
+              type="button"
+              data-testid="start-delivery-route-btn"
+              disabled={
+                startRouteMutation.isPending ||
+                order.deliveryStatus === "delivered" ||
+                order.deliveryStatus === "canceled"
+              }
+              onClick={() => startRouteMutation.mutate({ ticketId })}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs h-9 px-4 rounded-xl gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {startRouteMutation.isPending
+                ? "Iniciando rota..."
+                : order.deliveryStatus === "in_route"
+                  ? "Reenviar Link / Em Rota"
+                  : "Iniciar Rota (WhatsApp)"}
+            </Button>
+          )}
+
+          {order.deliveryStatus !== "delivered" && order.deliveryStatus !== "canceled" && (
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="cancel-delivery-order-btn"
+              disabled={cancelOrderMutation.isPending}
+              onClick={() =>
+                cancelOrderMutation.mutate({
+                  ticketId,
+                  reason:
+                    order.stageLabel === "Novo Pedido"
+                      ? "Pedido recusado na conferência"
+                      : "Pedido cancelado pelo operador",
+                })
+              }
+              className="h-9 px-3 rounded-xl text-xs font-semibold border-rose-200 dark:border-rose-900/70 bg-white dark:bg-slate-950 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 gap-1.5 cursor-pointer"
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              {cancelOrderMutation.isPending
+                ? "Cancelando..."
+                : order.stageLabel === "Novo Pedido"
+                  ? "Recusar"
+                  : "Cancelar"}
+            </Button>
+          )}
+        </div>
       </div>
+
+      {/* Aviso de conferência em 1 clique enquanto estiver em Novo Pedido */}
+      {order.stageLabel === "Novo Pedido" && order.deliveryStatus !== "canceled" && (
+        <div
+          data-testid="delivery-pending-conference-banner"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <p className="leading-relaxed">
+            <strong>Aguardando conferência:</strong> clique em <strong>Aceitar e Enviar p/ Cozinha</strong> para confirmar o pedido em <strong>Em Preparo</strong> e gerar automaticamente a venda em <strong>ERP &gt; Vendas</strong>.
+          </p>
+        </div>
+      )}
 
       {/* Stepper Horizontal de Etapas */}
       <div

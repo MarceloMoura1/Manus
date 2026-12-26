@@ -9,6 +9,7 @@ import {
   assignMotoboyToOrder,
   cancelDeliveryOrder,
   completeDeliveryOrder,
+  confirmRestaurantOrderToKitchen,
   createDeliveryOrderForTicket,
   createRestaurantOrderWithTicket,
   ensureRestaurantTicketStatuses,
@@ -224,6 +225,18 @@ export const deliveryRouter = router({
         isAdmin: auth.isAdmin,
       });
       return { ok: true, order };
+    }),
+
+  confirmOrderToKitchen: megadeskProcedure
+    .input(z.object({ ticketId: z.string().min(1) }))
+    .mutation(async ({ input, ctx }) => {
+      const actor = await getActiveClientUser(ctx.tenantId, ctx.operationalUserId ?? "");
+      return confirmRestaurantOrderToKitchen({
+        clientId: ctx.tenantId,
+        ticketId: input.ticketId,
+        actorUserId: actor?.userId || ctx.operationalUserId,
+        actorUserName: actor?.userName || ctx.userEmail || "Operador",
+      });
     }),
 
   updateStage: megadeskProcedure

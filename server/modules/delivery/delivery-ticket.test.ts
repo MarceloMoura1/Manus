@@ -7,7 +7,9 @@ import {
   acceptDeliveryOrder,
   assignMotoboyToOrder,
   buildStartRouteWhatsAppMessage,
+  cancelDeliveryOrder,
   completeDeliveryOrder,
+  confirmRestaurantOrderToKitchen,
   createRestaurantOrderWithTicket,
   ensureRestaurantTicketStatuses,
   getDeliveryLiveOverview,
@@ -714,6 +716,17 @@ function createFakeDeliveryPool(
           existing.stage_label = "Entregue";
           existing.delivered_at = new Date();
           existing.tracking_expires_at = params[0] instanceof Date ? params[0] : null;
+        }
+        return [{ affectedRows: existing ? 1 : 0 }, []];
+      }
+
+      if (q.startsWith("UPDATE megadesk_delivery_orders SET delivery_status = 'canceled'")) {
+        const key = `${String(params[0])}:${String(params[1])}`;
+        const existing = orders.get(key);
+        if (existing) {
+          existing.delivery_status = "canceled";
+          existing.stage_label = "Cancelado";
+          existing.tracking_expires_at = new Date();
         }
         return [{ affectedRows: existing ? 1 : 0 }, []];
       }
@@ -1716,7 +1729,23 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     expect(ingested.deliveryOrder.orderTotal).toBe(94);
     expect(ingested.deliveryOrder.items).toHaveLength(2);
     expect(ingested.deliveryOrder.stageLabel).toBe("Novo Pedido");
-    expect(ingested.deliveryOrder.erpSalePublicId).toBeTruthy();
+    // Fase 2: em "Novo Pedido", aguarda conferência/aceite antes de virar venda definitiva no ERP
+    expect(ingested.deliveryOrder.erpSalePublicId).toBeNull();
+    expect(pool.erpSales).toHaveLength(0);
+
+    // 3) Aceite em 1 clique ("Aceitar e Enviar p/ Cozinha") -> Em Preparo + Venda automática em ERP > Vendas
+    const confirmed = await confirmRestaurantOrderToKitchen(
+      {
+        clientId: "tenant-rest",
+        ticketId: "ticket-e2e-1",
+        actorUserId: "chef-1",
+        actorUserName: "Cozinha",
+      },
+      pool
+    );
+    expect(confirmed.order.stageLabel).toBe("Em Preparo");
+    expect(confirmed.erpSaleCreated).toBe(true);
+    expect(confirmed.order.erpSalePublicId).toBeTruthy();
 
     // Venda sincronizada automaticamente em ERP > Vendas
     expect(pool.erpSales).toHaveLength(1);
@@ -1727,19 +1756,20 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     expect(pool.erpSales[0].status).toBe("confirmed");
     expect(pool.erpSaleItems).toHaveLength(2);
 
-    // 3) Automação total de etapas + sincronização com status do ticket + Histórico do Ticket
-    // Cozinha inicia preparo -> Em Preparo (ticket = in_progress)
-    const prep = await updateDeliveryStage(
+    // Idempotência: clicar novamente não duplica a venda no ERP
+    const confirmedAgain = await confirmRestaurantOrderToKitchen(
       {
         clientId: "tenant-rest",
         ticketId: "ticket-e2e-1",
-        stageLabel: "Em Preparo",
         actorUserId: "chef-1",
         actorUserName: "Cozinha",
       },
       pool
     );
-    expect(prep.stageLabel).toBe("Em Preparo");
+    expect(confirmedAgain.alreadyConfirmed).toBe(true);
+    expect(confirmedAgain.erpSaleCreated).toBe(false);
+    expect(confirmedAgain.erpSalePublicId).toBe(confirmed.erpSalePublicId);
+    expect(pool.erpSales).toHaveLength(1);
 
     // Motoboy aceita corrida -> Pronto p/ Motoboy (ticket = waiting)
     const accepted = await acceptDeliveryOrder(
@@ -1854,7 +1884,7 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     let seq = 0;
     const createTicketMock = vi.fn().mockImplementation(async () => ({ id: `t-fin-${++seq}`, number: 800 + seq }));
 
-    // Caso A: Pedido pago online no Site -> já nasce QUITADO (Recebido = Total, status = settled)
+    // Caso A: Pedido pago online no Site -> entra em Novo Pedido e ao aceitar gera venda QUITADA (settled)
     const onlineOrder = await ingestExternalDeliveryOrder(
       {
         clientId: "tenant-rest",
@@ -1866,6 +1896,10 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
       },
       { pool, createTicket: createTicketMock as any }
     );
+    const onlineConfirmed = await confirmRestaurantOrderToKitchen(
+      { clientId: "tenant-rest", ticketId: onlineOrder.ticket.id, actorUserId: "admin", actorUserName: "Admin" },
+      pool
+    );
 
     expect(pool.financialEntries).toHaveLength(1);
     expect(pool.financialEntries[0].status).toBe("settled");
@@ -1873,7 +1907,7 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     expect(pool.financialSettlements[0].amount_cents).toBe(7000);
     expect(pool.saleOrderEvents).toHaveLength(1);
 
-    // Caso B: Pedido com pagamento na entrega (WhatsApp) -> nasce open (pendente) e quita ao concluir entrega!
+    // Caso B: Pedido com pagamento na entrega (WhatsApp) -> ao aceitar nasce open e quita ao concluir entrega!
     const codOrder = await ingestExternalDeliveryOrder(
       {
         clientId: "tenant-rest",
@@ -1884,6 +1918,10 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
         items: [{ productPublicId: "33333333-3333-4333-8333-333333333333", name: "Pizza Margherita", quantity: 2 }],
       },
       { pool, createTicket: createTicketMock as any }
+    );
+    await confirmRestaurantOrderToKitchen(
+      { clientId: "tenant-rest", ticketId: codOrder.ticket.id, actorUserId: "admin", actorUserName: "Admin" },
+      pool
     );
 
     expect(pool.financialEntries).toHaveLength(2);
@@ -1935,7 +1973,7 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
       expect(src).not.toContain("apikey");
       expect(src).toContain("tile.openstreetmap.org");
     }
-    expect(onlineOrder.deliveryOrder.erpSalePublicId).toBeTruthy();
+    expect(onlineConfirmed.order.erpSalePublicId).toBeTruthy();
   });
 
   it("atualizações sequenciais de updateMotoboyLocation refletem imediatamente em liveOverview e publicTrackByToken escolhendo a coordenada mais recente", async () => {
@@ -2152,5 +2190,99 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     );
     expect(reassigned.motoboyUserId).toBe("mb-2");
     expect(reassigned.acceptedAt).toBeNull();
+  });
+
+  it("cancelamento de pedido já aceito cancela a venda vinculada em ERP > Vendas sem duplicar e recusa em Novo Pedido não cria venda", async () => {
+    const pool = createFakeDeliveryPool(
+      [{ client_id: "tenant-rest", niche_profile: "restaurante", enabled_modules: null }],
+      [],
+      {
+        products: [
+          {
+            id: 201,
+            public_id: "44444444-4444-4444-8444-444444444444",
+            client_id: "tenant-rest",
+            name: "Combo Sushi",
+            sku: "SUS-01",
+            category: "Japonês",
+            sale_price_cents: 8000,
+            active: 1,
+          },
+        ],
+        crmClients: [
+          {
+            crm_client_id: "crm-cancel-1",
+            client_id: "tenant-rest",
+            company_name: "Ana Costa",
+            responsible_name: "Ana Costa",
+            cpf_cnpj: null,
+            phone: "5541998887766",
+            whatsapp: "5541998887766",
+            email: "ana@test.com",
+            address: "Rua XV, 500",
+            city: "Curitiba",
+            state: "PR",
+            cep: "80020-000",
+            lifecycle_state: "active",
+          },
+        ],
+      }
+    );
+
+    let seq = 0;
+    const createTicketMock = vi.fn().mockImplementation(async () => ({ id: `t-cancel-${++seq}`, number: 950 + seq }));
+
+    // 1) Recusa ainda em Novo Pedido -> não gera nenhuma venda no ERP
+    const refusedOrder = await ingestExternalDeliveryOrder(
+      {
+        clientId: "tenant-rest",
+        orderSource: "whatsapp",
+        customerPhone: "41998887766",
+        paymentMethod: "Pix",
+        deliveryFee: 8,
+        items: [{ productPublicId: "44444444-4444-4444-8444-444444444444", name: "Combo Sushi", quantity: 1 }],
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+    expect(pool.erpSales).toHaveLength(0);
+    const afterRefuse = await cancelDeliveryOrder(
+      { clientId: "tenant-rest", ticketId: refusedOrder.ticket.id, reason: "Fora da área" },
+      pool
+    );
+    expect(afterRefuse.deliveryStatus).toBe("canceled");
+    expect(pool.erpSales).toHaveLength(0);
+
+    // 2) Pedido aceito (venda gerada) e depois cancelado -> marca venda vinculada como cancelled sem duplicar
+    const acceptedThenCanceled = await ingestExternalDeliveryOrder(
+      {
+        clientId: "tenant-rest",
+        orderSource: "site",
+        customerPhone: "41998887766",
+        paymentMethod: "Pix",
+        deliveryFee: 8,
+        items: [{ productPublicId: "44444444-4444-4444-8444-444444444444", name: "Combo Sushi", quantity: 2 }],
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+    const confirmed = await confirmRestaurantOrderToKitchen(
+      { clientId: "tenant-rest", ticketId: acceptedThenCanceled.ticket.id, actorUserId: "op-1", actorUserName: "Caixa" },
+      pool
+    );
+    expect(confirmed.order.stageLabel).toBe("Em Preparo");
+    expect(pool.erpSales).toHaveLength(1);
+    expect(pool.erpSales[0].status).toBe("confirmed");
+
+    await cancelDeliveryOrder(
+      { clientId: "tenant-rest", ticketId: acceptedThenCanceled.ticket.id, reason: "Cliente desistiu" },
+      pool
+    );
+    // Cancelar segunda vez é idempotente
+    const canceledAgain = await cancelDeliveryOrder(
+      { clientId: "tenant-rest", ticketId: acceptedThenCanceled.ticket.id, reason: "Cliente desistiu" },
+      pool
+    );
+    expect(canceledAgain.deliveryStatus).toBe("canceled");
+    expect(pool.erpSales).toHaveLength(1);
+    expect(pool.erpSales[0].status).toBe("cancelled");
   });
 });
