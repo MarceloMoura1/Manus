@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
   <script>document.documentElement.classList.add("js");</script>
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=2" />
 </head>
 <body>
 
@@ -66,6 +66,8 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   </defs>
 </svg>
 
@@ -128,7 +130,6 @@
 <section class="hero" id="inicio">
   <canvas class="hero-net" id="heroNet" aria-hidden="true"></canvas>
   <div class="hero-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
-  <div class="hero-grid" aria-hidden="true"></div>
 
   <div class="container hero-inner">
     <div class="hero-copy">
@@ -186,11 +187,81 @@
   <a class="scroll-cue" href="#showcase" aria-label="Rolar para baixo"><span></span></a>
 </section>
 
-<!-- ============ VITRINE DA ARTE ============ -->
+<!-- ============ VITRINE DA MARCA (VETORIAL / ULTRA-HD) ============ -->
 <section class="showcase" id="showcase">
   <div class="container">
-    <div class="art-frame" data-tilt data-reveal="zoom">
-      <img src="assets/img/art-hero.webp" alt="MegaDesk — Toda a sua empresa, conectada por inteligência. Gestão, Automação, Vendas, Resultados." width="2048" height="684" loading="eager" />
+    <div class="art-frame brand-stage" data-tilt data-reveal="zoom" role="img" aria-label="MegaDesk — Toda a sua empresa, conectada por inteligência. Gestão, Automação, Vendas, Resultados.">
+      <svg class="stage-bg" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <radialGradient id="sb-r1" cx="92%" cy="18%" r="48%">
+            <stop offset="0%" stop-color="#2575ff" stop-opacity=".75"/>
+            <stop offset="45%" stop-color="#1138a8" stop-opacity=".3"/>
+            <stop offset="100%" stop-color="#030714" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="sb-r2" cx="24%" cy="56%" r="36%">
+            <stop offset="0%" stop-color="#167dff" stop-opacity=".38"/>
+            <stop offset="55%" stop-color="#6b4dff" stop-opacity=".12"/>
+            <stop offset="100%" stop-color="#030714" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="sb-ribbon" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#09122c"/>
+            <stop offset="55%" stop-color="#0c1c47"/>
+            <stop offset="100%" stop-color="#060c1f"/>
+          </linearGradient>
+          <linearGradient id="sb-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#27e3ff" stop-opacity=".12"/>
+            <stop offset="48%" stop-color="#4da6ff" stop-opacity=".95"/>
+            <stop offset="72%" stop-color="#27e3ff" stop-opacity="1"/>
+            <stop offset="100%" stop-color="#2468ff" stop-opacity=".15"/>
+          </linearGradient>
+          <linearGradient id="sb-rim-l" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#4da6ff" stop-opacity=".45"/>
+            <stop offset="100%" stop-color="#2468ff" stop-opacity="0"/>
+          </linearGradient>
+          <filter id="sb-glow" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="5" result="b"/>
+            <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+        <rect width="1200" height="420" fill="#030612"/>
+        <rect width="1200" height="420" fill="url(#sb-r1)"/>
+        <rect width="1200" height="420" fill="url(#sb-r2)"/>
+        <!-- Plano geométrico diagonal sutil ao centro -->
+        <path d="M-40 420 L480 -20 L1020 -20 L620 420 Z" fill="#0a1638" fill-opacity=".32"/>
+        <!-- Onda escultural inferior esquerda -->
+        <path d="M-20 210 C 65 245, 90 315, 220 355 L 360 440 L -20 440 Z" fill="url(#sb-ribbon)" opacity=".9"/>
+        <path d="M-10 212 C 68 248, 92 315, 220 355 L 340 428" fill="none" stroke="url(#sb-rim-l)" stroke-width="1.6"/>
+        <!-- Curva escultural principal na direita (inspirada na arte oficial) -->
+        <path d="M915 -20 C 905 70, 995 112, 1085 158 C 1152 192, 1154 242, 1082 288 C 1002 338, 915 385, 865 440 L 1220 440 L 1220 -20 Z" fill="url(#sb-ribbon)" opacity=".92"/>
+        <path d="M925 -20 C 915 68, 1000 110, 1088 156 C 1158 192, 1158 244, 1084 290 C 1005 340, 920 385, 872 440" fill="none" stroke="url(#sb-rim)" stroke-width="2.4" filter="url(#sb-glow)"/>
+        <path class="stage-pulse" d="M925 -20 C 915 68, 1000 110, 1088 156 C 1158 192, 1158 244, 1084 290 C 1005 340, 920 385, 872 440" fill="none" stroke="#8ff5ff" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+
+      <div class="stage-content">
+        <div class="stage-main">
+          <div class="stage-cube">
+            <span class="stage-cube-halo"></span>
+            <img src="assets/img/logo-icon.webp" alt="Ícone MegaDesk" width="176" height="176" loading="eager" />
+            <span class="stage-cube-floor"></span>
+          </div>
+          <div class="stage-brand">
+            <div class="stage-wordmark">Mega<span>Desk</span></div>
+            <p class="stage-tagline">Toda a sua empresa,<br/><span>conectada por inteligência.</span></p>
+          </div>
+          <div class="stage-divider" aria-hidden="true"></div>
+          <ul class="stage-pillars">
+            <li>Gestão</li>
+            <li>Automação</li>
+            <li>Vendas</li>
+            <li>Resultados</li>
+          </ul>
+        </div>
+
+        <div class="stage-foot">
+          <span>Tecnologia que trabalha por você</span>
+          <i aria-hidden="true"></i>
+        </div>
+      </div>
       <span class="art-shine"></span>
     </div>
     <div class="showcase-words" data-reveal="up">
@@ -274,42 +345,9 @@
   </div>
 </section>
 
-<!-- ============ 3 CAMADAS ============ -->
-<section class="section layers" id="camadas">
-  <div class="container">
-    <div class="sec-head center" data-reveal="up">
-      <span class="eyebrow"><i class="pulse-dot"></i>Arquitetura do produto</span>
-      <h2>Três camadas que trabalham <span class="grad">como uma só</span></h2>
-    </div>
-    <div class="layers-grid">
-      <article class="layer-card spot" data-reveal="up" data-tilt>
-        <span class="layer-num">01</span>
-        <span class="layer-ico"><svg class="ic"><use href="#i-layers"/></svg></span>
-        <h3>Módulos principais</h3>
-        <p>As áreas onde a operação acontece todos os dias.</p>
-        <ul class="tags"><li>Atendimento</li><li>Tickets</li><li>CRM</li><li>ERP</li><li>Rastreamento</li></ul>
-      </article>
-      <article class="layer-card spot" data-reveal="up" style="--d:.12s" data-tilt>
-        <span class="layer-num">02</span>
-        <span class="layer-ico"><svg class="ic"><use href="#i-link"/></svg></span>
-        <h3>Recursos transversais</h3>
-        <p>O que atravessa todos os módulos e mantém o contexto.</p>
-        <ul class="tags"><li>Histórico unificado</li><li>Etiquetas</li><li>Notas com @menções</li><li>Respostas rápidas</li><li>SLA</li><li>Tarefas e agenda</li></ul>
-      </article>
-      <article class="layer-card spot featured" data-reveal="up" style="--d:.24s" data-tilt>
-        <span class="layer-num">03</span>
-        <span class="layer-ico"><svg class="ic"><use href="#i-sparkles"/></svg></span>
-        <h3>IA operacional</h3>
-        <p>Um “funcionário digital” que atende, prospecta e apoia a equipe — sempre com confirmação humana nas ações críticas.</p>
-        <ul class="tags"><li>Atendimento 24/7</li><li>Prospecção B2B</li><li>Qualificação de leads</li><li>Rotinas e relatórios</li></ul>
-      </article>
-    </div>
-  </div>
-</section>
-
-<!-- ============ PLATAFORMA (BENTO) ============ -->
+<!-- ============ PLATAFORMA (BENTO APRIMORADO) ============ -->
 <section class="section" id="plataforma">
-  <div class="section-bg bg-reflect" aria-hidden="true"></div>
+  <div class="sec-ambient amb-plat" aria-hidden="true"></div>
   <div class="container">
     <div class="sec-head center" data-reveal="up">
       <span class="eyebrow"><i class="pulse-dot"></i>A plataforma</span>
@@ -318,49 +356,65 @@
     </div>
 
     <div class="bento">
-      <article class="b-card spot b-wide" data-reveal="up">
+      <article class="b-card spot featured b-wide" data-reveal="up" data-tilt>
+        <span class="card-num">01</span>
         <span class="b-ico"><svg class="ic"><use href="#i-dash"/></svg></span>
         <h3>Home — centro de comando</h3>
         <p>O cockpit diário de cada usuário: indicadores do período (hoje, 7 dias, 30 dias ou mês atual), briefing inteligente no topo, blocos personalizáveis e o checklist de <b>Tarefas do Dia</b> com sugestões de prioridade em 1 clique.</p>
-        <div class="b-meter"><span style="--w:82%"></span><span style="--w:56%"></span><span style="--w:68%"></span></div>
+        <ul class="tags"><li>Briefing IA</li><li>Tarefas do Dia</li><li>Blocos personalizáveis</li></ul>
+        <div class="b-meter"><span style="--w:84%"></span><span style="--w:62%"></span><span style="--w:74%"></span></div>
       </article>
-      <article class="b-card spot" data-reveal="up" style="--d:.08s">
+      <article class="b-card spot" data-reveal="up" style="--d:.07s" data-tilt>
+        <span class="card-num">02</span>
         <span class="b-ico"><svg class="ic"><use href="#i-message"/></svg></span>
         <h3>Atendimento</h3>
-        <p>Inbox omnichannel do WhatsApp para toda a equipe, em tempo real.</p>
+        <p>Inbox omnichannel do WhatsApp em tempo real para toda a equipe usar o mesmo número com filas, áudios, anexos e notas internas.</p>
+        <ul class="tags"><li>Multi-atendente</li><li>Notas @menções</li></ul>
       </article>
-      <article class="b-card spot" data-reveal="up" style="--d:.16s">
-        <span class="b-ico"><svg class="ic"><use href="#i-ticket"/></svg></span>
+      <article class="b-card spot" data-reveal="up" style="--d:.14s" data-tilt>
+        <span class="card-num">03</span>
+        <span class="b-ico violet"><svg class="ic"><use href="#i-ticket"/></svg></span>
         <h3>Tickets</h3>
-        <p>Suporte e operação com fluxo padrão e fluxo para restaurantes.</p>
+        <p>Gestão de demandas com linha do tempo, SLA e duas experiências prontas: suporte padrão e operação de restaurante/delivery.</p>
+        <ul class="tags"><li>Suporte padrão</li><li>Fluxo restaurante</li></ul>
       </article>
 
-      <article class="b-card spot" data-reveal="up">
+      <article class="b-card spot" data-reveal="up" data-tilt>
+        <span class="card-num">04</span>
         <span class="b-ico"><svg class="ic"><use href="#i-funnel"/></svg></span>
-        <h3>CRM</h3>
-        <p>Clientes 360, leads, prospecção B2B, funil, propostas e muito mais.</p>
+        <h3>CRM Comercial</h3>
+        <p>Clientes 360°, base de leads, prospecção B2B, funil Kanban, propostas em PDF e automações ligadas ao WhatsApp.</p>
+        <ul class="tags"><li>Funil Kanban</li><li>Prospecção B2B</li></ul>
       </article>
-      <article class="b-card spot" data-reveal="up" style="--d:.08s">
-        <span class="b-ico"><svg class="ic"><use href="#i-package"/></svg></span>
-        <h3>ERP</h3>
-        <p>Produtos, estoque, vendas, compras, financeiro e fiscal conectados.</p>
+      <article class="b-card spot" data-reveal="up" style="--d:.07s" data-tilt>
+        <span class="card-num">05</span>
+        <span class="b-ico cyan"><svg class="ic"><use href="#i-package"/></svg></span>
+        <h3>ERP Integrado</h3>
+        <p>Catálogo de produtos e serviços, estoque, vendas, compras, fornecedores, financeiro e fiscal conversando com o comercial.</p>
+        <ul class="tags"><li>Estoque &amp; Vendas</li><li>Financeiro</li></ul>
       </article>
-      <article class="b-card spot b-wide" data-reveal="up" style="--d:.16s">
-        <span class="b-ico"><svg class="ic"><use href="#i-pin"/></svg></span>
-        <h3>Rastreamento e portal do motoboy</h3>
-        <p>Torre de controle logística com acompanhamento de entregas ao vivo, link público de acompanhamento para o cliente e tela mobile para o entregador, com GPS e extrato.</p>
+      <article class="b-card spot featured b-wide" data-reveal="up" style="--d:.14s" data-tilt>
+        <span class="card-num">06</span>
+        <span class="b-ico cyan"><svg class="ic"><use href="#i-pin"/></svg></span>
+        <h3>Rastreamento: motoboy, Correios e transportadoras</h3>
+        <p>Torre de controle logística completa: entregas locais com <b>GPS ao vivo do motoboy</b>, acompanhamento de <b>Correios e transportadoras em geral</b> e link público para o cliente final.</p>
+        <ul class="tags"><li>Portal do motoboy</li><li>Correios &amp; Transportadoras</li><li>Link público</li></ul>
         <div class="b-route"><i></i><i></i><i></i><i></i><em></em></div>
       </article>
 
-      <article class="b-card spot b-wide b-ai" data-reveal="up">
-        <span class="b-ico"><svg class="ic"><use href="#i-sparkles"/></svg></span>
+      <article class="b-card spot featured b-wide b-ai" data-reveal="up" data-tilt>
+        <span class="card-num">07</span>
+        <span class="b-ico violet"><svg class="ic"><use href="#i-sparkles"/></svg></span>
         <h3>Assistente IA</h3>
-        <p>Um copiloto que entende texto e áudio, consulta Atendimento, Tickets, CRM e ERP, sugere prioridades e executa ações assistidas — com histórico privado por usuário.</p>
+        <p>Copiloto operacional com histórico privado por usuário: entende texto e áudio, consulta Atendimento, Tickets, CRM e ERP, roda rotinas automáticas e pede <b>confirmação humana</b> antes de ações críticas.</p>
+        <ul class="tags"><li>Texto e áudio</li><li>Rotinas programadas</li><li>Aprovação humana</li></ul>
       </article>
-      <article class="b-card spot b-wide" data-reveal="up" style="--d:.1s">
+      <article class="b-card spot b-wide" data-reveal="up" style="--d:.08s" data-tilt>
+        <span class="card-num">08</span>
         <span class="b-ico"><svg class="ic"><use href="#i-sliders"/></svg></span>
-        <h3>Configurações, notificações e personalização</h3>
-        <p>Equipe e permissões, atendimento, notificações internas, central de ajuda e tema claro/escuro. Administradores ainda contam com o construtor visual de fluxos do bot.</p>
+        <h3>Configurações, Bot &amp; Personalização</h3>
+        <p>Gestão de equipe e permissões, regras de atendimento, notificações internas, central de ajuda, tema claro/escuro e <b>construtor visual de fluxos do bot</b>.</p>
+        <ul class="tags"><li>Construtor de Bot</li><li>Permissões</li><li>Claro / Escuro</li></ul>
       </article>
     </div>
   </div>
@@ -473,31 +527,69 @@
         <!-- Rastreamento -->
         <div class="tabpanel" role="tabpanel" id="p-rastr" aria-labelledby="t-rastr" hidden>
           <div class="tp-copy">
-            <h3>Rastreamento ao vivo e portal do motoboy</h3>
-            <p>Acompanhamento de entregas, despachos e status logísticos, habilitado conforme o nicho da sua empresa.</p>
+            <h3>Rastreamento ao vivo: motoboy, Correios e transportadoras</h3>
+            <p>Uma única torre de controle logística para entregas locais em tempo real e despachos nacionais pelos Correios ou transportadoras em geral.</p>
             <ul class="ticks">
-              <li>Torre de controle com todas as entregas em andamento</li>
-              <li>Link público de acompanhamento para o cliente final</li>
-              <li>Portal mobile do motoboy: entregas, GPS ao vivo e extrato</li>
-              <li>Integração com o fluxo de pedidos e tickets de restaurante</li>
+              <li><b>Motoboy e delivery local:</b> portal mobile com GPS ao vivo, rota em tempo real, código de confirmação e extrato</li>
+              <li><b>Correios e transportadoras em geral:</b> acompanhamento unificado de objetos (Correios, Jadlog e transportadoras) com status automático</li>
+              <li><b>Link público de acompanhamento:</b> transparência total para o cliente acompanhar a entrega direto pelo celular</li>
+              <li><b>Avisos automáticos no WhatsApp:</b> reduza perguntas repetitivas avisando cada mudança de etapa da entrega</li>
             </ul>
           </div>
           <div class="tp-visual">
-            <div class="mock mock-map">
-              <div class="mock-bar"><i></i><i></i><i></i><span>MegaDesk · Rastreamento</span></div>
-              <div class="map">
-                <svg viewBox="0 0 400 240" preserveAspectRatio="none" aria-hidden="true">
-                  <defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8a5cff"/><stop offset=".5" stop-color="#2468ff"/><stop offset="1" stop-color="#27e3ff"/></linearGradient></defs>
-                  <g class="streets"><path d="M0 60H400M0 130H400M0 190H400M70 0V240M170 0V240M270 0V240M350 0V240"/></g>
-                  <path id="routePath" class="route" d="M40 200 C 90 200 90 130 150 130 S 220 60 280 80 S 340 60 360 40"/>
-                </svg>
-                <span class="pin start"></span><span class="pin end"></span>
-                <span class="courier" id="courier"></span>
+            <div class="mock mock-map" id="trackMock">
+              <div class="mock-bar">
+                <i></i><i></i><i></i><span>MegaDesk · Rastreamento</span>
+                <div class="track-switch" role="tablist" aria-label="Modo de rastreamento">
+                  <button type="button" class="on" data-track-mode="motoboy"><svg class="ic"><use href="#i-pin"/></svg>Motoboy</button>
+                  <button type="button" data-track-mode="carriers"><svg class="ic"><use href="#i-truck"/></svg>Correios / Transp.</button>
+                </div>
               </div>
-              <div class="track-card">
-                <span class="av a2">JP</span>
-                <div><strong>Pedido #4D-1827 · Em rota</strong><small>Chegada estimada em 12 min</small></div>
-                <span class="chip live">Ao vivo</span>
+
+              <div class="track-pane active" data-track-pane="motoboy">
+                <div class="map">
+                  <svg viewBox="0 0 400 240" preserveAspectRatio="none" aria-hidden="true">
+                    <defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8a5cff"/><stop offset=".5" stop-color="#2468ff"/><stop offset="1" stop-color="#27e3ff"/></linearGradient></defs>
+                    <g class="streets"><path d="M0 60H400M0 130H400M0 190H400M70 0V240M170 0V240M270 0V240M350 0V240"/></g>
+                    <path id="routePath" class="route" d="M40 200 C 90 200 90 130 150 130 S 220 60 280 80 S 340 60 360 40"/>
+                  </svg>
+                  <span class="pin start"></span><span class="pin end"></span>
+                  <span class="courier" id="courier"></span>
+                </div>
+                <div class="track-card">
+                  <span class="av a2">JP</span>
+                  <div><strong>Pedido #4D-1827 · Em rota com motoboy</strong><small>GPS ao vivo · Chegada estimada em 12 min</small></div>
+                  <span class="chip live">Ao vivo</span>
+                </div>
+              </div>
+
+              <div class="track-pane" data-track-pane="carriers" hidden>
+                <div class="carrier-view">
+                  <div class="carrier-box">
+                    <div class="carrier-top">
+                      <div><span class="carrier-badge">Correios · SEDEX</span><strong>Objeto BR-849201458-SP</strong></div>
+                      <span class="chip live">Em trânsito</span>
+                    </div>
+                    <div class="carrier-steps">
+                      <span class="done"><b>Postado</b><small>Curitiba/PR</small></span>
+                      <span class="done"><b>Em trânsito</b><small>Unid. Tratamento</small></span>
+                      <span class="now"><b>Saiu p/ entrega</b><small>Hoje · 14:20</small></span>
+                      <span><b>Entregue</b><small>Prev. hoje</small></span>
+                    </div>
+                  </div>
+                  <div class="carrier-list">
+                    <div class="c-row">
+                      <span class="c-ico"><svg class="ic"><use href="#i-truck"/></svg></span>
+                      <div><strong>Jadlog · #JL-309184</strong><small>Pedido #1042 · Em rota regional · Notificação WhatsApp ativa</small></div>
+                      <em class="s prog">Em rota</em>
+                    </div>
+                    <div class="c-row">
+                      <span class="c-ico"><svg class="ic"><use href="#i-package"/></svg></span>
+                      <div><strong>Transportadora Alfa · NF 4821</strong><small>Carga fracionada · Previsão de chegada amanhã às 11h</small></div>
+                      <em class="s open">Despachado</em>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -565,86 +657,194 @@
   </div>
 </section>
 
-<!-- ============ CRM EM DETALHE ============ -->
-<section class="section" id="crm">
+<!-- ============ CRM & ERP UNIFICADOS COM ALTERNADOR ============ -->
+<section class="section suite-sec" id="crm">
+  <span id="erp" class="anchor-alias" aria-hidden="true"></span>
+  <div class="sec-ambient amb-suite" aria-hidden="true"></div>
   <div class="container">
     <div class="sec-head center" data-reveal="up">
-      <span class="eyebrow"><i class="pulse-dot"></i>CRM</span>
-      <h2>Um CRM completo, <span class="grad">nascido no WhatsApp</span></h2>
-      <p>Nove áreas pensadas para vender mais sem perder nenhuma oportunidade pelo caminho.</p>
+      <span class="eyebrow"><i class="pulse-dot"></i>CRM &amp; ERP integrados</span>
+      <h2>Comercial e retaguarda <span class="grad">no mesmo ecossistema</span></h2>
+      <p>Alterne entre <b>CRM Comercial</b> e <b>ERP Operacional</b> para explorar em detalhes tudo o que cada módulo entrega para sua equipe.</p>
     </div>
 
-    <div class="grid grid-3">
-      <article class="f-card spot" data-reveal="up">
-        <span class="f-ico"><svg class="ic"><use href="#i-dash"/></svg></span>
-        <h3>Resumo do CRM</h3>
-        <p>Painel comercial com indicadores de conversão e o <b>Radar de Oportunidades em Risco</b>: negócios parados, leads sem abordagem, atividades atrasadas e propostas perto do vencimento.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up" style="--d:.07s">
-        <span class="f-ico"><svg class="ic"><use href="#i-users"/></svg></span>
-        <h3>Clientes — visão 360°</h3>
-        <p>Carteira formal com busca, cadastro, endereço, dados fiscais, tags e observações. Conversas, chamados, propostas, vendas, timeline e arquivos em um só perfil.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up" style="--d:.14s">
-        <span class="f-ico"><svg class="ic"><use href="#i-userplus"/></svg></span>
-        <h3>Leads</h3>
-        <p>Base dedicada a contatos em prospecção, com filtros, classificação e histórico. Promova um lead a cliente com um clique, sem duplicidade.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up">
-        <span class="f-ico"><svg class="ic"><use href="#i-search"/></svg></span>
-        <h3>Prospecção B2B</h3>
-        <p>Busca de empresas por nicho e região com expansão inteligente de termos, validação de WhatsApp ativo, pesquisas salvas e <b>fila segura de disparo cadenciado</b>, com IA comercial e portfólio em PDF.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up" style="--d:.07s">
-        <span class="f-ico"><svg class="ic"><use href="#i-funnel"/></svg></span>
-        <h3>Funil de Vendas</h3>
-        <p>Kanban com Qualificação, Proposta, Negociação e Ganho/Perdido. Cada card abre para editar valor, previsão, responsável e observações.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up" style="--d:.14s">
-        <span class="f-ico"><svg class="ic"><use href="#i-file"/></svg></span>
-        <h3>Propostas em PDF</h3>
-        <p>Orçamentos profissionais para produtos, serviços e mais, com modelos visuais da sua marca, prévia em tempo real, versões e envio direto ao WhatsApp.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up">
-        <span class="f-ico"><svg class="ic"><use href="#i-calendar"/></svg></span>
-        <h3>Atividades</h3>
-        <p>Agenda comercial para ligações, reuniões, visitas e follow-ups, com prazos, prioridades e responsáveis, vinculada a clientes e oportunidades.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up" style="--d:.07s">
-        <span class="f-ico"><svg class="ic"><use href="#i-zap"/></svg></span>
-        <h3>Automações e IA</h3>
-        <p>Regras no formato <b>quando → se → então</b>, histórico de execuções e webhooks de entrada para captar leads de formulários e anúncios.</p>
-      </article>
-      <article class="f-card spot" data-reveal="up" style="--d:.14s">
-        <span class="f-ico"><svg class="ic"><use href="#i-chart"/></svg></span>
-        <h3>Relatórios do CRM</h3>
-        <p>Conversão, ticket médio, ciclo de vendas, distribuição por etapa, canais de aquisição e motivos de perda, com exportação em CSV.</p>
-      </article>
-    </div>
-  </div>
-</section>
-
-<!-- ============ ERP EM DETALHE ============ -->
-<section class="section" id="erp">
-  <div class="section-bg bg-glow" aria-hidden="true"></div>
-  <div class="container">
-    <div class="sec-head center" data-reveal="up">
-      <span class="eyebrow"><i class="pulse-dot"></i>ERP</span>
-      <h2>A retaguarda da empresa, <span class="grad">integrada ao comercial</span></h2>
-      <p>Cada módulo pode ser ligado ou desligado conforme o perfil do seu negócio.</p>
+    <div class="suite-bar" id="suiteBar" data-reveal="up" role="tablist" aria-label="Alternar entre CRM e ERP">
+      <span class="suite-glider" aria-hidden="true"></span>
+      <button type="button" role="tab" aria-selected="true" aria-controls="suite-crm" data-suite="crm">
+        <svg class="ic"><use href="#i-funnel"/></svg>
+        <span>CRM Comercial</span>
+        <em>9 áreas</em>
+      </button>
+      <button type="button" role="tab" aria-selected="false" aria-controls="suite-erp" data-suite="erp">
+        <svg class="ic"><use href="#i-package"/></svg>
+        <span>ERP Operacional</span>
+        <em>10 áreas</em>
+      </button>
     </div>
 
-    <div class="erp-grid">
-      <article class="e-card spot" data-reveal="up"><svg class="ic"><use href="#i-dash"/></svg><h4>Resumo</h4><p>KPIs, saúde financeira e atalhos rápidos.</p></article>
-      <article class="e-card spot" data-reveal="up" style="--d:.05s"><svg class="ic"><use href="#i-package"/></svg><h4>Produtos</h4><p>Catálogo com fotos, variações, SKU e medidas.</p></article>
-      <article class="e-card spot" data-reveal="up" style="--d:.1s"><svg class="ic"><use href="#i-briefcase"/></svg><h4>Serviços</h4><p>Precificação e gestão de serviços e mão de obra.</p></article>
-      <article class="e-card spot" data-reveal="up" style="--d:.15s"><svg class="ic"><use href="#i-warehouse"/></svg><h4>Estoque</h4><p>Saldos, entradas, saídas e alerta de mínimo.</p></article>
-      <article class="e-card spot" data-reveal="up"><svg class="ic"><use href="#i-cart"/></svg><h4>Vendas</h4><p>Pedidos e faturamento ligados a clientes e propostas.</p></article>
-      <article class="e-card spot" data-reveal="up" style="--d:.05s"><svg class="ic"><use href="#i-bag"/></svg><h4>Compras</h4><p>Pedidos de compra ligados a fornecedores e estoque.</p></article>
-      <article class="e-card spot" data-reveal="up" style="--d:.1s"><svg class="ic"><use href="#i-truck"/></svg><h4>Fornecedores</h4><p>Cadastro completo, contatos e histórico de compras.</p></article>
-      <article class="e-card spot" data-reveal="up" style="--d:.15s"><svg class="ic"><use href="#i-dollar"/></svg><h4>Financeiro</h4><p>Contas a pagar e a receber, fluxo de caixa e vencimentos.</p></article>
-      <article class="e-card spot" data-reveal="up"><svg class="ic"><use href="#i-receipt"/></svg><h4>Fiscal</h4><p>Documentos fiscais e rotinas habilitadas para a conta.</p></article>
-      <article class="e-card spot" data-reveal="up" style="--d:.05s"><svg class="ic"><use href="#i-chart"/></svg><h4>Relatórios</h4><p>Análises consolidadas e métricas gerenciais.</p></article>
+    <!-- PAINEL CRM -->
+    <div class="suite-panel active" id="suite-crm" role="tabpanel">
+      <div class="suite-intro">
+        <div>
+          <span class="suite-tag">Comercial &amp; Relacionamento</span>
+          <h3>Um CRM completo, nascido dentro do WhatsApp</h3>
+        </div>
+        <p>Da prospecção ativa ao pós-venda, sem perder nenhum contato, orçamento ou follow-up.</p>
+      </div>
+
+      <div class="grid grid-3 suite-grid">
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">01</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-dash"/></svg></span>
+          <h3>Resumo do CRM</h3>
+          <p>Painel comercial com indicadores de conversão e o <b>Radar de Oportunidades em Risco</b>: negócios parados, leads sem abordagem, tarefas atrasadas e propostas perto de vencer.</p>
+          <ul class="tags"><li>Radar de Risco</li><li>KPIs de conversão</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">02</span>
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-users"/></svg></span>
+          <h3>Clientes — visão 360°</h3>
+          <p>Carteira oficial com busca, endereço, dados fiscais, tags e observações. Conversas, tickets, propostas, vendas, timeline e arquivos unificados em um único perfil.</p>
+          <ul class="tags"><li>Timeline 360°</li><li>Arquivos &amp; Histórico</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">03</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-userplus"/></svg></span>
+          <h3>Leads</h3>
+          <p>Base dedicada para contatos comerciais e prospecção sem poluir sua carteira oficial. Classifique e promova um lead a cliente com 1 clique, sem duplicidade.</p>
+          <ul class="tags"><li>Anti-duplicidade</li><li>Qualificação rápida</li></ul>
+        </article>
+        <article class="mod-card spot featured" data-tilt>
+          <span class="card-num">04</span>
+          <span class="f-ico violet"><svg class="ic"><use href="#i-search"/></svg></span>
+          <h3>Prospecção B2B</h3>
+          <p>Busca de empresas por nicho e região com expansão inteligente de termos, validação de WhatsApp ativo, pesquisas salvas e <b>fila segura de disparo cadenciado</b> com IA e portfólio em PDF.</p>
+          <ul class="tags"><li>Validação WhatsApp</li><li>Fila segura</li><li>Portfólio PDF</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">05</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-funnel"/></svg></span>
+          <h3>Funil de Vendas</h3>
+          <p>Kanban visual (Qualificação, Proposta, Negociação e Ganho/Perdido). Clique em qualquer card para ajustar valor, previsão, responsável e observações.</p>
+          <ul class="tags"><li>Kanban interativo</li><li>Previsão de receita</li></ul>
+        </article>
+        <article class="mod-card spot featured" data-tilt>
+          <span class="card-num">06</span>
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-file"/></svg></span>
+          <h3>Propostas em PDF</h3>
+          <p>Orçamentos profissionais com sua marca para produtos, serviços e locações. Modelos personalizáveis, prévia ao vivo, versões e envio direto no WhatsApp.</p>
+          <ul class="tags"><li>Prévia em tempo real</li><li>Envio no WhatsApp</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">07</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-calendar"/></svg></span>
+          <h3>Atividades</h3>
+          <p>Agenda comercial para ligações, reuniões, visitas e follow-ups com prazos, prioridades e responsáveis ligados a cada cliente ou oportunidade.</p>
+          <ul class="tags"><li>Follow-ups</li><li>Agenda da equipe</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">08</span>
+          <span class="f-ico violet"><svg class="ic"><use href="#i-zap"/></svg></span>
+          <h3>Automações e IA</h3>
+          <p>Construtor de regras <b>quando → se → então</b>, histórico de execuções e webhooks de entrada para captar leads de formulários, sites e anúncios.</p>
+          <ul class="tags"><li>Webhooks</li><li>Regras inteligentes</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">09</span>
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-chart"/></svg></span>
+          <h3>Relatórios do CRM</h3>
+          <p>Taxa de conversão, ticket médio, ciclo médio de vendas, distribuição por etapa, canais de aquisição e motivos de perda com exportação em CSV.</p>
+          <ul class="tags"><li>Exportação CSV</li><li>Motivos de perda</li></ul>
+        </article>
+      </div>
+    </div>
+
+    <!-- PAINEL ERP -->
+    <div class="suite-panel" id="suite-erp" role="tabpanel" hidden>
+      <div class="suite-intro">
+        <div>
+          <span class="suite-tag cyan">Gestão Operacional &amp; Retaguarda</span>
+          <h3>ERP conectado às vendas, ao estoque e ao financeiro</h3>
+        </div>
+        <p>Cada módulo pode ser ativado ou desativado conforme o nicho da sua empresa.</p>
+      </div>
+
+      <div class="grid grid-3 suite-grid erp-suite-grid">
+        <article class="mod-card spot featured" data-tilt>
+          <span class="card-num">01</span>
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-dash"/></svg></span>
+          <h3>Resumo Executivo</h3>
+          <p>Cockpit da retaguarda com KPIs operacionais, saúde financeira do período, faturamento e atalhos diretos para cada área habilitada.</p>
+          <ul class="tags"><li>Indicadores</li><li>Saúde financeira</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">02</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-package"/></svg></span>
+          <h3>Produtos</h3>
+          <p>Catálogo completo com fotos, variações, SKU, preços, informações técnicas e medidas — reaproveitados automaticamente nas propostas em PDF.</p>
+          <ul class="tags"><li>SKU &amp; Variações</li><li>Fotos e medidas</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">03</span>
+          <span class="f-ico violet"><svg class="ic"><use href="#i-briefcase"/></svg></span>
+          <h3>Serviços</h3>
+          <p>Cadastro e precificação de serviços, pacotes e mão de obra, prontos para entrar em orçamentos, vendas e ordens de atendimento.</p>
+          <ul class="tags"><li>Mão de obra</li><li>Precificação</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">04</span>
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-warehouse"/></svg></span>
+          <h3>Estoque</h3>
+          <p>Saldos atualizados, histórico de entradas e saídas, movimentações auditáveis e alertas automáticos de estoque mínimo para evitar rupturas.</p>
+          <ul class="tags"><li>Alerta mínimo</li><li>Movimentações</li></ul>
+        </article>
+        <article class="mod-card spot featured" data-tilt>
+          <span class="card-num">05</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-cart"/></svg></span>
+          <h3>Vendas</h3>
+          <p>Pedidos e faturamento por período integrados aos clientes, às propostas aprovadas no CRM, à baixa de estoque e ao contas a receber.</p>
+          <ul class="tags"><li>Conversão de proposta</li><li>Faturamento</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">06</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-bag"/></svg></span>
+          <h3>Compras</h3>
+          <p>Solicitações e ordens de compra conectadas aos seus fornecedores e à entrada de mercadorias e insumos direto no estoque.</p>
+          <ul class="tags"><li>Ordens de compra</li><li>Entrada no estoque</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">07</span>
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-truck"/></svg></span>
+          <h3>Fornecedores</h3>
+          <p>Cadastro completo de parceiros comerciais, contatos, condições, arquivos e histórico detalhado de produtos fornecidos e compras realizadas.</p>
+          <ul class="tags"><li>Histórico de compras</li><li>Vínculo a produtos</li></ul>
+        </article>
+        <article class="mod-card spot featured" data-tilt>
+          <span class="card-num">08</span>
+          <span class="f-ico violet"><svg class="ic"><use href="#i-dollar"/></svg></span>
+          <h3>Financeiro</h3>
+          <p>Contas a pagar e a receber, controle de vencimentos, fluxo de caixa e conciliação integrados automaticamente com vendas e compras.</p>
+          <ul class="tags"><li>Fluxo de caixa</li><li>Pagar &amp; Receber</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">09</span>
+          <span class="f-ico"><svg class="ic"><use href="#i-receipt"/></svg></span>
+          <h3>Fiscal</h3>
+          <p>Parâmetros, organização de documentos fiscais e rotinas tributárias habilitadas conforme a necessidade e o regime da sua conta.</p>
+          <ul class="tags"><li>Documentos fiscais</li><li>Parâmetros da conta</li></ul>
+        </article>
+        <article class="mod-card spot mod-wide" data-tilt>
+          <span class="card-num">10</span>
+          <div class="mod-wide-inner">
+            <span class="f-ico cyan"><svg class="ic"><use href="#i-chart"/></svg></span>
+            <div>
+              <h3>Relatórios &amp; Inteligência do ERP</h3>
+              <p>Análises consolidadas de vendas, margem, estoque, compras e saúde financeira com filtros por período e exportação rápida para decisões seguras.</p>
+            </div>
+            <ul class="tags"><li>Visão gerencial</li><li>Exportação</li><li>Por período</li></ul>
+          </div>
+        </article>
+      </div>
     </div>
   </div>
 </section>
@@ -687,66 +887,336 @@
   </div>
 </section>
 
-<!-- ============ NICHOS ============ -->
+<!-- ============ NICHOS INTERATIVOS ============ -->
 <section class="section" id="nichos">
+  <div class="sec-ambient amb-niche" aria-hidden="true"></div>
   <div class="container">
     <div class="sec-head center" data-reveal="up">
       <span class="eyebrow"><i class="pulse-dot"></i>Nichos atendidos</span>
       <h2>A plataforma se adapta <span class="grad">ao seu negócio</span></h2>
-      <p>Cada empresa escolhe um perfil de nicho e a plataforma exibe somente os módulos e sub-páginas que fazem sentido. Dá para ajustar tudo, módulo por módulo.</p>
+      <p>Clique em um segmento abaixo para explorar o fluxo completo, as automações na prática e tudo o que o MegaDesk faz pelo seu tipo de empresa.</p>
     </div>
 
-    <div class="niches">
-      <article class="n-card spot" data-reveal="up" data-tilt>
+    <div class="niches" id="nicheTabs" role="tablist" aria-label="Perfis de nicho">
+      <button type="button" class="n-card spot active" role="tab" aria-selected="true" aria-controls="nd-restaurante" data-niche="restaurante" data-reveal="up" data-tilt>
+        <span class="card-num">01</span>
         <span class="n-ico"><svg class="ic"><use href="#i-utensils"/></svg></span>
         <h3>Restaurante / Delivery</h3>
-        <small class="tagline">Foco em pedidos rápidos e produtos</small>
-        <p>Atendimento ágil, pedidos delivery, rastreamento ao vivo, portal do motoboy, produtos, vendas e financeiro.</p>
-        <ul class="tags"><li>Tickets restaurante</li><li>Delivery</li><li>Rastreamento</li><li>Motoboy</li><li>Produtos</li></ul>
-        <em class="for">Restaurantes, lanchonetes, bares e delivery</em>
-      </article>
-      <article class="n-card spot" data-reveal="up" style="--d:.08s" data-tilt>
-        <span class="n-ico"><svg class="ic"><use href="#i-briefcase"/></svg></span>
+        <small class="tagline">Pedidos online, balcão e entrega ao vivo</small>
+        <p>Atendimento rápido no WhatsApp, cozinha organizada, motoboy com GPS e caixa integrado.</p>
+        <span class="n-cta"><span>Ver fluxo completo</span><svg class="ic"><use href="#i-chevron"/></svg></span>
+      </button>
+
+      <button type="button" class="n-card spot" role="tab" aria-selected="false" aria-controls="nd-servicos" data-niche="servicos" data-reveal="up" style="--d:.07s" data-tilt>
+        <span class="card-num">02</span>
+        <span class="n-ico violet"><svg class="ic"><use href="#i-briefcase"/></svg></span>
         <h3>Prestação de Serviços</h3>
-        <small class="tagline">Foco em propostas e execução</small>
-        <p>CRM completo, catálogo de serviços, orçamentos em PDF, funil, automações e financeiro.</p>
-        <ul class="tags"><li>CRM completo</li><li>Propostas</li><li>Serviços</li><li>Funil</li><li>Financeiro</li></ul>
-        <em class="for">Agências, consultorias, clínicas e assistências técnicas</em>
-      </article>
-      <article class="n-card spot featured" data-reveal="up" style="--d:.16s" data-tilt>
-        <span class="n-ico"><svg class="ic"><use href="#i-cart"/></svg></span>
+        <small class="tagline">Histórico 360°, PDF e ordens de serviço</small>
+        <p>Ideal para oficinas mecânicas, clínicas, assistências técnicas, consultorias e agências.</p>
+        <span class="n-cta"><span>Ver fluxo completo</span><svg class="ic"><use href="#i-chevron"/></svg></span>
+      </button>
+
+      <button type="button" class="n-card spot" role="tab" aria-selected="false" aria-controls="nd-ecommerce" data-niche="ecommerce" data-reveal="up" style="--d:.14s" data-tilt>
+        <span class="card-num">03</span>
+        <span class="n-ico cyan"><svg class="ic"><use href="#i-cart"/></svg></span>
         <h3>E-commerce / Comércio</h3>
-        <small class="tagline">Operação integrada ponta a ponta</small>
-        <p>Todos os módulos liberados: rastreamento, CRM completo, produtos, compras, estoque e financeiro.</p>
-        <ul class="tags"><li>Estoque</li><li>Compras</li><li>Produtos</li><li>CRM</li><li>Rastreamento</li></ul>
-        <em class="for">Lojas virtuais, atacados, varejos e distribuidoras</em>
-      </article>
-      <article class="n-card spot" data-reveal="up" style="--d:.24s" data-tilt>
+        <small class="tagline">Anúncios, estoque e rastreio unificados</small>
+        <p>Operação integrada para lojas virtuais, Mercado Livre, Shopee, varejos e atacados.</p>
+        <span class="n-cta"><span>Ver fluxo completo</span><svg class="ic"><use href="#i-chevron"/></svg></span>
+      </button>
+
+      <button type="button" class="n-card spot" role="tab" aria-selected="false" aria-controls="nd-personalizado" data-niche="personalizado" data-reveal="up" style="--d:.21s" data-tilt>
+        <span class="card-num">04</span>
         <span class="n-ico"><svg class="ic"><use href="#i-sliders"/></svg></span>
         <h3>Personalizado</h3>
-        <small class="tagline">Seleção livre de módulos</small>
-        <p>Escolha manualmente cada módulo e sub-página conforme a necessidade da sua operação.</p>
-        <ul class="tags"><li>Matriz de módulos</li><li>Sob medida</li></ul>
-        <em class="for">Operações sob medida</em>
-      </article>
+        <small class="tagline">Operação sob medida, módulo a módulo</small>
+        <p>Combine exatamente os módulos, automações e permissões que a sua empresa precisa.</p>
+        <span class="n-cta"><span>Ver fluxo completo</span><svg class="ic"><use href="#i-chevron"/></svg></span>
+      </button>
+    </div>
+
+    <!-- PAINEL DETALHADO DO NICHO SELECIONADO -->
+    <div class="niche-stage" id="nicheStage" data-reveal="up">
+
+      <!-- 1. Restaurante / Delivery -->
+      <div class="niche-detail active" id="nd-restaurante" role="tabpanel">
+        <div class="nd-head">
+          <div class="nd-title">
+            <span class="n-ico"><svg class="ic"><use href="#i-utensils"/></svg></span>
+            <div>
+              <span class="suite-tag">Perfil Restaurante &amp; Delivery</span>
+              <h3>Pedidos online e físicos funcionando em sincronia</h3>
+              <p>Do primeiro “oi” no WhatsApp até a entrega na porta do cliente — sem papel perdido, sem atraso na cozinha e sem telefone congestionado no horário de pico.</p>
+            </div>
+          </div>
+          <a class="btn btn-primary" href="#contato" data-niche-cta="Restaurante / Delivery"><span>Quero para meu restaurante</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+        </div>
+
+        <div class="nd-types">
+          <small>Ideal para:</small>
+          <span>Restaurantes</span><span>Hamburguerias</span><span>Pizzarias</span><span>Sushi &amp; Oriental</span><span>Bares &amp; Lanchonetes</span><span>Delivery Próprio</span><span>Salão &amp; Balcão</span>
+        </div>
+
+        <div class="nd-flow">
+          <div class="nd-step"><em>01</em><b>Pedido online ou físico</b><p>Cliente pede pelo WhatsApp com Bot/IA ou sua equipe lança o pedido presencial/balcão na hora.</p></div>
+          <div class="nd-step"><em>02</em><b>Cozinha em etapas</b><p>O pedido cai no painel <b>Tickets</b>: Novo Pedido → Em Preparo → Pronto p/ Motoboy.</p></div>
+          <div class="nd-step"><em>03</em><b>Despacho &amp; GPS ao vivo</b><p>O motoboy aceita no portal mobile com rota, GPS ao vivo e código de entrega.</p></div>
+          <div class="nd-step"><em>04</em><b>Cliente avisado &amp; Caixa</b><p>Link público em tempo real, aviso no WhatsApp e faturamento registrado no ERP.</p></div>
+        </div>
+
+        <div class="nd-cols">
+          <div class="nd-box">
+            <h4>O que o MegaDesk faz na sua rotina</h4>
+            <ul class="ticks">
+              <li><b>Atendimento 24/7 no pico sem fila parada:</b> a IA apresenta cardápio, tira dúvidas, confirma retirada ou endereço e registra o pedido automaticamente.</li>
+              <li><b>Salão + Delivery no mesmo lugar:</b> acompanhe pedidos presenciais e entregas com clareza total do que está em preparo e do que já saiu.</li>
+              <li><b>Portal mobile do motoboy com extrato:</b> cada entregador acessa suas entregas no celular, compartilha localização ao vivo e acompanha o acerto.</li>
+              <li><b>Menos “cadê meu pedido?”:</b> envie o link público de rastreamento e notificações automáticas de status direto no WhatsApp do cliente.</li>
+              <li><b>Catálogo, vendas e financeiro integrados:</b> controle itens, preços, faturamento por período e contas a pagar/receber sem planilhas paralelas.</li>
+            </ul>
+          </div>
+          <div class="nd-side">
+            <div class="nd-highlight">
+              <small>Exemplo real na prática</small>
+              <h5>Sexta-feira às 20h com 40 clientes chamando ao mesmo tempo</h5>
+              <p>Enquanto a IA atende e monta os pedidos no WhatsApp, a cozinha move os cards para <b>Em Preparo</b>, o motoboy recebe o despacho no celular e o cliente acompanha a rota ao vivo sem ligar para a loja.</p>
+            </div>
+            <div class="nd-mods">
+              <small>Módulos ativados nesse perfil</small>
+              <ul class="tags"><li>Atendimento WhatsApp + IA</li><li>Tickets Restaurante</li><li>Delivery &amp; Pedidos</li><li>Rastreamento Ao Vivo</li><li>Portal do Motoboy</li><li>Produtos</li><li>Vendas</li><li>Financeiro</li><li>Clientes 360°</li></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Prestação de Serviços -->
+      <div class="niche-detail" id="nd-servicos" role="tabpanel" hidden>
+        <div class="nd-head">
+          <div class="nd-title">
+            <span class="n-ico violet"><svg class="ic"><use href="#i-briefcase"/></svg></span>
+            <div>
+              <span class="suite-tag">Perfil Prestação de Serviços</span>
+              <h3>Histórico completo do cliente, orçamentos em PDF e execução controlada</h3>
+              <p>Perfeito para negócios que vendem conhecimento, manutenção ou mão de obra — onde confiança, histórico detalhado e agilidade na proposta fecham o contrato.</p>
+            </div>
+          </div>
+          <a class="btn btn-primary" href="#contato" data-niche-cta="Prestação de Serviços"><span>Quero para minha empresa</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+        </div>
+
+        <div class="nd-types">
+          <small>Ideal para:</small>
+          <span>Oficinas Mecânicas</span><span>Auto Centers</span><span>Assistências Técnicas</span><span>Clínicas &amp; Estética</span><span>Agências &amp; Consultorias</span><span>Manutenção Predial</span><span>Locação &amp; Eventos</span>
+        </div>
+
+        <div class="nd-flow">
+          <div class="nd-step"><em>01</em><b>Contato &amp; Cadastro</b><p>Cliente chama no WhatsApp e já fica vinculado à ficha 360° com histórico de atendimentos e veículos/itens.</p></div>
+          <div class="nd-step"><em>02</em><b>Proposta em PDF</b><p>Monte o orçamento com peças, serviços e condições da sua marca e envie no WhatsApp em 1 clique.</p></div>
+          <div class="nd-step"><em>03</em><b>Execução por Ticket</b><p>Aprovado, vira ticket/ordem com responsável, prazo, fotos, anexos e linha do tempo.</p></div>
+          <div class="nd-step"><em>04</em><b>Cobrança &amp; Retorno</b><p>Faturamento no ERP + lembretes automáticos de revisão, manutenção ou renovação.</p></div>
+        </div>
+
+        <div class="nd-cols">
+          <div class="nd-box">
+            <h4>O que o MegaDesk faz na sua rotina</h4>
+            <ul class="ticks">
+              <li><b>Ficha completa para oficinas e assistências:</b> guarde histórico do cliente, dados de veículos/equipamentos, serviços feitos, orçamentos passados, fotos e conversas em um só lugar.</li>
+              <li><b>Propostas profissionais em PDF:</b> combine catálogo de serviços e mão de obra, aplique descontos, veja a prévia ao vivo e envie direto na conversa do WhatsApp.</li>
+              <li><b>Funil de vendas + Radar de Risco:</b> acompanhe orçamentos enviados e receba alertas de propostas paradas ou prestes a vencer para fechar mais serviços.</li>
+              <li><b>Tickets com linha do tempo auditável:</b> toda a equipe sabe em que etapa o serviço está, quem assumiu e o que foi combinado com o cliente.</li>
+              <li><b>Prospecção B2B para contratos recorrentes:</b> encontre empresas da região (frotas, condomínios, indústrias), valide WhatsApp e envie seu portfólio em PDF.</li>
+            </ul>
+          </div>
+          <div class="nd-side">
+            <div class="nd-highlight">
+              <small>Exemplo real na prática</small>
+              <h5>Oficina mecânica atendendo um cliente recorrente</h5>
+              <p>O cliente manda mensagem no WhatsApp; o atendente já vê o histórico do veículo e a última revisão, gera o novo orçamento em PDF com peças e mão de obra, envia na mesma conversa e abre o ticket para a equipe técnica executar.</p>
+            </div>
+            <div class="nd-mods">
+              <small>Módulos ativados nesse perfil</small>
+              <ul class="tags"><li>Atendimento WhatsApp + IA</li><li>Tickets Suporte/OS</li><li>Clientes 360°</li><li>Propostas em PDF</li><li>Funil de Vendas</li><li>Prospecção B2B</li><li>Catálogo de Serviços</li><li>Atividades &amp; Agenda</li><li>Financeiro &amp; Vendas</li></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. E-commerce / Comércio -->
+      <div class="niche-detail" id="nd-ecommerce" role="tabpanel" hidden>
+        <div class="nd-head">
+          <div class="nd-title">
+            <span class="n-ico cyan"><svg class="ic"><use href="#i-cart"/></svg></span>
+            <div>
+              <span class="suite-tag cyan">Perfil E-commerce &amp; Comércio</span>
+              <h3>Catálogo pronto para marketplaces, estoque sincronizado e rastreio completo</h3>
+              <p>Unifique atendimento, catálogo de produtos, estoque, vendas e entregas pelos Correios ou transportadoras — acelerando sua operação no WhatsApp, loja virtual e marketplaces.</p>
+            </div>
+          </div>
+          <a class="btn btn-primary" href="#contato" data-niche-cta="E-commerce / Comércio"><span>Quero para minha loja</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+        </div>
+
+        <div class="nd-types">
+          <small>Ideal para:</small>
+          <span>Lojas Virtuais</span><span>Mercado Livre</span><span>Shopee &amp; Marketplaces</span><span>Varejo Multicanal</span><span>Atacados</span><span>Distribuidoras</span>
+        </div>
+
+        <div class="nd-flow">
+          <div class="nd-step"><em>01</em><b>Catálogo &amp; Anúncios</b><p>Produtos com SKU, fotos, medidas e variações organizados para acelerar gestão de anúncios e vendas.</p></div>
+          <div class="nd-step"><em>02</em><b>Atendimento &amp; IA</b><p>IA responde dúvidas de medidas, frete e estoque no WhatsApp e capta leads de anúncios via webhooks.</p></div>
+          <div class="nd-step"><em>03</em><b>Estoque &amp; Compras</b><p>Pedido baixa estoque, avisa item no mínimo e gera ordem de compra para o fornecedor.</p></div>
+          <div class="nd-step"><em>04</em><b>Correios &amp; Pós-venda</b><p>Rastreamento de Correios/transportadoras, aviso de entrega e tickets ágeis para trocas.</p></div>
+        </div>
+
+        <div class="nd-cols">
+          <div class="nd-box">
+            <h4>O que o MegaDesk faz na sua rotina</h4>
+            <ul class="ticks">
+              <li><b>Base estruturada para Mercado Livre, Shopee e loja própria:</b> centralize SKU, variações, fotos, ficha técnica e medidas para padronizar e automatizar sua operação de anúncios e atendimento.</li>
+              <li><b>Pré-venda ágil que converte mais:</b> o Bot e o Assistente IA consultam produtos e preços para responder dúvidas na hora e enviar propostas/pedidos no WhatsApp.</li>
+              <li><b>Rastreamento de Correios e transportadoras:</b> acompanhe despachos nacionais em uma torre de controle única e avise o cliente automaticamente a cada atualização.</li>
+              <li><b>Estoque, compras e fornecedores sob controle:</b> alertas de reposição, histórico de entradas/saídas, ordens de compra e controle financeiro/fiscal integrados.</li>
+              <li><b>Pós-venda e recompra com CRM:</b> gerencie trocas/garantias via Tickets e use o CRM para reativar clientes e aumentar o ticket médio.</li>
+            </ul>
+          </div>
+          <div class="nd-side">
+            <div class="nd-highlight">
+              <small>Exemplo real na prática</small>
+              <h5>Operação vendendo em marketplaces e direto no WhatsApp</h5>
+              <p>O catálogo único alimenta respostas rápidas e orçamentos; cada venda atualiza o estoque e o financeiro; o envio pelos Correios ou transportadora entra no rastreamento com atualizações automáticas ao comprador.</p>
+            </div>
+            <div class="nd-mods">
+              <small>Módulos ativados nesse perfil</small>
+              <ul class="tags"><li>Atendimento WhatsApp + IA</li><li>Catálogo (SKU &amp; Fotos)</li><li>Estoque &amp; Alertas</li><li>Vendas &amp; Compras</li><li>Fornecedores</li><li>Rastreamento Correios/Transp.</li><li>CRM Completo</li><li>Automações &amp; Webhooks</li><li>Financeiro &amp; Fiscal</li></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Personalizado -->
+      <div class="niche-detail" id="nd-personalizado" role="tabpanel" hidden>
+        <div class="nd-head">
+          <div class="nd-title">
+            <span class="n-ico"><svg class="ic"><use href="#i-sliders"/></svg></span>
+            <div>
+              <span class="suite-tag">Perfil Personalizado</span>
+              <h3>Monte o MegaDesk do jeito exato que a sua empresa opera</h3>
+              <p>Tem uma operação híbrida, B2B complexa ou setores com necessidades próprias? Escolha livremente quais dos 25 módulos ficam ativos e desenhe seus próprios fluxos.</p>
+            </div>
+          </div>
+          <a class="btn btn-primary" href="#contato" data-niche-cta="Personalizado / Outro"><span>Montar meu perfil sob medida</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+        </div>
+
+        <div class="nd-types">
+          <small>Ideal para:</small>
+          <span>Indústrias</span><span>Distribuidoras B2B</span><span>Empresas Híbridas (Produto + Serviço)</span><span>Franquias</span><span>Operações Multissetoriais</span>
+        </div>
+
+        <div class="nd-flow">
+          <div class="nd-step"><em>01</em><b>Mapeamento</b><p>Entendemos seu comercial, atendimento, entregas e retaguarda.</p></div>
+          <div class="nd-step"><em>02</em><b>Matriz de Módulos</b><p>Ligamos apenas as telas necessárias — sem poluição visual para o time.</p></div>
+          <div class="nd-step"><em>03</em><b>Bot &amp; Automações</b><p>Fluxos visuais de atendimento, regras automáticas e webhooks sob medida.</p></div>
+          <div class="nd-step"><em>04</em><b>Evolução contínua</b><p>Ative novos módulos e setores quando a empresa crescer, sem migrar de sistema.</p></div>
+        </div>
+
+        <div class="nd-cols">
+          <div class="nd-box">
+            <h4>O que o MegaDesk faz na sua rotina</h4>
+            <ul class="ticks">
+              <li><b>Liberdade total de módulos:</b> combine Atendimento, Tickets, Rastreamento (motoboy e transportadoras), CRM completo, ERP completo e Assistente IA conforme sua demanda.</li>
+              <li><b>Construtor visual de Bot sob medida:</b> crie menus, qualificação inteligente, coleta de dados e roteamento por departamento sem depender de código.</li>
+              <li><b>Motor de Prospecção B2B ativa:</b> busque empresas-alvo por região e segmento, valide WhatsApp, dispare cadenciadamente com IA e envie portfólio em PDF.</li>
+              <li><b>Automações e Webhooks de entrada:</b> integre leads de landing pages, anúncios e sistemas externos diretamente no funil de vendas.</li>
+              <li><b>Controle fino por setor e colaborador:</b> comercial, suporte, logística e financeiro no mesmo ambiente, cada um vendo exatamente suas responsabilidades.</li>
+            </ul>
+          </div>
+          <div class="nd-side">
+            <div class="nd-highlight">
+              <small>Exemplo real na prática</small>
+              <h5>Empresa híbrida: vende equipamentos, instala e dá suporte</h5>
+              <p>A equipe comercial prospecta B2B e envia propostas em PDF, o ERP controla estoque e financeiro, o rastreamento acompanha a transportadora e o suporte técnico gerencia a instalação e garantia por Tickets.</p>
+            </div>
+            <div class="nd-mods">
+              <small>Módulos disponíveis para combinar</small>
+              <ul class="tags"><li>Todos os 25 módulos configuráveis</li><li>Construtor Visual de Bot</li><li>Prospecção B2B</li><li>Automações &amp; Webhooks</li><li>Assistente IA</li><li>Permissões Granulares</li></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
 </section>
 
-<!-- ============ SEGURANÇA ============ -->
-<section class="section" id="seguranca">
+<!-- ============ SEGURANÇA E CONFIANÇA ============ -->
+<section class="section trust-sec" id="seguranca">
+  <div class="sec-ambient amb-trust" aria-hidden="true"></div>
   <div class="container">
     <div class="sec-head center" data-reveal="up">
-      <span class="eyebrow"><i class="pulse-dot"></i>Governança e segurança</span>
-      <h2>Feito para crescer com <span class="grad">controle e confiança</span></h2>
+      <span class="eyebrow"><i class="pulse-dot"></i>Governança, segurança e confiança</span>
+      <h2>Estrutura sólida para crescer <span class="grad">sem perder o controle</span></h2>
+      <p>Privacidade, autonomia da equipe e Inteligência Artificial responsável — construídos desde a base para proteger a operação da sua empresa.</p>
     </div>
-    <div class="grid grid-3 sec-grid">
-      <article class="s-card spot" data-reveal="up"><span class="f-ico"><svg class="ic"><use href="#i-layers"/></svg></span><h3>Isolamento por empresa</h3><p>Cada empresa opera com dados, configurações, usuários, permissões e arquivos segregados.</p></article>
-      <article class="s-card spot" data-reveal="up" style="--d:.07s"><span class="f-ico"><svg class="ic"><use href="#i-users"/></svg></span><h3>Permissões granulares</h3><p>O acesso é a interseção entre o que a empresa contratou e o que cada usuário pode ver e fazer.</p></article>
-      <article class="s-card spot" data-reveal="up" style="--d:.14s"><span class="f-ico"><svg class="ic"><use href="#i-check"/></svg></span><h3>Humano no controle</h3><p>Ações críticas da IA exigem confirmação antes de editar registros ou disparar mensagens.</p></article>
-      <article class="s-card spot" data-reveal="up"><span class="f-ico"><svg class="ic"><use href="#i-lock"/></svg></span><h3>Privacidade e LGPD</h3><p>Regras de privacidade aplicadas ao uso da IA e ao tratamento de dados da operação.</p></article>
-      <article class="s-card spot" data-reveal="up" style="--d:.07s"><span class="f-ico"><svg class="ic"><use href="#i-chart"/></svg></span><h3>Consumo sob controle</h3><p>Acompanhamento do uso de IA e da prospecção, com alertas de limite.</p></article>
-      <article class="s-card spot" data-reveal="up" style="--d:.14s"><span class="f-ico"><svg class="ic"><use href="#i-clock"/></svg></span><h3>Rastreabilidade</h3><p>Histórico e linha do tempo em clientes, conversas e tickets: quem fez o quê e quando.</p></article>
+
+    <div class="grid grid-3 trust-grid">
+      <article class="s-card spot" style="--accent:#2468ff" data-reveal="up" data-tilt>
+        <div class="s-top">
+          <span class="f-ico"><svg class="ic"><use href="#i-layers"/></svg></span>
+          <span class="s-pill">Isolamento total</span>
+        </div>
+        <h3>Ambiente 100% isolado por empresa</h3>
+        <p>Seus dados nunca se misturam. Conversas, clientes, propostas, arquivos e configurações operam em ambiente segregado e exclusivo da sua operação.</p>
+      </article>
+
+      <article class="s-card spot" style="--accent:#27e3ff;--d:.07s" data-reveal="up" data-tilt>
+        <div class="s-top">
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-users"/></svg></span>
+          <span class="s-pill">Por setor e cargo</span>
+        </div>
+        <h3>Permissões sob medida para cada equipe</h3>
+        <p>Cada colaborador acessa apenas os módulos e ações que precisa — separando claramente comercial, suporte, logística, estoque e financeiro.</p>
+      </article>
+
+      <article class="s-card spot" style="--accent:#8a5cff;--d:.14s" data-reveal="up" data-tilt>
+        <div class="s-top">
+          <span class="f-ico violet"><svg class="ic"><use href="#i-shield"/></svg></span>
+          <span class="s-pill">Aprovação humana</span>
+        </div>
+        <h3>IA potente, humano sempre no comando</h3>
+        <p>Automação com responsabilidade: ações críticas como editar registros ou disparar mensagens importantes exibem confirmação humana antes de executar.</p>
+      </article>
+
+      <article class="s-card spot" style="--accent:#19d38a" data-reveal="up" data-tilt>
+        <div class="s-top">
+          <span class="f-ico green"><svg class="ic"><use href="#i-lock"/></svg></span>
+          <span class="s-pill">Conformidade LGPD</span>
+        </div>
+        <h3>Privacidade e proteção de dados</h3>
+        <p>Travas de privacidade aplicadas ao atendimento, ao armazenamento de informações e ao uso do Assistente IA — dando tranquilidade jurídica ao negócio.</p>
+      </article>
+
+      <article class="s-card spot" style="--accent:#27e3ff;--d:.07s" data-reveal="up" data-tilt>
+        <div class="s-top">
+          <span class="f-ico cyan"><svg class="ic"><use href="#i-clock"/></svg></span>
+          <span class="s-pill">100% Auditável</span>
+        </div>
+        <h3>Rastreabilidade ponta a ponta</h3>
+        <p>Linha do tempo completa em clientes, conversas, propostas e tickets. Saiba exatamente quem atendeu, quem aprovou e o que foi combinado em cada etapa.</p>
+      </article>
+
+      <article class="s-card spot" style="--accent:#2468ff;--d:.14s" data-reveal="up" data-tilt>
+        <div class="s-top">
+          <span class="f-ico"><svg class="ic"><use href="#i-chart"/></svg></span>
+          <span class="s-pill">Escala previsível</span>
+        </div>
+        <h3>Consumo transparente e continuidade</h3>
+        <p>Acompanhe o uso de IA e prospecção com limites configuráveis, backups gerenciados e infraestrutura em nuvem preparada para acompanhar seu crescimento.</p>
+      </article>
+    </div>
+
+    <div class="trust-strip" data-reveal="up">
+      <span><svg class="ic"><use href="#i-shield"/></svg>Dados segregados por empresa</span>
+      <span><svg class="ic"><use href="#i-lock"/></svg>Conexão criptografada HTTPS/TLS</span>
+      <span><svg class="ic"><use href="#i-check"/></svg>Confirmação humana em ações críticas</span>
+      <span><svg class="ic"><use href="#i-clock"/></svg>Histórico e linha do tempo completos</span>
     </div>
   </div>
 </section>
@@ -818,7 +1288,7 @@
         <ul class="ticks">
           <li>Perfil de nicho à sua escolha</li>
           <li>Matriz completa de módulos e sub-páginas</li>
-          <li>Rastreamento, delivery e portal do motoboy</li>
+          <li>Rastreamento (motoboy, Correios e transportadoras)</li>
           <li>Integrações e API sob consulta</li>
           <li>Acompanhamento na implantação</li>
         </ul>
@@ -941,7 +1411,7 @@
 <a class="fab" id="fab" href="#contato" aria-label="Falar com especialista"><svg class="ic"><use href="#i-message"/></svg><span>Falar com especialista</span></a>
 <button class="to-top" id="toTop" aria-label="Voltar ao topo"><svg class="ic"><use href="#i-up"/></svg></button>
 
-<script src="js/config.js"></script>
-<script src="js/main.js"></script>
+<script src="js/config.js?v=2"></script>
+<script src="js/main.js?v=2"></script>
 </body>
 </html>

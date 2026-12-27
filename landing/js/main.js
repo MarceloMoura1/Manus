@@ -102,7 +102,7 @@
   const contactSec = $("#contato");
 
   const secMap = {
-    proposta: ["proposta", "camadas"], plataforma: ["plataforma"], modulos: ["modulos", "crm", "erp"],
+    proposta: ["proposta"], plataforma: ["plataforma"], modulos: ["modulos", "crm"],
     ia: ["ia"], nichos: ["nichos", "seguranca"], planos: ["planos", "faq"], contato: ["contato"]
   };
   const secEls = Object.entries(secMap).flatMap(([key, ids]) => ids.map((id) => ({ key, el: document.getElementById(id) }))).filter((s) => s.el);
@@ -213,11 +213,12 @@
     }, { passive: true });
 
     $$("[data-tilt]").forEach((el) => {
-      const max = el.classList.contains("art-frame") ? 3.2 : 7;
+      const max = el.classList.contains("art-frame") ? 2.8 : 6;
+      const lift = el.classList.contains("plan") && el.classList.contains("featured") ? "-14px" : "-6px";
       el.addEventListener("pointermove", (e) => {
         const r = el.getBoundingClientRect();
         const px = (e.clientX - r.left) / r.width - 0.5, py = (e.clientY - r.top) / r.height - 0.5;
-        el.style.transform = `perspective(1000px) rotateX(${(-py * max).toFixed(2)}deg) rotateY(${(px * max).toFixed(2)}deg) translateY(${el.classList.contains("featured") ? "-14px" : "-6px"})`;
+        el.style.transform = `perspective(1000px) rotateX(${(-py * max).toFixed(2)}deg) rotateY(${(px * max).toFixed(2)}deg) translateY(${lift})`;
       });
       el.addEventListener("pointerleave", () => { el.style.transform = ""; });
     });
@@ -333,6 +334,108 @@
     (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(init);
     window.addEventListener("resize", () => placeGlider(buttons.find((b) => b.getAttribute("aria-selected") === "true")));
     buttons.forEach((b) => b.tabIndex = b === initial ? 0 : -1);
+
+    // Alternador interno do mockup de Rastreamento (Motoboy <-> Correios/Transportadoras)
+    const trackMock = $("#trackMock");
+    if (trackMock) {
+      const tBtns = $$("[data-track-mode]", trackMock);
+      const tPanes = $$("[data-track-pane]", trackMock);
+      tBtns.forEach((btn) => btn.addEventListener("click", () => {
+        const mode = btn.dataset.trackMode;
+        tBtns.forEach((b) => b.classList.toggle("on", b === btn));
+        tPanes.forEach((p) => {
+          const on = p.dataset.trackPane === mode;
+          p.classList.toggle("active", on);
+          p.hidden = !on;
+        });
+        if (mode === "motoboy") {
+          const rPanel = $("#p-rastr");
+          if (rPanel) startCourier(rPanel);
+        } else {
+          cancelAnimationFrame(courierRAF);
+        }
+      }));
+    }
+  })();
+
+  /* ---------- 12b. Alternador CRM <-> ERP ---------- */
+  let switchSuite = () => {};
+  (function suiteTabs() {
+    const bar = $("#suiteBar"); if (!bar) return;
+    const buttons = $$('[role="tab"]', bar);
+    const gliderEl = $(".suite-glider", bar);
+    const panels = { crm: $("#suite-crm"), erp: $("#suite-erp") };
+
+    function place(btn) {
+      if (!btn || !gliderEl) return;
+      gliderEl.style.left = btn.offsetLeft + "px";
+      gliderEl.style.width = btn.offsetWidth + "px";
+    }
+    function activate(key, focus) {
+      const btn = buttons.find((b) => b.dataset.suite === key) || buttons[0];
+      buttons.forEach((b) => { b.setAttribute("aria-selected", String(b === btn)); b.tabIndex = b === btn ? 0 : -1; });
+      Object.entries(panels).forEach(([k, p]) => {
+        if (!p) return;
+        const on = k === btn.dataset.suite;
+        p.classList.toggle("active", on);
+        p.hidden = !on;
+      });
+      place(btn);
+      if (focus) btn.focus();
+    }
+    switchSuite = (k) => activate(k, false);
+    buttons.forEach((b, i) => {
+      b.addEventListener("click", () => activate(b.dataset.suite));
+      b.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          const next = buttons[(i + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+          activate(next.dataset.suite, true);
+        }
+      });
+    });
+    const init = () => place(buttons.find((b) => b.getAttribute("aria-selected") === "true") || buttons[0]);
+    (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(init);
+    window.addEventListener("resize", init);
+  })();
+
+  /* ---------- 12c. Nichos interativos (detalhes ao clicar) ---------- */
+  (function nicheTabs() {
+    const tabsWrap = $("#nicheTabs"); if (!tabsWrap) return;
+    const cards = $$('[role="tab"]', tabsWrap);
+    const stage = $("#nicheStage");
+    const details = $$(".niche-detail", stage || document);
+
+    function activate(card, scrollOnMobile) {
+      const targetId = card.getAttribute("aria-controls");
+      cards.forEach((c) => {
+        const on = c === card;
+        c.classList.toggle("active", on);
+        c.setAttribute("aria-selected", String(on));
+        const label = $(".n-cta span", c);
+        if (label) label.textContent = on ? "Detalhes abertos" : "Ver fluxo completo";
+      });
+      details.forEach((d) => {
+        const on = d.id === targetId;
+        d.classList.toggle("active", on);
+        d.hidden = !on;
+      });
+      if (scrollOnMobile && window.innerWidth <= 960 && stage) {
+        const y = stage.getBoundingClientRect().top + window.scrollY - 104;
+        window.scrollTo({ top: y, behavior: reduce ? "auto" : "smooth" });
+      }
+    }
+    cards.forEach((c, i) => {
+      c.addEventListener("click", () => activate(c, true));
+      c.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          const next = cards[(i + (e.key === "ArrowRight" ? 1 : -1) + cards.length) % cards.length];
+          activate(next, false);
+          next.focus();
+        }
+      });
+    });
+    const initial = cards.find((c) => c.classList.contains("active")) || cards[0];
+    if (initial) activate(initial, false);
   })();
 
   /* ---------- 13. Demonstração do Assistente IA ---------- */
@@ -369,9 +472,14 @@
   const form = $("#contactForm");
   const status = $("#formStatus");
   const planSelect = $("#cPlan");
+  const nicheSelect = $("#cNiche");
   $$("select", form).forEach((s) => s.addEventListener("change", () => s.parentElement.classList.add("has-value")));
   $$("[data-plan-cta]").forEach((a) => a.addEventListener("click", () => {
     planSelect.value = a.dataset.planCta; planSelect.parentElement.classList.add("has-value");
+  }));
+  $$("[data-niche-cta]").forEach((a) => a.addEventListener("click", () => {
+    if (!nicheSelect) return;
+    nicheSelect.value = a.dataset.nicheCta; nicheSelect.parentElement.classList.add("has-value");
   }));
   const setStatus = (msg, cls) => { status.textContent = msg; status.className = "form-status " + (cls || ""); };
 
@@ -424,7 +532,9 @@
   /* ---------- 16. Navegação suave com offset ---------- */
   $$('a[href^="#"]').forEach((a) => a.addEventListener("click", (e) => {
     const id = a.getAttribute("href"); if (id.length < 2) return;
-    const t = document.querySelector(id); if (!t) return;
+    if (id === "#crm") switchSuite("crm");
+    if (id === "#erp") switchSuite("erp");
+    const t = document.querySelector(id === "#erp" ? "#crm" : id); if (!t) return;
     e.preventDefault();
     window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - (id === "#inicio" ? 0 : 96), behavior: reduce ? "auto" : "smooth" });
     history.replaceState(null, "", id);
