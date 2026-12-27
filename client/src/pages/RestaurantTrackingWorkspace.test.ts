@@ -199,7 +199,8 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(homeSource).toContain("trpc.crm.create.useMutation()");
     expect(homeSource).toContain("handleSelectCustomer(createdCustomer)");
     expect(homeSource).toContain('data-testid="new-order-delivery-type"');
-    expect(homeSource).toContain('<SelectItem value="pessoalmente">Pessoalmente (Retirada / Balcão)</SelectItem>');
+    expect(homeSource).toContain('Pessoalmente (Retirada / Balcão)</SelectItem>');
+    expect(homeSource).toContain('cursor-pointer transition-colors duration-150 hover:border-slate-400');
     expect(homeSource).toContain('data-testid="new-order-pickup-notice"');
     expect(homeSource).toContain("Retirada no balcão · sem taxa e sem endereço");
     expect(homeSource).toContain("pickupMode={isPickupOrder}");

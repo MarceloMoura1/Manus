@@ -5510,16 +5510,16 @@ export function TicketsPage({
                       >
                         <SelectTrigger
                           data-testid="new-order-delivery-type"
-                          className="w-full h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                          className="w-full h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 cursor-pointer transition-colors duration-150 hover:border-slate-400 hover:bg-slate-50/80 dark:hover:border-slate-600 dark:hover:bg-slate-800/80"
                         >
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl shadow-xl">
-                          <SelectItem value="pessoalmente">Pessoalmente (Retirada / Balcão)</SelectItem>
-                          <SelectItem value="casa">Casa</SelectItem>
-                          <SelectItem value="apartamento">Apartamento</SelectItem>
-                          <SelectItem value="comercial">Comercial</SelectItem>
-                          <SelectItem value="outro">Outro</SelectItem>
+                          <SelectItem value="pessoalmente" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">Pessoalmente (Retirada / Balcão)</SelectItem>
+                          <SelectItem value="casa" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">Casa</SelectItem>
+                          <SelectItem value="apartamento" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">Apartamento</SelectItem>
+                          <SelectItem value="comercial" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">Comercial</SelectItem>
+                          <SelectItem value="outro" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">Outro</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -5604,13 +5604,17 @@ export function TicketsPage({
                         >
                           <SelectTrigger
                             data-testid="new-order-payment-method"
-                            className="w-full h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                            className="w-full h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 cursor-pointer transition-colors duration-150 hover:border-slate-400 hover:bg-slate-50/80 dark:hover:border-slate-600 dark:hover:bg-slate-800/80"
                           >
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl shadow-xl">
                             {RESTAURANT_PAYMENT_OPTIONS.map((option) => (
-                              <SelectItem key={option} value={option}>
+                              <SelectItem
+                                key={option}
+                                value={option}
+                                className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white"
+                              >
                                 {option}
                               </SelectItem>
                             ))}
@@ -5633,14 +5637,14 @@ export function TicketsPage({
                           Prioridade
                         </label>
                         <Select value={newChamadoForm.priority} onValueChange={priority => setNewChamadoForm({ ...newChamadoForm, priority: priority as 'media' | 'baixa' | 'alta' | 'critica' })}>
-                          <SelectTrigger className="h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100">
+                          <SelectTrigger className="h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 cursor-pointer transition-colors duration-150 hover:border-slate-400 hover:bg-slate-50/80 dark:hover:border-slate-600 dark:hover:bg-slate-800/80">
                             <SelectValue />
                           </SelectTrigger>
-                          <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100">
-                            <SelectItem value="baixa">🟢 Baixa</SelectItem>
-                            <SelectItem value="media">🟡 Média</SelectItem>
-                            <SelectItem value="alta">🔴 Alta</SelectItem>
-                            <SelectItem value="critica">🔴 Crítica</SelectItem>
+                          <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl shadow-xl">
+                            <SelectItem value="baixa" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">🟢 Baixa</SelectItem>
+                            <SelectItem value="media" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">🟡 Média</SelectItem>
+                            <SelectItem value="alta" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">🔴 Alta</SelectItem>
+                            <SelectItem value="critica" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white">🔴 Crítica</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
