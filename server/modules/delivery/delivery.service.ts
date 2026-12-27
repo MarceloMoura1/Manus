@@ -6,6 +6,10 @@ import { getPool } from "../../db";
 import { createChamadoWithActivity, type CanonicalTicketActor } from "../../chamados-domain";
 import { evoSendText } from "../../evolution/client";
 import { instanceNameFor } from "../../evolution/session-store";
+import {
+  contactPhoneStorageDigitsVariants,
+  normalizeContactPhone,
+} from "../../../shared/contact-phone";
 import { emitOperationalTenantEvent } from "../whatsapp/socket/whatsapp.socket";
 import { isTenantAdminRole } from "../ai-memory/tenant-ai-memory";
 import { isMotoboyAccount } from "../../../shared/tenant-modules";
@@ -3325,6 +3329,8 @@ export async function resolveOrCreateDeliveryCustomer(
     customerEmail?: string | null;
     customerCpf?: string | null;
     deliveryAddress?: string | null;
+    isPickup?: boolean;
+    updateSavedAddress?: boolean;
     origin: "site" | "whatsapp" | "outro";
   },
   pool: NicheQueryExecutor = getPool()
@@ -3333,9 +3339,15 @@ export async function resolveOrCreateDeliveryCustomer(
   customerName: string;
   customerPhone: string;
   resolvedAddress: string;
+  savedAddress: string;
   reusedExisting: boolean;
 }> {
-  const digitsPhone = String(input.customerPhone || "").replace(/\D/g, "");
+  const normalizedPhone = normalizeContactPhone(input.customerPhone);
+  const phoneVariants = contactPhoneStorageDigitsVariants(input.customerPhone);
+  const digitsPhone =
+    normalizedPhone.status === "valid"
+      ? normalizedPhone.value
+      : String(input.customerPhone || "").replace(/\D/g, "");
   const cleanEmail = String(input.customerEmail || "").trim().toLowerCase();
   const digitsCpf = String(input.customerCpf || "").replace(/\D/g, "");
 
@@ -3350,6 +3362,15 @@ export async function resolveOrCreateDeliveryCustomer(
         "REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(whatsapp, ''), '-', ''), ' ', ''), '(', ''), ')', '') LIKE ?"
       );
       params.push(`%${tail}`, `%${tail}`);
+      for (const variant of phoneVariants) {
+        if (variant && variant !== tail) {
+          clauses.push(
+            "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', '') = ?",
+            "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(whatsapp, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', '') = ?"
+          );
+          params.push(variant, variant);
+        }
+      }
     }
     if (cleanEmail) {
       clauses.push("LOWER(COALESCE(email, '')) = ?");
@@ -3386,20 +3407,37 @@ export async function resolveOrCreateDeliveryCustomer(
       String(matched.cep || "").trim(),
     ].filter(Boolean);
     const savedAddress = savedAddressParts.join(", ");
+    const explicitAddress = input.isPickup ? "" : String(input.deliveryAddress || "").trim();
+
+    // Atualiza o endereço salvo no cadastro somente quando for entrega real e o cliente
+    // informou um endereço novo (nunca grava "Retirada no local" como endereço residencial).
+    if (!input.isPickup && explicitAddress && (input.updateSavedAddress || !savedAddress)) {
+      await pool
+        .execute(
+          `UPDATE megadesk_crm_clients
+           SET address = ?
+           WHERE client_id = ? AND crm_client_id = ?`,
+          [explicitAddress.slice(0, 255), input.clientId, String(matched.crm_client_id)]
+        )
+        .catch(() => {});
+    }
 
     return {
       crmClientId: String(matched.crm_client_id),
       customerName: String(input.customerName || "").trim() || savedName,
-      customerPhone: String(input.customerPhone || "").trim() || savedPhone || "0000000000",
-      resolvedAddress: String(input.deliveryAddress || "").trim() || savedAddress,
+      customerPhone: digitsPhone || savedPhone || "0000000000",
+      resolvedAddress: input.isPickup
+        ? "Retirada no local (Pessoalmente)"
+        : explicitAddress || savedAddress,
+      savedAddress: explicitAddress && !input.isPickup ? explicitAddress : savedAddress,
       reusedExisting: true,
     };
   }
 
   const crmClientId = `crm-${randomUUID()}`;
   const finalName = String(input.customerName || "").trim() || "Cliente Delivery";
-  const finalPhone = String(input.customerPhone || "").trim() || digitsPhone || "0000000000";
-  const finalAddress = String(input.deliveryAddress || "").trim();
+  const finalPhone = digitsPhone || String(input.customerPhone || "").trim() || "0000000000";
+  const finalAddress = input.isPickup ? "" : String(input.deliveryAddress || "").trim();
 
   await pool.execute(
     `INSERT INTO megadesk_crm_clients (
@@ -3425,21 +3463,24 @@ export async function resolveOrCreateDeliveryCustomer(
     crmClientId,
     customerName: finalName,
     customerPhone: finalPhone,
-    resolvedAddress: finalAddress,
+    resolvedAddress: input.isPickup ? "Retirada no local (Pessoalmente)" : finalAddress,
+    savedAddress: finalAddress,
     reusedExisting: false,
   };
 }
 
 /**
  * Ingestão de pedido vindo do Site ou Bot IA com:
- * 1) Auto-preenchimento de cliente existente no CRM/ERP (por telefone, e-mail ou CPF)
+ * 1) Auto-preenchimento de cliente existente no CRM/ERP (por telefone normalizado, e-mail ou CPF)
  * 2) Resolução de itens contra o catálogo ERP > Produtos
- * 3) Criação automática de Ticket + Pedido Delivery (código 4D + token /r/:token) + Venda em ERP > Vendas.
+ * 3) Suporte a entrega (Entrega) e retirada (Pessoalmente sem taxa e sem endereço)
+ * 4) Criação automática de Ticket + Pedido Delivery em "Novo Pedido" (aguardando conferência na cozinha).
  */
 export async function ingestExternalDeliveryOrder(
   input: {
     clientId: string;
     orderSource: "site" | "whatsapp";
+    deliveryMode?: "delivery" | "pickup";
     customerName?: string | null;
     customerPhone?: string | null;
     customerEmail?: string | null;
@@ -3452,6 +3493,7 @@ export async function ingestExternalDeliveryOrder(
     paymentMethod?: string;
     deliveryFee?: number;
     observations?: string;
+    strictCatalogMatch?: boolean;
     items: Array<{
       productPublicId?: string | null;
       sku?: string | null;
@@ -3471,6 +3513,8 @@ export async function ingestExternalDeliveryOrder(
   await assertTenantNiche(input.clientId, ["restaurante"], pool);
   await ensureDeliveryOrdersTable(pool);
 
+  const isPickup = input.deliveryMode === "pickup";
+
   const customer = await resolveOrCreateDeliveryCustomer(
     {
       clientId: input.clientId,
@@ -3479,12 +3523,14 @@ export async function ingestExternalDeliveryOrder(
       customerEmail: input.customerEmail,
       customerCpf: input.customerCpf,
       deliveryAddress: input.deliveryAddress,
+      isPickup,
+      updateSavedAddress: !isPickup && Boolean(input.deliveryAddress?.trim()),
       origin: input.orderSource === "site" ? "site" : "whatsapp",
     },
     pool
   );
 
-  if (!customer.resolvedAddress || customer.resolvedAddress.length < 3) {
+  if (!isPickup && (!customer.resolvedAddress || customer.resolvedAddress.length < 3)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Endereço de entrega não informado e não encontrado no cadastro do cliente.",
@@ -3493,19 +3539,44 @@ export async function ingestExternalDeliveryOrder(
 
   // Resolve preços e productPublicId a partir do catálogo ERP > Produtos
   const catalog = await getRestaurantMenuCatalog(input.clientId, undefined, pool).catch(() => []);
+  const normalizeText = (v: string) =>
+    String(v || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+
   const resolvedItems: DeliveryOrderItem[] = [];
+  const unmatchedNames: string[] = [];
+
   for (const raw of input.items || []) {
-    const matchedProd = catalog.find(
+    const rawNorm = normalizeText(raw.name);
+    let matchedProd = catalog.find(
       (p) =>
         (raw.productPublicId && p.id === raw.productPublicId) ||
         (raw.sku && p.sku.toLowerCase() === raw.sku.trim().toLowerCase()) ||
-        p.name.toLowerCase() === raw.name.trim().toLowerCase()
+        normalizeText(p.name) === rawNorm
     );
+    if (!matchedProd && rawNorm) {
+      const partialMatches = catalog.filter(
+        (p) => normalizeText(p.name).includes(rawNorm) || rawNorm.includes(normalizeText(p.name))
+      );
+      if (partialMatches.length === 1) {
+        matchedProd = partialMatches[0];
+      }
+    }
+
+    if (input.strictCatalogMatch && !matchedProd) {
+      unmatchedNames.push(raw.name.trim());
+      continue;
+    }
+
     const qty = Math.max(1, Number(raw.quantity || 1));
-    const unitPrice =
-      raw.unitPrice !== undefined && Number(raw.unitPrice) > 0
+    const unitPrice = matchedProd
+      ? Number(matchedProd.price)
+      : raw.unitPrice !== undefined && Number(raw.unitPrice) > 0
         ? Number(raw.unitPrice)
-        : matchedProd?.price ?? 0;
+        : 0;
     resolvedItems.push({
       productPublicId: matchedProd?.id ?? raw.productPublicId ?? null,
       name: matchedProd?.name ?? raw.name.trim(),
@@ -3515,7 +3586,21 @@ export async function ingestExternalDeliveryOrder(
     });
   }
 
-  const deliveryFee = Math.max(0, Number(input.deliveryFee ?? 0));
+  if (input.strictCatalogMatch && unmatchedNames.length > 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `Itens não encontrados no cardápio cadastrado: ${unmatchedNames.join(", ")}. Confirme apenas produtos existentes no cardápio.`,
+    });
+  }
+
+  if (resolvedItems.length === 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Nenhum item válido informado para o pedido.",
+    });
+  }
+
+  const deliveryFee = isPickup ? 0 : Math.max(0, Number(input.deliveryFee ?? 0));
   const itemsSubtotal = resolvedItems.reduce((acc, i) => acc + i.subtotal, 0);
   const orderTotal = Number((itemsSubtotal + deliveryFee).toFixed(2));
   const itemsSummary = formatDeliveryItemsSummary(resolvedItems);
@@ -3537,11 +3622,15 @@ export async function ingestExternalDeliveryOrder(
       orderTotal,
       deliveryFee,
       paymentMethod: (input.paymentMethod || "A combinar").trim(),
-      deliveryAddress: customer.resolvedAddress,
-      addressType: input.addressType ?? "casa",
-      addressComplement: input.addressComplement ?? null,
-      destinationLat: input.destinationLat ?? null,
-      destinationLng: input.destinationLng ?? null,
+      deliveryAddress: isPickup
+        ? "Retirada no local (Pessoalmente)"
+        : customer.resolvedAddress,
+      addressType: isPickup ? "outro" : (input.addressType ?? "casa"),
+      addressComplement: isPickup
+        ? "Retirada pessoalmente no balcão"
+        : (input.addressComplement ?? null),
+      destinationLat: isPickup ? null : (input.destinationLat ?? null),
+      destinationLng: isPickup ? null : (input.destinationLng ?? null),
       observations: input.observations,
       actor,
     },

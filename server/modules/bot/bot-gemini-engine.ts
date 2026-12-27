@@ -23,6 +23,13 @@ import { recordGeminiUsage } from "../ai-usage/ai-usage.service";
 import { formatTenantMemoryForPrompt, getTenantAiMemory, getTenantCompanyName } from "../ai-memory/tenant-ai-memory";
 import { getTenantNicheContext, hasTenantDeliveryAccess } from "../niche-guard";
 import { getRestaurantMenuCatalog, ingestExternalDeliveryOrder } from "../delivery/delivery.service";
+import {
+  findLatestEditableRestaurantOrderForPhone,
+  lookupRestaurantCustomerByPhone,
+  matchRestaurantCatalogItems,
+  modifyPendingRestaurantOrderFromBot,
+  normalizeRestaurantPaymentMethod,
+} from "../delivery/restaurant-bot.service";
 import { DEFAULT_BOT_SETTINGS, getBotSettings, stripEmojisFromText } from "./bot-settings.service";
 import {
   ensurePipelineQualificationOpportunity,
@@ -123,6 +130,14 @@ export async function processCognitiveBotMessage(
     const restaurantMenu = isRestaurantNiche
       ? await getRestaurantMenuCatalog(tenantId, undefined, pool).catch(() => [])
       : [];
+    const restaurantCustomer =
+      isRestaurantNiche && !input.isB2bProspecting
+        ? await lookupRestaurantCustomerByPhone(tenantId, phone, pool).catch(() => null)
+        : null;
+    const recentEditableOrder =
+      isRestaurantNiche && !input.isB2bProspecting
+        ? await findLatestEditableRestaurantOrderForPhone(tenantId, phone, pool).catch(() => null)
+        : null;
     const b2bCtx = input.isB2bProspecting
       ? await loadB2bProspectingContext(tenantId, conversationId, pool).catch(() => null)
       : null;
@@ -583,18 +598,67 @@ export async function processCognitiveBotMessage(
       } as any);
     }
 
-    // Ferramenta exclusiva para tenants do nicho Restaurante: fechamento estruturado de pedido delivery
+    // Ferramentas exclusivas para tenants do nicho Restaurante:
+    // batimento de cardápio, criação de pedido (Entrega ou Pessoalmente) em "Novo Pedido" e alteração de pedido recém-criado.
     if (isRestaurantNiche) {
+      tools.validate_restaurant_menu_items = tool({
+        description:
+          "Valida itens solicitados pelo cliente contra o cardápio oficial do restaurante (ERP > Produtos), retornando preços exatos, candidatos em caso de ambiguidade ou itens não encontrados. Use sempre que precisar conferir preços, quantidades ou tirar ambiguidades antes de apresentar o resumo.",
+        inputSchema: z.object({
+          items: z
+            .array(
+              z.object({
+                productPublicId: z.string().optional(),
+                name: z.string().min(1),
+                quantity: z.number().positive().default(1),
+                observation: z.string().optional(),
+              })
+            )
+            .min(1),
+        }),
+        execute: async (args: {
+          items: Array<{ productPublicId?: string; name: string; quantity?: number; observation?: string }>;
+        }) => {
+          const matched = matchRestaurantCatalogItems(
+            args.items.map((it) => ({
+              productPublicId: it.productPublicId,
+              name: it.name,
+              quantity: it.quantity ?? 1,
+              observation: it.observation,
+            })),
+            restaurantMenu
+          );
+          const subtotal = matched.matchedItems.reduce((acc, it) => acc + it.subtotal, 0);
+          return {
+            allMatched: matched.allMatched,
+            matchedItems: matched.matchedItems,
+            subtotal: `R$ ${subtotal.toFixed(2).replace(".", ",")}`,
+            ambiguous: matched.ambiguous.map((a) => ({
+              requestedName: a.requestedName,
+              candidates: a.candidates,
+            })),
+            notFound: matched.notFound.map((n) => n.requestedName),
+          };
+        },
+      } as any);
+
       tools.create_restaurant_delivery_order = tool({
         description:
-          "Registra automaticamente um pedido de delivery confirmado pelo cliente no WhatsApp, criando o Ticket, o Pedido de Delivery (código de 4 dígitos e link de rastreio) e a Venda no ERP > Vendas. Só acione após o cliente confirmar os itens, endereço completo e forma de pagamento.",
+          "Registra automaticamente um pedido confirmado pelo cliente no WhatsApp em 'Novo Pedido' (origem WhatsApp, aguardando conferência/aceite na cozinha). Suporta entrega ('delivery') com endereço ou retirada no balcão ('pickup' / Pessoalmente, taxa R$ 0,00 e sem endereço). Só acione após apresentar o resumo completo e o cliente confirmar.",
         inputSchema: z.object({
           customerName: z.string().min(2).describe("Nome do cliente"),
-          deliveryAddress: z.string().min(3).describe("Endereço completo de entrega (rua, número, bairro)"),
+          deliveryMode: z
+            .enum(["delivery", "pickup"])
+            .default("delivery")
+            .describe("Modalidade: 'delivery' para entrega ou 'pickup' para retirada Pessoalmente/Balcão (taxa R$ 0,00, sem endereço)"),
+          deliveryAddress: z
+            .string()
+            .optional()
+            .describe("Endereço completo de entrega (obrigatório apenas quando deliveryMode='delivery' e o cliente não tiver endereço salvo)"),
           addressType: z
             .enum(["casa", "apartamento", "comercial", "outro"])
             .default("casa")
-            .describe("Tipo do endereço"),
+            .describe("Tipo do endereço quando deliveryMode='delivery'"),
           addressComplement: z
             .string()
             .optional()
@@ -602,9 +666,13 @@ export async function processCognitiveBotMessage(
           paymentMethod: z
             .string()
             .min(2)
-            .describe("Forma de pagamento escolhida (ex: Pix, Cartão na entrega, Dinheiro/Troco, Pago online)"),
-          deliveryFee: z.number().min(0).default(0).describe("Taxa de entrega em reais (se informada na base do restaurante)"),
-          observations: z.string().optional().describe("Observações de preparo (ex: sem cebola, ponto da carne)"),
+            .describe("Forma de pagamento escolhida (Pix, Dinheiro, Crédito, Débito, Vale Refeição / Alimentação, etc.)"),
+          deliveryFee: z
+            .number()
+            .min(0)
+            .default(0)
+            .describe("Taxa de entrega em reais (sempre 0 quando deliveryMode='pickup')"),
+          observations: z.string().optional().describe("Observações de preparo ou troco (ex: sem cebola, ponto da carne, troco para 50)"),
           items: z
             .array(
               z.object({
@@ -618,7 +686,8 @@ export async function processCognitiveBotMessage(
         }),
         execute: async (orderArgs: {
           customerName: string;
-          deliveryAddress: string;
+          deliveryMode?: "delivery" | "pickup";
+          deliveryAddress?: string;
           addressType?: "casa" | "apartamento" | "comercial" | "outro";
           addressComplement?: string;
           paymentMethod: string;
@@ -627,40 +696,124 @@ export async function processCognitiveBotMessage(
           items: Array<{ productPublicId?: string; name: string; quantity: number; unitPrice?: number }>;
         }) => {
           try {
+            const isPickup = orderArgs.deliveryMode === "pickup";
             const created = await ingestExternalDeliveryOrder({
               clientId: tenantId,
               orderSource: "whatsapp",
-              customerName: orderArgs.customerName || customerName || "Cliente WhatsApp",
+              deliveryMode: isPickup ? "pickup" : "delivery",
+              customerName: orderArgs.customerName || restaurantCustomer?.customerName || customerName || "Cliente WhatsApp",
               customerPhone: phone,
-              deliveryAddress: orderArgs.deliveryAddress,
-              addressType: orderArgs.addressType ?? "casa",
-              addressComplement: orderArgs.addressComplement ?? null,
-              paymentMethod: orderArgs.paymentMethod,
-              deliveryFee: Number(orderArgs.deliveryFee ?? 0),
+              deliveryAddress: isPickup
+                ? undefined
+                : (orderArgs.deliveryAddress?.trim() || restaurantCustomer?.savedAddress || undefined),
+              addressType: isPickup ? "outro" : (orderArgs.addressType ?? "casa"),
+              addressComplement: isPickup ? null : (orderArgs.addressComplement ?? null),
+              paymentMethod: normalizeRestaurantPaymentMethod(orderArgs.paymentMethod),
+              deliveryFee: isPickup ? 0 : Number(orderArgs.deliveryFee ?? 0),
               observations: orderArgs.observations,
+              strictCatalogMatch: restaurantMenu.length > 0,
               items: orderArgs.items,
             });
             return {
               success: true,
+              ticketId: created.ticket.id,
               ticketNumber: `#${String(created.ticket.number).padStart(4, "0")}`,
               orderTotal: `R$ ${created.deliveryOrder.orderTotal.toFixed(2).replace(".", ",")}`,
+              deliveryMode: isPickup ? "pickup" : "delivery",
               deliveryCode: created.deliveryOrder.deliveryCode,
               stageLabel: created.deliveryOrder.stageLabel,
-              erpSaleCreated: Boolean(created.deliveryOrder.erpSalePublicId),
-              message: "Pedido registrado com sucesso! Informe o número do pedido, o resumo, o valor total e avise que enviaremos o link de rastreio assim que o motoboy sair para entrega.",
+              customerReused: created.customer.reusedExisting,
+              message: isPickup
+                ? "Pedido registrado em Novo Pedido para retirada Pessoalmente (taxa R$ 0,00)! Informe o número do pedido, o resumo e avise que avisaremos assim que ficar pronto para retirada."
+                : "Pedido registrado em Novo Pedido! Informe o número do pedido, o resumo, o valor total e avise que a cozinha vai conferir/aceitar e enviaremos o link de rastreio assim que sair para entrega.",
             };
           } catch (err: any) {
             return {
               success: false,
-              error: err?.message || "Não foi possível registrar o pedido automaticamente. Acione transfer_to_human.",
+              error: err?.message || "Não foi possível registrar o pedido automaticamente. Confirme os dados ou acione transfer_to_human.",
+            };
+          }
+        },
+      } as any);
+
+      tools.modify_pending_restaurant_order = tool({
+        description:
+          "Altera um pedido recém-criado que ainda está no status 'Novo Pedido' (antes de entrar em preparo/rota): permite trocar/adicionar/remover itens, alterar quantidade, mudar modalidade (Entrega/Pessoalmente), endereço, forma de pagamento ou observações, registrando a mudança no histórico do chamado.",
+        inputSchema: z.object({
+          ticketId: z.string().min(1).describe("ID do ticket do pedido recém-criado em Novo Pedido"),
+          items: z
+            .array(
+              z.object({
+                productPublicId: z.string().optional(),
+                name: z.string().min(1),
+                quantity: z.number().positive(),
+              })
+            )
+            .optional()
+            .describe("Lista completa atualizada de itens do pedido (se houver alteração de itens/quantidades)"),
+          deliveryMode: z.enum(["delivery", "pickup"]).optional(),
+          deliveryAddress: z.string().optional(),
+          addressType: z.enum(["casa", "apartamento", "comercial", "outro"]).optional(),
+          addressComplement: z.string().optional(),
+          deliveryFee: z.number().min(0).optional(),
+          paymentMethod: z.string().optional(),
+          observations: z.string().optional(),
+        }),
+        execute: async (modArgs: {
+          ticketId: string;
+          items?: Array<{ productPublicId?: string; name: string; quantity: number }>;
+          deliveryMode?: "delivery" | "pickup";
+          deliveryAddress?: string;
+          addressType?: "casa" | "apartamento" | "comercial" | "outro";
+          addressComplement?: string;
+          deliveryFee?: number;
+          paymentMethod?: string;
+          observations?: string;
+        }) => {
+          try {
+            const res = await modifyPendingRestaurantOrderFromBot(
+              {
+                clientId: tenantId,
+                ticketId: modArgs.ticketId,
+                customerPhone: phone,
+                items: modArgs.items,
+                deliveryMode: modArgs.deliveryMode,
+                deliveryAddress: modArgs.deliveryAddress,
+                addressType: modArgs.addressType,
+                addressComplement: modArgs.addressComplement,
+                deliveryFee: modArgs.deliveryFee,
+                paymentMethod: modArgs.paymentMethod,
+                observations: modArgs.observations,
+              },
+              pool
+            );
+            return {
+              success: true,
+              orderTotal: `R$ ${res.order.orderTotal.toFixed(2).replace(".", ",")}`,
+              stageLabel: res.order.stageLabel,
+              changesSummary: res.changesSummary,
+              message: "Pedido alterado com sucesso enquanto ainda está em Novo Pedido! Confirme o novo resumo e total para o cliente.",
+            };
+          } catch (err: any) {
+            return {
+              success: false,
+              error: err?.message || "Não foi possível alterar o pedido automaticamente. Acione transfer_to_human.",
             };
           }
         },
       } as any);
     }
 
+    const restaurantCustomerContext = restaurantCustomer?.found
+      ? `Cliente JÁ CADASTRADO pelo telefone (${restaurantCustomer.customerPhone}):\n- Nome: ${restaurantCustomer.customerName || "Não informado"}\n- Endereço salvo: ${restaurantCustomer.savedAddress || "(Sem endereço salvo ainda)"}`
+      : `Cliente AINDA NÃO CADASTRADO no CRM pelo número (${restaurantCustomer?.customerPhone || phone}):\n- Peça o nome completo do cliente antes de finalizar o pedido (o telefone já é conhecido).`;
+
+    const recentOrderContext = recentEditableOrder
+      ? `\n\n=== PEDIDO RECENTE AINDA EM "NOVO PEDIDO" (EDITÁVEL) ===\n- Ticket: #${String(recentEditableOrder.ticketNumber).padStart(4, "0")} (ticketId: ${recentEditableOrder.ticketId})\n- Itens atuais: ${recentEditableOrder.itemsSummary}\n- Modalidade/Endereço: ${recentEditableOrder.isPickup ? "Pessoalmente (Retirada no balcão — R$ 0,00)" : `${recentEditableOrder.deliveryAddress}${recentEditableOrder.addressComplement ? ` (${recentEditableOrder.addressComplement})` : ""}`}\n- Pagamento: ${recentEditableOrder.paymentMethod}\n- Observações: ${recentEditableOrder.observations || "(Nenhuma)"}\n- Total: R$ ${recentEditableOrder.orderTotal.toFixed(2).replace(".", ",")}\nIMPORTANTE: Se o cliente pedir para alterar, adicionar ou remover algo deste pedido recém-feito, use a ferramenta modify_pending_restaurant_order com ticketId="${recentEditableOrder.ticketId}" em vez de criar um novo pedido duplicado!`
+      : "";
+
     const restaurantMenuBlock = isRestaurantNiche
-      ? `\n\n=== CARDÁPIO OFICIAL DO RESTAURANTE (ERP > PRODUTOS) ===\n${
+      ? `\n\n=== CADASTRO DO CLIENTE (LOCALIZADO PELO TELEFONE) ===\n${restaurantCustomerContext}${recentOrderContext}\n\n=== CARDÁPIO OFICIAL DO RESTAURANTE (ERP > PRODUTOS) ===\n${
           restaurantMenu.length > 0
             ? restaurantMenu
                 .slice(0, 80)
@@ -670,7 +823,7 @@ export async function processCognitiveBotMessage(
                 )
                 .join("\n")
             : "(Nenhum produto ativo cadastrado no cardápio ainda. Caso o cliente peça algo, transfira para um atendente humano.)"
-        }\n\nREGRAS EXCLUSIVAS DE PEDIDO DELIVERY:\n- Apresente itens e preços SOMENTE com base no cardápio oficial acima.\n- Antes de finalizar um pedido, confirme com o cliente: (1) itens e quantidades, (2) endereço completo, se é Casa/Apartamento/Comercial e complemento/bloco/apto, (3) forma de pagamento.\n- Assim que o cliente confirmar o pedido, ACIONE OBRIGATORIAMENTE a ferramenta create_restaurant_delivery_order com os itens do cardápio (informando productPublicId, name, quantity e unitPrice) para criar automaticamente o Ticket, o Delivery e a Venda no ERP.`
+        }\n\nREGRAS EXCLUSIVAS DO BOT RECEPTIVO DE RESTAURANTE:\n1. IDENTIFICAÇÃO: Cumprimente pelo nome se o cliente já estiver cadastrado. Se não estiver cadastrado, peça o nome antes de fechar o pedido.\n2. CARDÁPIO OFICIAL: Apresente e aceite itens e preços SOMENTE com base no cardápio oficial acima. Nunca invente produtos ou preços. Se o pedido tiver ambiguidade (ex: sabor/tamanho), peça ao cliente especificar ou use validate_restaurant_menu_items.\n3. MODALIDADE E ENDEREÇO: Pergunte se será Entrega ou retirada Pessoalmente (balcão, taxa R$ 0,00, sem endereço).\n   - Se for Entrega e já existir endereço salvo no cadastro acima, pergunte se pode entregar nesse mesmo endereço ou em outro (e peça complemento/referência).\n   - Se for Pessoalmente, defina deliveryMode="pickup" e deliveryFee=0, sem pedir endereço.\n4. PAGAMENTO E OBSERVAÇÕES: Pergunte a forma de pagamento (Pix, Dinheiro, Crédito, Débito ou Vale Refeição / Alimentação) e se há alguma observação de preparo/troco (ex.: sem cebola, ponto da carne).\n5. ALTERAÇÕES E RESUMO: Antes de finalizar, mostre o resumo claro (itens, valores, entrega/Pessoalmente, pagamento, observações e total) e pergunte se confirma ou quer alterar algo.\n6. CRIAÇÃO EM "NOVO PEDIDO": Assim que o cliente confirmar, ACIONE OBRIGATORIAMENTE create_restaurant_delivery_order para criar o chamado + pedido em "Novo Pedido" (aguardando conferência/aceite na cozinha).\n7. ALTERAÇÃO PÓS-CRIAÇÃO: Se o cliente quiser alterar um pedido ainda em "Novo Pedido", use modify_pending_restaurant_order.`
       : "";
 
     // 5. System Instruction configurada com modo literal (se ativo) e política de transbordo elegante

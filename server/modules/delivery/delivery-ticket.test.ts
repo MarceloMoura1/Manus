@@ -8,6 +8,16 @@ import {
   filterRestaurantTicketsByStage,
 } from "../../routers-chamados";
 import {
+  applyRestaurantDraftModification,
+  buildRestaurantOrderDraftSummary,
+  lookupRestaurantCustomerByPhone,
+  matchRestaurantCatalogItems,
+  modifyPendingRestaurantOrderFromBot,
+  normalizeRestaurantPaymentMethod,
+  resolveRestaurantBotState,
+  type RestaurantOrderDraft,
+} from "./restaurant-bot.service";
+import {
   acceptDeliveryOrder,
   assignMotoboyToOrder,
   buildStartRouteWhatsAppMessage,
@@ -572,7 +582,10 @@ function createFakeDeliveryPool(
         return [{ affectedRows: existing ? 1 : 0 }, []];
       }
 
-      if (q.startsWith("SELECT crm_client_id, company_name, responsible_name, phone, whatsapp, email, address, city, state, cep FROM megadesk_crm_clients")) {
+      if (
+        q.startsWith("SELECT crm_client_id, company_name, responsible_name, phone, whatsapp") &&
+        q.includes("FROM megadesk_crm_clients")
+      ) {
         const cid = String(params[0]);
         const rest = params.slice(1).map((p) => String(p).replace(/^%|%$/g, "").toLowerCase());
         const found = crmClients.find((c) => {
@@ -590,6 +603,33 @@ function createFakeDeliveryPool(
           );
         });
         return [found ? [found] : [], []];
+      }
+
+      if (q.startsWith("UPDATE megadesk_crm_clients SET address = ?")) {
+        const [newAddr, cid, crmId] = params;
+        const found = crmClients.find(
+          (c) => c.client_id === String(cid) && c.crm_client_id === String(crmId)
+        );
+        if (found) found.address = String(newAddr || "");
+        return [{ affectedRows: found ? 1 : 0 }, []];
+      }
+
+      if (q.startsWith("UPDATE megadesk_delivery_orders SET items_json = ?")) {
+        const [itemsJson, itemsSummary, fee, total, payment, address, addrType, complement, cid, tid] =
+          params;
+        const existing = orders.get(`${String(cid)}:${String(tid)}`);
+        if (existing && existing.stage_label === "Novo Pedido") {
+          existing.items_json = itemsJson ? String(itemsJson) : null;
+          existing.items_summary = String(itemsSummary || "");
+          existing.delivery_fee = Number(fee || 0);
+          existing.order_total = Number(total || 0);
+          existing.payment_method = String(payment || existing.payment_method);
+          existing.delivery_address = String(address || existing.delivery_address);
+          existing.address_type = String(addrType || existing.address_type);
+          existing.address_complement = complement ? String(complement) : null;
+          return [{ affectedRows: 1 }, []];
+        }
+        return [{ affectedRows: 0 }, []];
       }
 
       if (q.startsWith("INSERT INTO megadesk_crm_clients")) {
@@ -2725,5 +2765,265 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     expect(
       pool.activities.some((a) => a.description.includes("Pedido atualizado via edição do chamado"))
     ).toBe(true);
+  });
+
+  it("Bot Receptivo Restaurante: localiza cliente por telefone isolado por client_id, bate cardápio com detecção de ambiguidade/inexistente e normaliza pagamento", async () => {
+    const pool = createFakeDeliveryPool(
+      [
+        { client_id: "tenant-bot-a", niche_profile: "restaurante", enabled_modules: null },
+        { client_id: "tenant-bot-b", niche_profile: "restaurante", enabled_modules: null },
+      ],
+      [],
+      {
+        crmClients: [
+          {
+            crm_client_id: "crm-bot-1",
+            client_id: "tenant-bot-a",
+            company_name: "Fernanda Costa",
+            responsible_name: "Fernanda Costa",
+            cpf_cnpj: null,
+            phone: "(41) 99876-5432",
+            whatsapp: "5541998765432",
+            email: null,
+            address: "Rua das Araucárias, 450",
+            city: "Curitiba",
+            state: "PR",
+            cep: "80000-000",
+            lifecycle_state: "active",
+          },
+        ],
+      }
+    );
+
+    // Localiza no tenant A mesmo com telefone sem máscara / sem 55
+    const foundA = await lookupRestaurantCustomerByPhone("tenant-bot-a", "41998765432", pool);
+    expect(foundA.found).toBe(true);
+    expect(foundA.crmClientId).toBe("crm-bot-1");
+    expect(foundA.customerName).toBe("Fernanda Costa");
+    expect(foundA.savedAddress).toBe("Rua das Araucárias, 450 - Curitiba/PR");
+
+    // Isolamento multitenant: tenant B NÃO enxerga cliente do tenant A
+    const foundB = await lookupRestaurantCustomerByPhone("tenant-bot-b", "5541998765432", pool);
+    expect(foundB.found).toBe(false);
+    expect(foundB.crmClientId).toBeNull();
+
+    // Batimento determinístico contra cardápio cadastrado
+    const catalog = [
+      { id: "p-cal", name: "Pizza Calabresa", sku: "PIZ-CAL", category: "Pizzas", price: 52 },
+      { id: "p-mus", name: "Pizza Mussarela", sku: "PIZ-MUS", category: "Pizzas", price: 48 },
+      { id: "p-coc", name: "Coca-Cola 2L", sku: "BEB-COC", category: "Bebidas", price: 14 },
+    ];
+
+    const exactMatch = matchRestaurantCatalogItems(
+      [
+        { name: "pizza calabresa", quantity: 2 },
+        { name: "coca 2l", quantity: 1 },
+      ],
+      catalog
+    );
+    expect(exactMatch.allMatched).toBe(true);
+    expect(exactMatch.matchedItems).toHaveLength(2);
+    expect(exactMatch.matchedItems[0]).toMatchObject({
+      productPublicId: "p-cal",
+      name: "Pizza Calabresa",
+      quantity: 2,
+      unitPrice: 52,
+      subtotal: 104,
+    });
+    expect(exactMatch.matchedItems[1]).toMatchObject({
+      productPublicId: "p-coc",
+      name: "Coca-Cola 2L",
+      quantity: 1,
+      unitPrice: 14,
+      subtotal: 14,
+    });
+
+    // Ambiguidade ("pizza" casa 2 sabores) e item inexistente ("Sushi")
+    const mixed = matchRestaurantCatalogItems(
+      [
+        { name: "pizza", quantity: 1 },
+        { name: "Sushi Salmão", quantity: 1 },
+      ],
+      catalog
+    );
+    expect(mixed.allMatched).toBe(false);
+    expect(mixed.ambiguous).toHaveLength(1);
+    expect(mixed.ambiguous[0].candidates?.map((c) => c.name)).toEqual([
+      "Pizza Calabresa",
+      "Pizza Mussarela",
+    ]);
+    expect(mixed.notFound).toHaveLength(1);
+    expect(mixed.notFound[0].requestedName).toBe("Sushi Salmão");
+
+    // Normalização de formas de pagamento
+    expect(normalizeRestaurantPaymentMethod("vou pagar no pix")).toBe("Pix");
+    expect(normalizeRestaurantPaymentMethod("cartão de crédito")).toBe("Crédito");
+    expect(normalizeRestaurantPaymentMethod("débito na entrega")).toBe("Débito");
+    expect(normalizeRestaurantPaymentMethod("dinheiro com troco pra 100")).toBe("Dinheiro");
+    expect(normalizeRestaurantPaymentMethod("vale refeição alelo")).toBe("Vale Refeição / Alimentação");
+  });
+
+  it("Bot Receptivo Restaurante: suporta Pessoalmente (taxa 0 sem endereço), alteração no rascunho e alteração pós-criação em Novo Pedido (bloqueando após Em Preparo)", async () => {
+    const catalog = [
+      { id: "p-xb", name: "X-Burger Artesanal", sku: "BUR-1", category: "Lanches", price: 32 },
+      { id: "p-fr", name: "Batata Frita G", sku: "POR-1", category: "Porções", price: 20 },
+      { id: "p-gu", name: "Guaraná Lata", sku: "BEB-2", category: "Bebidas", price: 7 },
+    ];
+
+    const pool = createFakeDeliveryPool(
+      [{ client_id: "tenant-bot-flow", niche_profile: "restaurante", enabled_modules: null }],
+      [],
+      {
+        products: [
+          { id: 1, public_id: "p-xb", client_id: "tenant-bot-flow", name: "X-Burger Artesanal", sku: "BUR-1", category: "Lanches", sale_price_cents: 3200, active: 1 },
+          { id: 2, public_id: "p-fr", client_id: "tenant-bot-flow", name: "Batata Frita G", sku: "POR-1", category: "Porções", sale_price_cents: 2000, active: 1 },
+          { id: 3, public_id: "p-gu", client_id: "tenant-bot-flow", name: "Guaraná Lata", sku: "BEB-2", category: "Bebidas", sale_price_cents: 700, active: 1 },
+        ],
+        crmClients: [
+          {
+            crm_client_id: "crm-flow-1",
+            client_id: "tenant-bot-flow",
+            company_name: "Rafael Lima",
+            responsible_name: "Rafael Lima",
+            cpf_cnpj: null,
+            phone: "41991112222",
+            whatsapp: "5541991112222",
+            email: null,
+            address: "Av. Sete de Setembro, 900",
+            city: "Curitiba",
+            state: "PR",
+            cep: "",
+            lifecycle_state: "active",
+          },
+        ],
+      }
+    );
+
+    // 1. Máquina de estados e alteração no rascunho
+    let draft: RestaurantOrderDraft = {
+      clientId: "tenant-bot-flow",
+      conversationId: "conv-1",
+      customerPhone: "5541991112222",
+      crmClientId: "crm-flow-1",
+      customerName: "Rafael Lima",
+      savedAddress: "Av. Sete de Setembro, 900 - Curitiba/PR",
+      items: [],
+      deliveryMode: null,
+      deliveryAddress: "",
+      addressType: "casa",
+      addressComplement: null,
+      deliveryFee: 8,
+      paymentMethod: null,
+      observations: "",
+      createdTicketId: null,
+      createdTicketNumber: null,
+    };
+    expect(resolveRestaurantBotState(draft)).toBe("COLLECTING_ITEMS");
+
+    ({ draft } = applyRestaurantDraftModification(
+      draft,
+      {
+        addItems: [{ name: "X-Burger Artesanal", quantity: 2 }],
+        deliveryMode: "pickup",
+        paymentMethod: "pix",
+        observations: "Sem cebola",
+      },
+      catalog
+    ));
+    expect(resolveRestaurantBotState(draft)).toBe("AWAITING_CONFIRMATION");
+    expect(draft.deliveryFee).toBe(0);
+    expect(draft.deliveryAddress).toBe("Retirada no local (Pessoalmente)");
+
+    const summaryText = buildRestaurantOrderDraftSummary(draft);
+    expect(summaryText).toContain("Pessoalmente (Retirada no balcão — R$ 0,00)");
+    expect(summaryText).toContain("Obs: Sem cebola");
+    expect(summaryText).toContain("R$ 64,00");
+
+    // 2. Rejeita item fora do cardápio quando strictCatalogMatch=true
+    const createTicketMock = vi.fn(async () => ({ id: "ticket-bot-1", number: 55 }));
+    await expect(
+      ingestExternalDeliveryOrder(
+        {
+          clientId: "tenant-bot-flow",
+          orderSource: "whatsapp",
+          deliveryMode: "pickup",
+          customerName: "Rafael Lima",
+          customerPhone: "5541991112222",
+          paymentMethod: "Pix",
+          strictCatalogMatch: true,
+          items: [{ name: "Prato Inventado", quantity: 1 }],
+        },
+        { pool, createTicket: createTicketMock as any }
+      )
+    ).rejects.toThrow("Itens não encontrados no cardápio cadastrado");
+
+    // 3. Cria pedido Pessoalmente em "Novo Pedido" (taxa R$ 0,00, sem endereço exigido e sem apagar endereço salvo no CRM)
+    const created = await ingestExternalDeliveryOrder(
+      {
+        clientId: "tenant-bot-flow",
+        orderSource: "whatsapp",
+        deliveryMode: "pickup",
+        customerName: "Rafael Lima",
+        customerPhone: "5541991112222",
+        paymentMethod: "Pix",
+        deliveryFee: 10, // deve ser zerada automaticamente por ser pickup
+        observations: "Sem cebola",
+        strictCatalogMatch: true,
+        items: [{ name: "X-Burger Artesanal", quantity: 2 }],
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+
+    expect(created.deliveryOrder.stageLabel).toBe("Novo Pedido");
+    expect(created.deliveryOrder.deliveryFee).toBe(0);
+    expect(created.deliveryOrder.orderTotal).toBe(64);
+    expect(created.deliveryOrder.erpSalePublicId).toBeNull();
+    expect(created.customer.reusedExisting).toBe(true);
+    // Endereço salvo no CRM não foi sobrescrito por "Retirada no local"
+    expect(pool.crmClients[0].address).toBe("Av. Sete de Setembro, 900");
+
+    // 4. Alteração pós-criação enquanto ainda em "Novo Pedido": muda para Entrega, adiciona Batata Frita e troca pagamento para Crédito
+    const modified = await modifyPendingRestaurantOrderFromBot(
+      {
+        clientId: "tenant-bot-flow",
+        ticketId: "ticket-bot-1",
+        customerPhone: "5541991112222",
+        items: [
+          { name: "X-Burger Artesanal", quantity: 2 },
+          { name: "Batata Frita G", quantity: 1 },
+        ],
+        deliveryMode: "delivery",
+        deliveryAddress: "Rua Nova, 123",
+        deliveryFee: 6,
+        paymentMethod: "crédito",
+        observations: "Sem cebola, maionese à parte",
+      },
+      pool
+    );
+
+    expect(modified.ok).toBe(true);
+    expect(modified.order.orderTotal).toBe(90); // 64 + 20 + 6
+    expect(modified.order.deliveryFee).toBe(6);
+    expect(modified.order.paymentMethod).toBe("Crédito");
+    expect(modified.order.deliveryAddress).toBe("Rua Nova, 123");
+    expect(
+      pool.activities.some((a) => a.description.includes("Pedido alterado pelo cliente via WhatsApp"))
+    ).toBe(true);
+
+    // 5. Após avançar para "Em Preparo", o bot bloqueia alteração automática
+    await confirmRestaurantOrderToKitchen(
+      { clientId: "tenant-bot-flow", ticketId: "ticket-bot-1", actorUserId: "op-1", actorUserName: "Cozinha" },
+      pool
+    );
+    await expect(
+      modifyPendingRestaurantOrderFromBot(
+        {
+          clientId: "tenant-bot-flow",
+          ticketId: "ticket-bot-1",
+          paymentMethod: "Dinheiro",
+        },
+        pool
+      )
+    ).rejects.toThrow('já está em "Em Preparo"');
   });
 });
