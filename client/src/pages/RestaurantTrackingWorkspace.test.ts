@@ -5,6 +5,7 @@ import { describeOrderState, LIVE_REFRESH_SECONDS } from "@/lib/tracking-orders"
 import {
   RESTAURANT_PAYMENT_OPTIONS,
   buildRestaurantOrderTitle,
+  formatCustomerDeliveryAddress,
   formatRestaurantOrderDisplayTitle,
   formatTicketStatusBadgeLabel,
   resolveTicketCompanySubtitle,
@@ -229,6 +230,27 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(homeSource).toContain("...(nextType === 'pessoalmente' ? { deliveryFee: '0' } : {})");
     expect(homeSource).toContain('data-testid="new-order-payment-method"');
     expect(homeSource).toContain("RESTAURANT_PAYMENT_OPTIONS.map");
+
+    // Autopreenchimento de endereço ao selecionar cliente cadastrado
+    expect(
+      formatCustomerDeliveryAddress({
+        address: "Rua XV de Novembro, 100",
+        city: "Curitiba",
+        state: "PR",
+      })
+    ).toBe("Rua XV de Novembro, 100 - Curitiba/PR");
+    expect(formatCustomerDeliveryAddress({ address: "Av. Brasil, 50", city: "", state: "" })).toBe(
+      "Av. Brasil, 50"
+    );
+    expect(formatCustomerDeliveryAddress({ address: "", city: "", state: "" })).toBe("");
+    expect(homeSource).toContain("const autoAddress = formatCustomerDeliveryAddress(customer);");
+    expect(homeSource).toContain("deliveryAddress: autoAddress,");
+
+    const routersChamadosSource = readFileSync(
+      path.resolve(process.cwd(), "server/routers-chamados.ts"),
+      "utf8"
+    );
+    expect(routersChamadosSource).toContain('address: client.address || ""');
   });
 
   it("expõe a aba Pedidos feitos na ficha do cliente exclusivamente para o nicho Restaurante com modo escuro e resumo p/ Campanhas", () => {

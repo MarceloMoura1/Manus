@@ -246,6 +246,10 @@ export const chamadosRouter = router({
           responsibleName: client.responsibleName,
           document: client.cpfCnpj,
           phone: client.phone,
+          address: client.address || "",
+          city: client.city || "",
+          state: client.state || "",
+          cep: client.cep || "",
         })),
       };
     }),

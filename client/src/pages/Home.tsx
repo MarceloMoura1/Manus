@@ -22,6 +22,7 @@ import {
   RESTAURANT_PAYMENT_OPTIONS,
   buildRestaurantOrderTitle,
   computeDeliveryTotals,
+  formatCustomerDeliveryAddress,
   formatRestaurantOrderDisplayTitle,
   formatTicketStatusBadgeLabel,
   resolveTicketCompanySubtitle,
@@ -4669,6 +4670,13 @@ export function TicketsPage({
     setNewChamadoForm(prev => ({ ...prev, customerId: customer.id }));
     setValidationErrors(prev => prev.filter(error => error.field !== 'customerId'));
     setShowCustomerDropdown(false);
+    if (isRestaurantNiche) {
+      const autoAddress = formatCustomerDeliveryAddress(customer);
+      setNewDeliveryForm(prev => ({
+        ...prev,
+        deliveryAddress: autoAddress,
+      }));
+    }
   };
 
   const handleEditCustomerSearch = (value: string) => {

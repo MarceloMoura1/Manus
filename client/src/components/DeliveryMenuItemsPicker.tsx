@@ -116,6 +116,21 @@ export const RESTAURANT_PAYMENT_OPTIONS = [
   "Outro",
 ] as const;
 
+export function formatCustomerDeliveryAddress(customer: {
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  cep?: string | null;
+} | null | undefined): string {
+  if (!customer) return "";
+  const addr = String(customer.address ?? "").trim();
+  const city = String(customer.city ?? "").trim();
+  const state = String(customer.state ?? "").trim();
+  const cityState = city && state ? `${city}/${state}` : city || state;
+  const parts = [addr, cityState].filter(Boolean);
+  return parts.join(" - ");
+}
+
 export function DeliveryMenuItemsPicker({
   items,
   onChange,
