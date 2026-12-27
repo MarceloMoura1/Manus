@@ -63,6 +63,45 @@ function resolveEffectiveDeliveryFields(
   };
 }
 
+export function resolveEffectiveRestaurantStage(ticket: {
+  status?: string | null;
+  deliveryStageLabel?: string | null;
+}): string {
+  if (ticket.deliveryStageLabel) {
+    return String(ticket.deliveryStageLabel).trim().toLowerCase();
+  }
+  if (ticket.status === "open") return "novo pedido";
+  if (ticket.status === "in_progress") return "em preparo";
+  if (ticket.status === "waiting") return "pronto p/ motoboy";
+  if (ticket.status === "closed") return "entregue";
+  return "";
+}
+
+export function filterRestaurantTicketsByStage<
+  T extends { status?: string | null; deliveryStageLabel?: string | null },
+>(tickets: readonly T[], stageLabel?: string | null): T[] {
+  if (stageLabel && stageLabel.trim()) {
+    const target = stageLabel.trim().toLowerCase();
+    return tickets.filter((t) => resolveEffectiveRestaurantStage(t) === target);
+  }
+  return tickets.filter((t) => resolveEffectiveRestaurantStage(t) !== "entregue");
+}
+
+export function computeRestaurantActiveTotal(
+  byStageLabel: Record<string, number>,
+  fallbackNonClosedTotal?: number,
+): number {
+  const entries = Object.entries(byStageLabel);
+  if (entries.length === 0) {
+    return Math.max(0, Number(fallbackNonClosedTotal ?? 0));
+  }
+  return entries.reduce(
+    (sum, [stageName, count]) =>
+      stageName.trim().toLowerCase() === "entregue" ? sum : sum + Number(count || 0),
+    0,
+  );
+}
+
 async function loadDeliveryStageMap(
   clientId: string,
   ticketIds: string[]
@@ -246,9 +285,14 @@ export const chamadosRouter = router({
 
         if (process.env.NODE_ENV === 'development') console.log('[DEBUG] Listing chamados for clientId:', clientId, 'status:', input.status, 'stageLabel:', input.stageLabel);
 
-        const fetchLimit = input.stageLabel ? 100 : input.limit;
-        const fetchOffset = input.stageLabel ? 0 : input.offset;
-        const effectiveStatus = input.stageLabel ? undefined : input.status;
+        const isRestaurantMode = input.ticketMode === "restaurant";
+        const shouldFilterInRestaurant =
+          Boolean(input.stageLabel) ||
+          (isRestaurantMode && (!input.status || input.status === "total"));
+
+        const fetchLimit = shouldFilterInRestaurant ? 100 : input.limit;
+        const fetchOffset = shouldFilterInRestaurant ? 0 : input.offset;
+        const effectiveStatus = shouldFilterInRestaurant ? undefined : input.status;
 
         const [rawChamados, rawTotal] = await Promise.all([
           listChamados(clientId, effectiveStatus, fetchLimit, fetchOffset, {
@@ -279,17 +323,8 @@ export const chamadosRouter = router({
         });
 
         let total = rawTotal;
-        if (input.stageLabel) {
-          const target = input.stageLabel.trim().toLowerCase();
-          const fallbackStageForTicket = (t: any): string => {
-            if (t.deliveryStageLabel) return String(t.deliveryStageLabel).toLowerCase();
-            if (t.status === "open") return "novo pedido";
-            if (t.status === "in_progress") return "em preparo";
-            if (t.status === "waiting") return "pronto p/ motoboy";
-            if (t.status === "closed") return "entregue";
-            return "";
-          };
-          const filtered = enriched.filter((t: any) => fallbackStageForTicket(t) === target);
+        if (shouldFilterInRestaurant) {
+          const filtered = filterRestaurantTicketsByStage(enriched, input.stageLabel);
           total = filtered.length;
           enriched = filtered.slice(input.offset, input.offset + input.limit);
         }
@@ -1008,7 +1043,14 @@ export const chamadosRouter = router({
         } catch {
           // fallback silencioso se tabela delivery ainda não existir
         }
-        return { ...counts, byStageLabel };
+        const effectiveTotal =
+          input.ticketMode === 'restaurant'
+            ? computeRestaurantActiveTotal(
+                byStageLabel,
+                Math.max(0, counts.total - counts.closed),
+              )
+            : counts.total;
+        return { ...counts, total: effectiveTotal, byStageLabel };
       } catch (error) {
         console.error('[ERROR] Failed to get status counts:', error);
         

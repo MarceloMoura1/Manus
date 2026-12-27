@@ -4,6 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveTenantEnabledModules } from "../../../shared/tenant-modules";
 import { assertTenantModule, assertTenantNiche } from "../niche-guard";
 import {
+  computeRestaurantActiveTotal,
+  filterRestaurantTicketsByStage,
+} from "../../routers-chamados";
+import {
   acceptDeliveryOrder,
   assignMotoboyToOrder,
   buildStartRouteWhatsAppMessage,
@@ -2511,5 +2515,41 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     expect(canceledAttempt).toEqual({ updated: false });
     expect(rows[1].stage_label).toBe("Cancelado");
     expect(rows[1].delivery_status).toBe("canceled");
+  });
+
+  it("exclui pedidos Entregue do TOTAL e da listagem padrão Todos no nicho Restaurante, exibindo-os apenas no filtro Entregue", () => {
+    const tickets = [
+      { id: "t-1", status: "open", deliveryStageLabel: "Novo Pedido" },
+      { id: "t-2", status: "in_progress", deliveryStageLabel: "Em Preparo" },
+      { id: "t-3", status: "waiting", deliveryStageLabel: "Pronto p/ Motoboy" },
+      { id: "t-4", status: "in_progress", deliveryStageLabel: "Em Rota com Motoboy" },
+      { id: "t-5", status: "closed", deliveryStageLabel: "Entregue" },
+      { id: "t-6", status: "closed", deliveryStageLabel: null },
+    ];
+
+    // Visão padrão "Todos" (sem stageLabel) exclui Entregue / concluídos
+    expect(filterRestaurantTicketsByStage(tickets).map((t) => t.id)).toEqual([
+      "t-1",
+      "t-2",
+      "t-3",
+      "t-4",
+    ]);
+
+    // Filtro explícito "Entregue" retorna apenas concluídos
+    expect(filterRestaurantTicketsByStage(tickets, "Entregue").map((t) => t.id)).toEqual([
+      "t-5",
+      "t-6",
+    ]);
+
+    // TOTAL soma todos os estágios ativos e exclui Entregue
+    expect(
+      computeRestaurantActiveTotal({
+        "Novo Pedido": 1,
+        "Em Preparo": 2,
+        "Pronto p/ Motoboy": 1,
+        "Em Rota com Motoboy": 1,
+        Entregue: 6,
+      })
+    ).toBe(5);
   });
 });

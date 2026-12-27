@@ -4639,10 +4639,28 @@ export function TicketsPage({
     return Tag;
   };
 
+  const restaurantActiveTotal = Object.entries(stageCountMap).reduce(
+    (sum, [stageName, count]) =>
+      stageName.trim().toLowerCase() === 'entregue' ? sum : sum + Number(count || 0),
+    0,
+  );
+  const hasStageCounts = Object.keys(stageCountMap).length > 0;
+
   const statusCards: Array<{ id: string; label: string; value: number; gradient: string; bgGradient: string; icon: any; iconColor: string; customColor?: string }> =
     isRestaurantNiche
       ? [
-          { id: 'total', label: 'Total', value: statusCounts.total, gradient: 'from-slate-600 to-slate-900', bgGradient: 'from-slate-50 to-slate-100', icon: Ticket, iconColor: 'text-slate-700', customColor: '#475569' },
+          {
+            id: 'total',
+            label: 'Total',
+            value: hasStageCounts
+              ? restaurantActiveTotal
+              : Math.max(0, Number(statusCounts.total ?? 0) - Number(statusCounts.closed ?? 0)),
+            gradient: 'from-slate-600 to-slate-900',
+            bgGradient: 'from-slate-50 to-slate-100',
+            icon: Ticket,
+            iconColor: 'text-slate-700',
+            customColor: '#475569',
+          },
           ...restaurantStageList.map((cs) => ({
             id: `stage:${cs.name}`,
             label: cs.name,

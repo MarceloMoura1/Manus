@@ -307,4 +307,48 @@ describe("Chamados visual workspace", () => {
     expect(restaurantMarkup).not.toContain(">Fechados</p>");
   });
 
+  it("exclui Entregue do contador do card TOTAL no nicho Restaurante preservando a contagem de Entregue", () => {
+    ticketState.customStatuses = [
+      { statusId: "st-1", name: "Novo Pedido", color: "#3b82f6", order: 1 },
+      { statusId: "st-2", name: "Em Preparo", color: "#f59e0b", order: 2 },
+      { statusId: "st-3", name: "Pronto p/ Motoboy", color: "#8b5cf6", order: 3 },
+      { statusId: "st-4", name: "Em Rota com Motoboy", color: "#0ea5e9", order: 4 },
+      { statusId: "st-5", name: "Entregue", color: "#10b981", order: 5 },
+    ];
+    ticketState.statusCounts = {
+      total: 8,
+      open: 1,
+      in_progress: 1,
+      waiting: 0,
+      closed: 6,
+      byStageLabel: {
+        "Novo Pedido": 1,
+        "Em Preparo": 1,
+        "Pronto p/ Motoboy": 0,
+        "Em Rota com Motoboy": 0,
+        Entregue: 6,
+      },
+    };
+
+    localStorage.setItem("megadesk_theme", "light");
+    const restaurantMarkup = renderToStaticMarkup(
+      React.createElement(
+        ThemeProvider,
+        { defaultTheme: "light" },
+        React.createElement(TicketsPage, { ticketMode: "restaurant", enabledModules: ["atendimento", "chamados_restaurante"] }),
+      ),
+    );
+
+    const totalCardStart = restaurantMarkup.indexOf('data-testid="ticket-status-card-total"');
+    const totalCardEnd = restaurantMarkup.indexOf("</button>", totalCardStart);
+    const totalCardHtml = restaurantMarkup.slice(totalCardStart, totalCardEnd);
+    expect(totalCardHtml).toContain(">2</p>");
+    expect(totalCardHtml).not.toContain(">8</p>");
+
+    const entregueCardStart = restaurantMarkup.indexOf('data-testid="ticket-status-card-stage:Entregue"');
+    const entregueCardEnd = restaurantMarkup.indexOf("</button>", entregueCardStart);
+    const entregueCardHtml = restaurantMarkup.slice(entregueCardStart, entregueCardEnd);
+    expect(entregueCardHtml).toContain(">6</p>");
+  });
+
 });
