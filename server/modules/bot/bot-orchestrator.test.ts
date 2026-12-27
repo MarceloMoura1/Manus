@@ -1004,5 +1004,138 @@ describe("Bot Orchestrator & Typebot Runtime", () => {
         mockBotSettingsOverride = null;
       }
     });
+
+    it("handoff explícito [[HANDOFF_AI:RESTAURANT_ORDER]] do Typebot ativa IA Restaurante sem transferir para humano e mantém turnos seguintes até 'menu'", async () => {
+      mockBotSettingsOverride = {
+        bot_response_delay_seconds: 0,
+        bot_strict_literal_mode: 0,
+        bot_keep_typebot_priority: 1,
+        bot_enabled: 1,
+        bot_fallback_to_ai: 1,
+        bot_operation_mode: "hybrid",
+        active_typebot_id: "tb-restaurante-fayers",
+        bot_human_pause_hours: 24,
+      };
+
+      mockPoolExecute.mockImplementation(async (sql: string) => {
+        const q = String(sql).replace(/\s+/g, " ").trim();
+        if (q.startsWith("SELECT status, assigned_user_id, bot_suspended_at FROM megadesk_domain_conversations")) {
+          return [[{ status: "bot", assigned_user_id: "bot_system", bot_suspended_at: null }], []];
+        }
+        if (q.includes("FROM megadesk_domain_clients")) {
+          return [[{ company: "FaYers Company", integrations_json: JSON.stringify({ geminiKey: "test-key" }), niche_profile: "restaurante", enabled_modules: JSON.stringify(["delivery", "chamados_restaurante"]) }], []];
+        }
+        if (q.includes("FROM megadesk_domain_messages")) {
+          return [[], []];
+        }
+        return [[], []];
+      });
+
+      mockGenerateText.mockResolvedValue({
+        text: "Oi Marcelo! O que você gostaria de pedir hoje na FaYers Company?",
+      });
+
+      try {
+        const { dispatchBotConversationMessage, isConversationInCognitiveMode } = await import("./bot-orchestrator");
+
+        mockPgQuery.mockResolvedValue({
+          rows: [
+            {
+              typebotId: "tb-restaurante-fayers",
+              publicId: "atendimento-fayers",
+              name: "Atendimento Restaurante — FaYers Company",
+            },
+          ],
+        });
+
+        const fetchMock = vi.fn();
+        vi.stubGlobal("fetch", fetchMock);
+
+        // Turno 1: Cliente envia "1" e o Typebot retorna diretiva explícita [[HANDOFF_AI:RESTAURANT_ORDER]]
+        fetchMock.mockResolvedValueOnce({
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              sessionId: "sess-rest-1",
+              messages: [
+                {
+                  id: "m-handoff",
+                  type: "text",
+                  content: { type: "markdown", markdown: "[[HANDOFF_AI:RESTAURANT_ORDER]]" },
+                },
+              ],
+            }),
+        });
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-fayers",
+          conversationId: "conv-fayers-1",
+          phone: "5541999991111",
+          text: "1",
+          customerName: "Marcelo",
+        });
+
+        // Token [[HANDOFF_AI:...]] não vaza para o WhatsApp e IA Restaurante é acionada imediatamente
+        expect(mockEvoSendText).not.toHaveBeenCalledWith(
+          expect.anything(),
+          expect.anything(),
+          expect.stringContaining("HANDOFF_AI")
+        );
+        expect(mockGenerateText).toHaveBeenCalledTimes(1);
+        expect(isConversationInCognitiveMode("tenant-fayers", "conv-fayers-1")).toBe(true);
+
+        // Turno 2: Cliente informa os itens — mantém na IA Restaurante mesmo com botKeepTypebotPriority=1
+        mockGenerateText.mockClear();
+        fetchMock.mockClear();
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-fayers",
+          conversationId: "conv-fayers-1",
+          phone: "5541999991111",
+          text: "Quero 2 X-Bacon sem cebola",
+          customerName: "Marcelo",
+        });
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(mockGenerateText).toHaveBeenCalledTimes(1);
+
+        // Turno 3: Cliente digita "menu" — volta para o fluxo inicial do Typebot
+        mockGenerateText.mockClear();
+        fetchMock.mockResolvedValueOnce({
+          status: 200,
+          text: async () =>
+            JSON.stringify({
+              sessionId: "sess-rest-menu",
+              input: {
+                type: "choice input",
+                items: [{ content: "Fazer pedido" }, { content: "Alterar pedido" }, { content: "Falar com atendente" }],
+              },
+              messages: [
+                {
+                  id: "m-welcome",
+                  type: "text",
+                  content: { type: "markdown", markdown: "Olá! Bem-vindo à FaYers Company!" },
+                },
+              ],
+            }),
+        });
+
+        await dispatchBotConversationMessage({
+          tenantId: "tenant-fayers",
+          conversationId: "conv-fayers-1",
+          phone: "5541999991111",
+          text: "menu",
+          customerName: "Marcelo",
+        });
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(mockGenerateText).not.toHaveBeenCalled();
+        expect(isConversationInCognitiveMode("tenant-fayers", "conv-fayers-1")).toBe(false);
+
+        vi.unstubAllGlobals();
+      } finally {
+        mockBotSettingsOverride = null;
+      }
+    });
   });
 });

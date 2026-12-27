@@ -25,6 +25,7 @@ export type BotEligibility =
   | { eligible: false; reason: string };
 
 const cognitiveConversations = new Map<string, number>();
+const explicitTypebotHandoffs = new Set<string>();
 const COGNITIVE_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 const sessionKey = (tenantId: string, conversationId: string) => `${tenantId}\u0000${conversationId}`;
@@ -35,27 +36,45 @@ export function isConversationInCognitiveMode(tenantId: string, conversationId: 
   if (!expiry) return false;
   if (Date.now() > expiry) {
     cognitiveConversations.delete(key);
+    explicitTypebotHandoffs.delete(key);
     return false;
   }
   return true;
 }
 
-export function setConversationCognitiveMode(tenantId: string, conversationId: string, active: boolean): void {
+export function isConversationInExplicitTypebotHandoff(tenantId: string, conversationId: string): boolean {
+  if (!isConversationInCognitiveMode(tenantId, conversationId)) return false;
+  return explicitTypebotHandoffs.has(sessionKey(tenantId, conversationId));
+}
+
+export function setConversationCognitiveMode(
+  tenantId: string,
+  conversationId: string,
+  active: boolean,
+  options?: { explicitTypebotHandoff?: boolean }
+): void {
   const key = sessionKey(tenantId, conversationId);
   if (active) {
     cognitiveConversations.set(key, Date.now() + COGNITIVE_SESSION_TTL_MS);
+    if (options?.explicitTypebotHandoff) {
+      explicitTypebotHandoffs.add(key);
+    }
   } else {
     cognitiveConversations.delete(key);
+    explicitTypebotHandoffs.delete(key);
   }
 }
 
 export function clearConversationCognitiveMode(tenantId: string, conversationId: string): void {
-  cognitiveConversations.delete(sessionKey(tenantId, conversationId));
+  const key = sessionKey(tenantId, conversationId);
+  cognitiveConversations.delete(key);
+  explicitTypebotHandoffs.delete(key);
 }
 
 /** Usado por testes */
 export function __resetCognitiveConversations(): void {
   cognitiveConversations.clear();
+  explicitTypebotHandoffs.clear();
 }
 
 /** Verifica se a conversa ainda está sob responsabilidade do robô e sem trava de 24h. */

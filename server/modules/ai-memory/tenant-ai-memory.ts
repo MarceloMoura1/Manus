@@ -81,7 +81,11 @@ export async function getTenantCompanyName(
   try {
     const db = pool ?? getPool();
     const [rows] = (await db.execute(
-      "SELECT company FROM megadesk_domain_clients WHERE client_id = ? LIMIT 1",
+      `SELECT COALESCE(NULLIF(TRIM(s.company_name), ''), c.company) AS company
+       FROM megadesk_domain_clients c
+       LEFT JOIN megadesk_company_settings s ON s.client_id = c.client_id
+       WHERE c.client_id = ?
+       LIMIT 1`,
       [clientId]
     )) as any[];
     const name = rows?.[0]?.company;

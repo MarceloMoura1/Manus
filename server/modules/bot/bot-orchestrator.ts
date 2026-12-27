@@ -16,6 +16,7 @@ import {
   deliverBotMessage,
   transferConversationToHuman,
   isConversationInCognitiveMode,
+  isConversationInExplicitTypebotHandoff,
   setConversationCognitiveMode,
   clearConversationCognitiveMode,
   resumeBotFromExplicitRestart,
@@ -49,13 +50,49 @@ export interface BotDispatchInput {
   isB2bProspecting?: boolean;
 }
 
+const TYPEBOT_AI_HANDOFF_RE = /\[\[HANDOFF_AI(?::([A-Z0-9_]+))?\]\]/i;
+
+function extractTypebotAiHandoff(turn: TypebotTurnResult): {
+  handoffIntent: string | null;
+  cleanedItems: TypebotTurnResult["items"];
+} {
+  let handoffIntent: string | null = null;
+  const cleanedItems: TypebotTurnResult["items"] = [];
+  for (const item of turn.items) {
+    if (item.type === "text") {
+      const match = item.text.match(TYPEBOT_AI_HANDOFF_RE);
+      if (match) {
+        handoffIntent = (match[1] || "GENERAL").toUpperCase();
+      }
+      const cleanedText = item.text.replace(/\[\[HANDOFF_AI(?::[A-Z0-9_]+)?\]\]/gi, "").trim();
+      if (cleanedText) {
+        cleanedItems.push({ ...item, text: cleanedText });
+      }
+    } else {
+      cleanedItems.push(item);
+    }
+  }
+  return { handoffIntent, cleanedItems };
+}
+
+function buildTypebotHandoffPromptText(intent: string, originalText: string): string {
+  switch (intent) {
+    case "RESTAURANT_ORDER":
+      return "Quero fazer um novo pedido agora.";
+    case "RESTAURANT_MODIFY_ORDER":
+      return "Quero alterar o meu pedido recente.";
+    default:
+      return originalText;
+  }
+}
+
 async function deliverTurnItems(
   input: BotDispatchInput,
-  turn: TypebotTurnResult
+  items: TypebotTurnResult["items"]
 ): Promise<{ transferred: boolean }> {
   const { tenantId, conversationId, phone } = input;
   let transferred = false;
-  for (const item of turn.items) {
+  for (const item of items) {
     if (item.type === "text") {
       if (!item.text.trim()) continue;
       // Texto literal do Typebot — nunca reescrito por IA.
@@ -163,8 +200,19 @@ async function dispatchBotConversationMessageInternal(input: BotDispatchInput): 
     console.error(`[BotWebhook] Erro ao consultar Typebot publicado para tenant=${tenantId}:`, err?.message || err);
   }
 
-  // Prioridade estrita do Typebot: remove qualquer trava antiga de modo cognitivo.
-  if ((botSettings.botKeepTypebotPriority || mode === "typebot_only") && publishedTypebot) {
+  // Se o cliente pedir explicitamente para voltar ao menu/reiniciar, limpa o handoff cognitivo.
+  if (isExplicitRestartKeyword(text)) {
+    clearConversationCognitiveMode(tenantId, conversationId);
+    clearTypebotSession(tenantId, conversationId);
+  }
+
+  // Prioridade estrita do Typebot: remove trava legada de modo cognitivo,
+  // mas preserva handoff explícito iniciado pelo próprio fluxo do Typebot (ex: Restaurante).
+  if (
+    (mode === "typebot_only" ||
+      (botSettings.botKeepTypebotPriority && !isConversationInExplicitTypebotHandoff(tenantId, conversationId))) &&
+    publishedTypebot
+  ) {
     clearConversationCognitiveMode(tenantId, conversationId);
   }
 
@@ -202,12 +250,31 @@ async function dispatchBotConversationMessageInternal(input: BotDispatchInput): 
         });
       }
 
-      const { transferred } = await deliverTurnItems(input, turn);
+      const { handoffIntent, cleanedItems } = extractTypebotAiHandoff(turn);
+
+      if (handoffIntent && allowAi) {
+        console.log(`[BotWebhook] Handoff explícito do Typebot para IA (${handoffIntent}) na conversa ${conversationId}.`);
+        if (cleanedItems.length > 0) {
+          await deliverTurnItems(input, cleanedItems);
+        }
+        clearTypebotSession(tenantId, conversationId);
+        setConversationCognitiveMode(tenantId, conversationId, true, { explicitTypebotHandoff: true });
+        await processCognitiveBotMessage({
+          tenantId,
+          conversationId,
+          phone,
+          text: buildTypebotHandoffPromptText(handoffIntent, text),
+          customerName,
+        });
+        return;
+      }
+
+      const { transferred } = await deliverTurnItems(input, cleanedItems);
       const explicitHumanRequest = /falar com atendente|quero atendente|atendimento humano|falar com humano/i.test(text);
 
       // Se o fluxo concluiu naturalmente (flowEnded=true após enviar balões) ou pediu atendente humano:
       // limpa a sessão do Typebot e suspende o bot (transbordo humano) para não reiniciar no "ok obrigado".
-      if (transferred || explicitHumanRequest || (turn.flowEnded && turn.items.length > 0)) {
+      if (transferred || explicitHumanRequest || (turn.flowEnded && cleanedItems.length > 0)) {
         await transferConversationToHuman({
           tenantId,
           conversationId,
