@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { describeOrderState, LIVE_REFRESH_SECONDS } from "@/lib/tracking-orders";
 import {
+  RESTAURANT_PAYMENT_OPTIONS,
   buildRestaurantOrderTitle,
   formatRestaurantOrderDisplayTitle,
   formatTicketStatusBadgeLabel,
@@ -172,6 +173,38 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(pickerSource).toContain("dark:bg-slate-950");
     expect(pickerSource).toContain("dark:border-slate-800");
     expect(pickerSource).toContain("dark:text-slate-100");
+    expect(pickerSource).toContain('data-testid="delivery-pickup-fee-badge"');
+    expect(pickerSource).toContain("R$ 0,00 (Pessoalmente)");
+
+    // Pagamento em lista pronta para restaurante + cadastro rápido + entrega Pessoalmente no modal Novo Pedido
+    expect(RESTAURANT_PAYMENT_OPTIONS).toEqual([
+      "Pix",
+      "Dinheiro",
+      "Crédito",
+      "Débito",
+      "Vale Refeição / Alimentação",
+      "Outro",
+    ]);
+
+    const homeSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    expect(homeSource).toContain('data-testid="quick-customer-open-btn"');
+    expect(homeSource).toContain('data-testid="quick-customer-form"');
+    expect(homeSource).toContain('data-testid="quick-customer-name"');
+    expect(homeSource).toContain('data-testid="quick-customer-phone"');
+    expect(homeSource).toContain('data-testid="quick-customer-save-btn"');
+    expect(homeSource).toContain("trpc.crm.create.useMutation()");
+    expect(homeSource).toContain("handleSelectCustomer(createdCustomer)");
+    expect(homeSource).toContain('data-testid="new-order-delivery-type"');
+    expect(homeSource).toContain('<option value="pessoalmente">Pessoalmente (Retirada / Balcão)</option>');
+    expect(homeSource).toContain('data-testid="new-order-pickup-notice"');
+    expect(homeSource).toContain("pickupMode={isPickupOrder}");
+    expect(homeSource).toContain("deliveryFee={isPickupOrder ? '0' : newDeliveryForm.deliveryFee}");
+    expect(homeSource).toContain("...(nextType === 'pessoalmente' ? { deliveryFee: '0' } : {})");
+    expect(homeSource).toContain('data-testid="new-order-payment-method"');
+    expect(homeSource).toContain("RESTAURANT_PAYMENT_OPTIONS.map");
   });
 
   it("expõe a aba Pedidos feitos na ficha do cliente exclusivamente para o nicho Restaurante com modo escuro e resumo p/ Campanhas", () => {

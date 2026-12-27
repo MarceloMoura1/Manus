@@ -107,18 +107,29 @@ export function computeDeliveryTotals(items: readonly SelectedDeliveryItem[], de
   return { itemsSubtotal, deliveryFee: fee, orderTotal, summary };
 }
 
+export const RESTAURANT_PAYMENT_OPTIONS = [
+  "Pix",
+  "Dinheiro",
+  "Crédito",
+  "Débito",
+  "Vale Refeição / Alimentação",
+  "Outro",
+] as const;
+
 export function DeliveryMenuItemsPicker({
   items,
   onChange,
   deliveryFee,
   onDeliveryFeeChange,
   compact = false,
+  pickupMode = false,
 }: {
   items: SelectedDeliveryItem[];
   onChange: (next: SelectedDeliveryItem[]) => void;
   deliveryFee: string;
   onDeliveryFeeChange: (nextFee: string) => void;
   compact?: boolean;
+  pickupMode?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -182,7 +193,7 @@ export function DeliveryMenuItemsPicker({
     onChange(items.filter((it) => it.productPublicId !== productPublicId));
   };
 
-  const totals = computeDeliveryTotals(items, Number(deliveryFee || 0));
+  const totals = computeDeliveryTotals(items, pickupMode ? 0 : Number(deliveryFee || 0));
 
   return (
     <div data-testid="delivery-menu-picker" className="space-y-3">
@@ -322,16 +333,25 @@ export function DeliveryMenuItemsPicker({
 
         <div>
           <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5">
-            Taxa de entrega (R$)
+            {pickupMode ? "Taxa de entrega (Retirada)" : "Taxa de entrega (R$)"}
           </label>
-          <input
-            type="number"
-            step="0.01"
-            min="0"
-            value={deliveryFee}
-            onChange={(e) => onDeliveryFeeChange(e.target.value)}
-            className="w-full h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
-          />
+          {pickupMode ? (
+            <div
+              data-testid="delivery-pickup-fee-badge"
+              className="flex h-8 items-center rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-white/80 dark:bg-slate-950/80 px-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300"
+            >
+              R$ 0,00 (Pessoalmente)
+            </div>
+          ) : (
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={deliveryFee}
+              onChange={(e) => onDeliveryFeeChange(e.target.value)}
+              className="w-full h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs font-bold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+            />
+          )}
         </div>
 
         <div className="sm:text-right">

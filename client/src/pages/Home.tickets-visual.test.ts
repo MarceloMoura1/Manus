@@ -29,7 +29,13 @@ vi.mock("@/lib/trpc", () => {
 
   return {
     trpc: {
-      useUtils: () => ({ chamados: { list: { invalidate }, getStatusCounts: { invalidate }, getDetail: { invalidate } } }),
+      useUtils: () => ({
+        chamados: { list: { invalidate }, getStatusCounts: { invalidate }, getDetail: { invalidate }, searchCustomers: { invalidate } },
+        crm: { list: { invalidate }, lifecycleCounts: { invalidate } },
+      }),
+      crm: {
+        create: { useMutation: mutation },
+      },
       chamados: {
         list: { useQuery: () => query({ chamados: ticketState.tickets, total: ticketState.tickets.length }) },
         getDetail: { useQuery: () => query(undefined) },

@@ -19,6 +19,7 @@ import { AdminUnifiedHub, type AdminHubSubTab } from "@/components/AdminUnifiedH
 import { DeliveryTicketCard } from "@/components/DeliveryTicketCard";
 import {
   DeliveryMenuItemsPicker,
+  RESTAURANT_PAYMENT_OPTIONS,
   buildRestaurantOrderTitle,
   computeDeliveryTotals,
   formatRestaurantOrderDisplayTitle,
@@ -3964,17 +3965,23 @@ export function TicketsPage({
     orderSource: 'site' | 'whatsapp' | 'manual';
     deliveryFee: string;
     paymentMethod: string;
+    customPaymentMethod: string;
     deliveryAddress: string;
-    addressType: 'casa' | 'apartamento' | 'comercial' | 'outro';
+    addressType: 'pessoalmente' | 'casa' | 'apartamento' | 'comercial' | 'outro';
     addressComplement: string;
   }>({
     orderSource: 'manual',
     deliveryFee: '0',
     paymentMethod: 'Pix',
+    customPaymentMethod: '',
     deliveryAddress: '',
     addressType: 'casa',
     addressComplement: '',
   });
+  const [showQuickCustomerForm, setShowQuickCustomerForm] = React.useState(false);
+  const [quickCustomerName, setQuickCustomerName] = React.useState('');
+  const [quickCustomerPhone, setQuickCustomerPhone] = React.useState('');
+  const [quickCustomerError, setQuickCustomerError] = React.useState('');
   const [validationErrors, setValidationErrors] = React.useState<ValidationError[]>([]);
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(20);
@@ -4047,6 +4054,7 @@ export function TicketsPage({
   const addActivityMutation = trpc.chamados.addActivity.useMutation();
   const editActivityMutation = trpc.chamados.editActivity.useMutation();
   const createChamadoMutation = trpc.chamados.create.useMutation();
+  const createQuickCustomerMutation = trpc.crm.create.useMutation();
   const customerSearchQuery = trpc.chamados.searchCustomers.useQuery(
     { query: debouncedCustomerSearch.length >= 2 ? debouncedCustomerSearch : "__" },
     {
@@ -4416,6 +4424,63 @@ export function TicketsPage({
     }
   };
 
+  const isPickupOrder = newDeliveryForm.addressType === 'pessoalmente';
+
+  const handleOpenQuickCustomerForm = () => {
+    const term = customerSearch.trim();
+    const digitsOnly = term.replace(/\D/g, '');
+    const looksLikePhone = digitsOnly.length >= 6 && digitsOnly.length >= term.replace(/\s+/g, '').length - 2;
+    setQuickCustomerName(looksLikePhone ? '' : term);
+    setQuickCustomerPhone(looksLikePhone ? term : '');
+    setQuickCustomerError('');
+    setShowCustomerDropdown(false);
+    setShowQuickCustomerForm(true);
+  };
+
+  const handleSaveQuickCustomer = async () => {
+    const cleanName = quickCustomerName.trim();
+    const cleanPhone = quickCustomerPhone.trim();
+    if (cleanName.length < 2) {
+      setQuickCustomerError('Informe o nome do cliente.');
+      return;
+    }
+    if (cleanPhone.replace(/\D/g, '').length < 8) {
+      setQuickCustomerError('Informe um telefone válido com DDD.');
+      return;
+    }
+    setQuickCustomerError('');
+    try {
+      const res = await createQuickCustomerMutation.mutateAsync({
+        data: {
+          customerType: 'person',
+          companyName: cleanName,
+          responsibleName: cleanName,
+          phone: cleanPhone,
+          whatsapp: cleanPhone,
+          status: 'ativo',
+          origin: 'outro',
+        },
+      });
+      const createdCustomer = {
+        id: res.crmClientId,
+        name: res.client?.companyName ? String(res.client.companyName) : cleanName,
+        phone: res.client?.phone ? String(res.client.phone) : cleanPhone,
+      };
+      handleSelectCustomer(createdCustomer);
+      setShowQuickCustomerForm(false);
+      setQuickCustomerName('');
+      setQuickCustomerPhone('');
+      showToast(`Cliente "${createdCustomer.name}" cadastrado e selecionado!`, 'success');
+      await Promise.all([
+        utils.crm.list.invalidate(),
+        utils.crm.lifecycleCounts.invalidate(),
+        utils.chamados.searchCustomers.invalidate(),
+      ]);
+    } catch (error: any) {
+      setQuickCustomerError(error?.message || 'Não foi possível cadastrar o cliente.');
+    }
+  };
+
   const handleCreateChamado = async () => {
     const resolvedTitle = isRestaurantNiche
       ? (newChamadoForm.title.trim() || buildRestaurantOrderTitle(selectedCrmCustomer?.name || customerSearch, newDeliveryItems))
@@ -4430,14 +4495,25 @@ export function TicketsPage({
     setValidationErrors([]);
 
     try {
-      const deliveryTotals = computeDeliveryTotals(newDeliveryItems, Number(newDeliveryForm.deliveryFee || 0));
+      const effectiveFee = isPickupOrder ? 0 : Number(newDeliveryForm.deliveryFee || 0);
+      const deliveryTotals = computeDeliveryTotals(newDeliveryItems, effectiveFee);
+      const effectivePayment =
+        newDeliveryForm.paymentMethod === 'Outro'
+          ? (newDeliveryForm.customPaymentMethod.trim() || 'Outro')
+          : (newDeliveryForm.paymentMethod.trim() || 'Pix');
+      const shouldCreateDelivery =
+        isRestaurantNiche &&
+        (isPickupOrder
+          ? newDeliveryItems.length > 0
+          : newDeliveryForm.deliveryAddress.trim().length >= 3);
+
       const result = await createChamadoMutation.mutateAsync({
         customerId: newChamadoForm.customerId,
         title: resolvedTitle,
         observations: newChamadoForm.observations,
         priority: newChamadoForm.priority,
         ticketMode: activeTicketMode,
-        ...(isRestaurantNiche && newDeliveryForm.deliveryAddress.trim().length >= 3
+        ...(shouldCreateDelivery
           ? {
               delivery: {
                 orderSource: newDeliveryForm.orderSource,
@@ -4445,10 +4521,16 @@ export function TicketsPage({
                 itemsSummary: deliveryTotals.summary,
                 orderTotal: deliveryTotals.orderTotal,
                 deliveryFee: deliveryTotals.deliveryFee,
-                paymentMethod: newDeliveryForm.paymentMethod.trim() || "A combinar",
-                deliveryAddress: newDeliveryForm.deliveryAddress.trim(),
-                addressType: newDeliveryForm.addressType,
-                addressComplement: newDeliveryForm.addressComplement.trim() || null,
+                paymentMethod: effectivePayment,
+                deliveryAddress: isPickupOrder
+                  ? 'Retirada no local (Pessoalmente)'
+                  : newDeliveryForm.deliveryAddress.trim(),
+                addressType: (newDeliveryForm.addressType === 'pessoalmente'
+                  ? 'outro'
+                  : newDeliveryForm.addressType) as 'casa' | 'apartamento' | 'comercial' | 'outro',
+                addressComplement: isPickupOrder
+                  ? 'Retirada pessoalmente no balcão'
+                  : (newDeliveryForm.addressComplement.trim() || null),
               },
             }
           : {}),
@@ -4459,11 +4541,15 @@ export function TicketsPage({
         setShowNewChamadoModal(false);
         setNewChamadoForm({ customerId: '', title: '', observations: '', priority: 'media' });
         setNewDeliveryItems([]);
-        setNewDeliveryForm({ orderSource: 'manual', deliveryFee: '0', paymentMethod: 'Pix', deliveryAddress: '', addressType: 'casa', addressComplement: '' });
+        setNewDeliveryForm({ orderSource: 'manual', deliveryFee: '0', paymentMethod: 'Pix', customPaymentMethod: '', deliveryAddress: '', addressType: 'casa', addressComplement: '' });
         setCustomerSearch('');
         setDebouncedCustomerSearch('');
         setSelectedCrmCustomer(null);
         setShowCustomerDropdown(false);
+        setShowQuickCustomerForm(false);
+        setQuickCustomerName('');
+        setQuickCustomerPhone('');
+        setQuickCustomerError('');
         // Invalidar cache e atualizar contadores
         await utils.chamados.list.invalidate();
         await utils.chamados.getStatusCounts.invalidate();
@@ -5307,8 +5393,96 @@ export function TicketsPage({
                         </div>
                       )}
                       {showCustomerDropdown && customerSearchQuery.data && customerSearchQuery.data.customers.length === 0 && !customerSearchQuery.isFetching && customerSearch.trim() === debouncedCustomerSearch && (
-                        <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
-                          Nenhum cliente encontrado. Cadastre o cliente em CRM &gt; Clientes para abrir o pedido.
+                        <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-3 space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
+                          <p>Nenhum cliente encontrado para &ldquo;{customerSearch.trim()}&rdquo;.</p>
+                          <button
+                            type="button"
+                            data-testid="quick-customer-open-btn"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleOpenQuickCustomerForm();
+                            }}
+                            className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-2 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Cadastrar cliente rápido
+                          </button>
+                        </div>
+                      )}
+                      {showQuickCustomerForm && (
+                        <div
+                          data-testid="quick-customer-form"
+                          className="mt-2.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                              Cadastro rápido de cliente
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowQuickCustomerForm(false);
+                                setQuickCustomerError('');
+                              }}
+                              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                              aria-label="Fechar cadastro rápido"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                              Nome completo <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              data-testid="quick-customer-name"
+                              placeholder="Ex.: João da Silva"
+                              value={quickCustomerName}
+                              onChange={(e) => setQuickCustomerName(e.target.value)}
+                              className="w-full h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                              Telefone / WhatsApp <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="tel"
+                              data-testid="quick-customer-phone"
+                              placeholder="(41) 99999-9999"
+                              value={quickCustomerPhone}
+                              onChange={(e) => setQuickCustomerPhone(e.target.value)}
+                              className="w-full h-8 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                            />
+                          </div>
+                          {quickCustomerError && (
+                            <p className="text-[11px] font-medium text-red-600 dark:text-red-400">{quickCustomerError}</p>
+                          )}
+                          <div className="flex items-center justify-end gap-2 pt-0.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setShowQuickCustomerForm(false);
+                                setQuickCustomerError('');
+                              }}
+                              className="h-7 px-2.5 text-[11px] border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
+                            >
+                              Cancelar
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              data-testid="quick-customer-save-btn"
+                              disabled={createQuickCustomerMutation.isPending}
+                              onClick={() => void handleSaveQuickCustomer()}
+                              className="h-7 px-3 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                            >
+                              {createQuickCustomerMutation.isPending ? 'Salvando...' : 'Salvar e selecionar'}
+                            </Button>
+                          </div>
                         </div>
                       )}
                       {customerSearchQuery.isError && showCustomerDropdown && (
@@ -5324,10 +5498,19 @@ export function TicketsPage({
                         Tipo de entrega
                       </label>
                       <select
+                        data-testid="new-order-delivery-type"
                         value={newDeliveryForm.addressType}
-                        onChange={(e) => setNewDeliveryForm((d) => ({ ...d, addressType: e.target.value as any }))}
+                        onChange={(e) => {
+                          const nextType = e.target.value as 'pessoalmente' | 'casa' | 'apartamento' | 'comercial' | 'outro';
+                          setNewDeliveryForm((d) => ({
+                            ...d,
+                            addressType: nextType,
+                            ...(nextType === 'pessoalmente' ? { deliveryFee: '0' } : {}),
+                          }));
+                        }}
                         className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                       >
+                        <option value="pessoalmente">Pessoalmente (Retirada / Balcão)</option>
                         <option value="casa">Casa</option>
                         <option value="apartamento">Apartamento</option>
                         <option value="comercial">Comercial</option>
@@ -5335,31 +5518,44 @@ export function TicketsPage({
                       </select>
                     </div>
 
-                    <div>
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                        Endereço completo
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Rua, número, bairro, cidade"
-                        value={newDeliveryForm.deliveryAddress}
-                        onChange={(e) => setNewDeliveryForm((d) => ({ ...d, deliveryAddress: e.target.value }))}
-                        className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
+                    {isPickupOrder ? (
+                      <div
+                        data-testid="new-order-pickup-notice"
+                        className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2.5 text-xs text-emerald-800 dark:text-emerald-200"
+                      >
+                        Retirada no balcão / pessoalmente: sem taxa de entrega (R$ 0,00) e sem necessidade de endereço.
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                            Endereço completo
+                          </label>
+                          <input
+                            type="text"
+                            data-testid="new-order-address-input"
+                            placeholder="Rua, número, bairro, cidade"
+                            value={newDeliveryForm.deliveryAddress}
+                            onChange={(e) => setNewDeliveryForm((d) => ({ ...d, deliveryAddress: e.target.value }))}
+                            className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                          />
+                        </div>
 
-                    <div>
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
-                        Complemento / Referência
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Bloco, apto, portão ou ponto de referência"
-                        value={newDeliveryForm.addressComplement}
-                        onChange={(e) => setNewDeliveryForm((d) => ({ ...d, addressComplement: e.target.value }))}
-                        className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-                      />
-                    </div>
+                        <div>
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
+                            Complemento / Referência
+                          </label>
+                          <input
+                            type="text"
+                            data-testid="new-order-complement-input"
+                            placeholder="Bloco, apto, portão ou ponto de referência"
+                            value={newDeliveryForm.addressComplement}
+                            onChange={(e) => setNewDeliveryForm((d) => ({ ...d, addressComplement: e.target.value }))}
+                            className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
 
                     <div>
                       <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
@@ -5384,9 +5580,10 @@ export function TicketsPage({
 
                     <DeliveryMenuItemsPicker
                       compact
+                      pickupMode={isPickupOrder}
                       items={newDeliveryItems}
                       onChange={setNewDeliveryItems}
-                      deliveryFee={newDeliveryForm.deliveryFee}
+                      deliveryFee={isPickupOrder ? '0' : newDeliveryForm.deliveryFee}
                       onDeliveryFeeChange={(nextFee) => setNewDeliveryForm((d) => ({ ...d, deliveryFee: nextFee }))}
                     />
 
@@ -5395,13 +5592,28 @@ export function TicketsPage({
                         <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                           Forma de pagamento
                         </label>
-                        <input
-                          type="text"
-                          placeholder="Pix, Cartão, Dinheiro..."
+                        <select
+                          data-testid="new-order-payment-method"
                           value={newDeliveryForm.paymentMethod}
                           onChange={(e) => setNewDeliveryForm((d) => ({ ...d, paymentMethod: e.target.value }))}
-                          className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-                        />
+                          className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                        >
+                          {RESTAURANT_PAYMENT_OPTIONS.map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
+                        </select>
+                        {newDeliveryForm.paymentMethod === 'Outro' && (
+                          <input
+                            type="text"
+                            data-testid="new-order-custom-payment-input"
+                            placeholder="Especifique a forma de pagamento..."
+                            value={newDeliveryForm.customPaymentMethod}
+                            onChange={(e) => setNewDeliveryForm((d) => ({ ...d, customPaymentMethod: e.target.value }))}
+                            className="mt-2 w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                          />
+                        )}
                       </div>
 
                       <div>
