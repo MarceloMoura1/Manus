@@ -1,14 +1,53 @@
 import { describe, expect, it } from "vitest";
-import { isCrmSectionEnabled, NICHE_PRESETS } from "@shared/tenant-modules";
+import {
+  isCrmSectionEnabled,
+  MODULE_CATALOG,
+  NICHE_PRESETS,
+  resolveEffectiveUserModules,
+} from "@shared/tenant-modules";
+import { resolveApiUrl } from "@/lib/trpc-url";
 import { renderClientPreviewMessage } from "./CampaignsPage";
 
-describe("CRM Campanhas V1 — visibilidade em CRM e prévia WhatsApp", () => {
-  it("habilita a aba Campanhas dentro de CRM em todos os nichos (Restaurante, Serviços, E-commerce e Personalizado)", () => {
+describe("CRM Campanhas V1 — visibilidade em CRM, permissões MegaAdmin e prévia WhatsApp", () => {
+  it("expõe crm.campanhas no catálogo do MegaAdmin e habilita por empresa e por usuário via interseção", () => {
+    const def = MODULE_CATALOG.find((m) => m.key === "crm.campanhas");
+    expect(def).toBeDefined();
+    expect(def?.label).toBe("Campanhas");
+    expect(def?.group).toBe("crm");
+
+    // Todos os presets de nicho incluem crm.campanhas
     expect(isCrmSectionEnabled(NICHE_PRESETS.restaurante, "campaigns")).toBe(true);
     expect(isCrmSectionEnabled(NICHE_PRESETS.prestacao_servicos, "campaigns")).toBe(true);
     expect(isCrmSectionEnabled(NICHE_PRESETS.ecommerce, "campaigns")).toBe(true);
     expect(isCrmSectionEnabled(NICHE_PRESETS.personalizado, "campaigns")).toBe(true);
-    expect(isCrmSectionEnabled(["erp.vendas"], "campaigns")).toBe(false);
+
+    // Empresa sem crm.campanhas bloqueia mesmo que usuário tenha permissão
+    const companyWithout = ["atendimento", "crm.resumo", "crm.clientes"];
+    expect(isCrmSectionEnabled(companyWithout, "campaigns")).toBe(false);
+    expect(
+      resolveEffectiveUserModules(companyWithout, ["crm.clientes", "crm.campanhas"])
+    ).not.toContain("crm.campanhas");
+
+    // Empresa com crm.campanhas + usuário sem crm.campanhas -> bloqueado para o usuário
+    const companyWith = ["atendimento", "crm.resumo", "crm.clientes", "crm.campanhas"];
+    expect(
+      resolveEffectiveUserModules(companyWith, ["crm.clientes"])
+    ).not.toContain("crm.campanhas");
+
+    // Empresa com crm.campanhas + usuário com crm.campanhas -> liberado
+    expect(
+      resolveEffectiveUserModules(companyWith, ["crm.clientes", "crm.campanhas"])
+    ).toContain("crm.campanhas");
+  });
+
+  it("resolve a URL de /api/campaigns para https://api.megadesk.online em produção para enviar o cookie megadesk_session", () => {
+    expect(resolveApiUrl("/api/campaigns", "app.megadesk.online")).toBe(
+      "https://api.megadesk.online/api/campaigns"
+    );
+    expect(resolveApiUrl("/api/campaigns/preview", "app.megadesk.online")).toBe(
+      "https://api.megadesk.online/api/campaigns/preview"
+    );
+    expect(resolveApiUrl("/api/campaigns", "localhost")).toBe("/api/campaigns");
   });
 
   it("renderiza variáveis da mensagem no preview WhatsApp com dados do contato amostral", () => {

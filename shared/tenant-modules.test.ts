@@ -166,7 +166,7 @@ describe('shared/tenant-modules', () => {
     for (const k of ['atendimento', 'chamados', 'rastreamento', 'assistente_ia']) expect(keys).toContain(k);
     for (const { key } of CRM_SECTION_MODULES) expect(keys).toContain(key);
     for (const { key } of ERP_SECTION_MODULES) expect(keys).toContain(key);
-    expect(MODULE_CATALOG.filter((m) => m.group === 'crm')).toHaveLength(8);
+    expect(MODULE_CATALOG.filter((m) => m.group === 'crm')).toHaveLength(9);
     expect(MODULE_CATALOG.filter((m) => m.group === 'erp')).toHaveLength(10);
     for (const preset of Object.values(NICHE_PRESETS)) {
       for (const k of preset) expect(keys).toContain(k);

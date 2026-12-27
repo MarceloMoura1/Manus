@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { resolveApiUrl } from "@/lib/trpc-url";
 import {
   AlertCircle,
   CalendarClock,
@@ -257,13 +258,12 @@ function formatMoneyBrl(cents: number): string {
 }
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const token = typeof window !== "undefined" ? localStorage.getItem("megadesk-session-token") : null;
+  const resolvedUrl = resolveApiUrl(url);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(init?.headers as Record<string, string> | undefined),
   };
-  const res = await fetch(url, {
+  const res = await fetch(resolvedUrl, {
     ...init,
     credentials: "include",
     headers,

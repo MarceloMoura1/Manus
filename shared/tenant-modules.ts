@@ -14,6 +14,7 @@ export type TicketMode = 'standard' | 'restaurant';
 export type CrmModuleKey =
   | 'crm.resumo'
   | 'crm.clientes'
+  | 'crm.campanhas'
   | 'crm.propostas'
   | 'crm.leads'
   | 'crm.pipeline'
@@ -56,6 +57,7 @@ export const MODULE_CATALOG: ModuleDefinition[] = [
   // CRM
   { key: 'crm.resumo', label: 'Resumo do CRM', description: 'Painel com indicadores e atalhos do CRM', group: 'crm' },
   { key: 'crm.clientes', label: 'Carteira de Clientes', description: 'Cadastro e histórico de clientes', group: 'crm' },
+  { key: 'crm.campanhas', label: 'Campanhas', description: 'Disparos segmentados (Vendas, Funil e Tickets) com mídia e cadência segura', group: 'crm' },
   { key: 'crm.propostas', label: 'Propostas Comerciais', description: 'Emissão e envio de orçamentos em PDF', group: 'crm' },
   { key: 'crm.leads', label: 'Base de Leads', description: 'Prospecção e qualificação de contatos', group: 'crm' },
   { key: 'crm.pipeline', label: 'Funil de Vendas (Pipeline)', description: 'Gestão de oportunidades e fases', group: 'crm' },
@@ -88,6 +90,7 @@ export const NICHE_PRESETS: Record<TenantNicheProfile, TenantModuleKey[]> = {
     'motoboy',
     'crm.resumo',
     'crm.clientes',
+    'crm.campanhas',
     'crm.propostas',
     'crm.atividades',
     'erp.resumo',
@@ -103,6 +106,7 @@ export const NICHE_PRESETS: Record<TenantNicheProfile, TenantModuleKey[]> = {
     'assistente_ia',
     'crm.resumo',
     'crm.clientes',
+    'crm.campanhas',
     'crm.propostas',
     'crm.leads',
     'crm.pipeline',
@@ -418,7 +422,7 @@ export function hasAnyErpEnabled(enabledModules: unknown): boolean {
 export const CRM_SECTION_MODULES = [
   { section: 'summary', key: 'crm.resumo' },
   { section: 'clients', key: 'crm.clientes' },
-  { section: 'campaigns', key: 'crm.clientes' },
+  { section: 'campaigns', key: 'crm.campanhas' },
   { section: 'proposals', key: 'crm.propostas' },
   { section: 'leads', key: 'crm.leads' },
   { section: 'prospecting', key: 'crm.leads' },

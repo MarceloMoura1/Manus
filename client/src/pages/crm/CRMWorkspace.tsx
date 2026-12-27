@@ -48,7 +48,7 @@ export function getCrmTopbarItems({
   const items: ModuleTopbarItem[] = [
     { id: "summary" as const, label: "Resumo", icon: LayoutDashboard, hidden: !isEnabled("crm.resumo"), onSelect: () => onNavigate("summary") },
     { id: "clients" as const, label: "Clientes", icon: Users, hidden: !isEnabled("crm.clientes"), onSelect: () => onNavigate("clients") },
-    { id: "campaigns" as const, label: "Campanhas", icon: Megaphone, hidden: !isEnabled("crm.clientes"), onSelect: () => onNavigate("campaigns") },
+    { id: "campaigns" as const, label: "Campanhas", icon: Megaphone, hidden: !isEnabled("crm.campanhas"), onSelect: () => onNavigate("campaigns") },
     { id: "proposals" as const, label: "Propostas", icon: FileText, hidden: !isEnabled("crm.propostas"), onSelect: () => onNavigate("proposals") },
     { id: "leads" as const, label: "Leads", icon: UserPlus, hidden: !isEnabled("crm.leads"), onSelect: () => onNavigate("leads") },
     { id: "prospecting" as const, label: "Prospecção B2B", icon: Search, hidden: !isEnabled("crm.leads"), onSelect: () => onNavigate("prospecting") },
@@ -151,7 +151,7 @@ export function CRMWorkspace({
       break;
 
     case "campaigns":
-      content = isEnabled("crm.clientes") ? (
+      content = isEnabled("crm.campanhas") ? (
         <CampaignsPage whatsappConnected={whatsappConnected} />
       ) : denied;
       break;

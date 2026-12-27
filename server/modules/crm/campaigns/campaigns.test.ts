@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import express from "express";
+import type { AddressInfo } from "node:net";
+import { registerCampaignRoutes } from "./http-router";
 import {
   buildSafeRecipientSchedule,
   createCampaign,
@@ -428,6 +431,86 @@ describe("CRM Campanhas V1 — serviço, filtros, cadência segura e ciclo de vi
     // 4. Retoma
     const resumed = await resumeCampaign("tenant-a", created.publicId, "admin@a.com", mockPool);
     expect(resumed?.status).toBe("running");
+  });
+
+  it("rotas HTTP /api/campaigns validam sessão operacional (401), permissão crm.campanhas (403) e autorizam acesso válido (200)", async () => {
+    const app = express();
+    app.use(express.json());
+
+    let mockSession: any = null;
+    let mockAllowed = true;
+
+    registerCampaignRoutes(app, {
+      sessionResolver: async () => mockSession,
+      accessChecker: async () => mockAllowed,
+      list: async (clientId) => [
+        {
+          id: 1,
+          publicId: "pub-1",
+          clientId,
+          name: "Campanha Teste",
+          objective: "reactivation",
+          status: "draft",
+          source: "sales",
+          filter: { source: "sales", period: "30d_plus", cooldownDays: 15, excludeOptOut: true },
+          messageTemplate: "Oi {nome}",
+          mediaUrl: null,
+          mediaMimeType: null,
+          mediaFileName: null,
+          scheduleMode: "scheduled",
+          scheduledFor: null,
+          windowStart: "08:30",
+          windowEnd: "18:30",
+          allowSaturday: false,
+          minIntervalSeconds: 45,
+          maxIntervalSeconds: 90,
+          dailyLimit: 100,
+          metrics: { totalRecipients: 0, sent: 0, failed: 0, replied: 0, skipped: 0, pending: 0 },
+          createdBy: "admin@a.com",
+          startedAt: null,
+          pausedAt: null,
+          completedAt: null,
+          createdAt: "2026-12-27T18:00:00.000Z",
+          updatedAt: "2026-12-27T18:00:00.000Z",
+        },
+      ],
+    });
+
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, "127.0.0.1", () => resolve(s));
+    });
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const base = `http://127.0.0.1:${port}`;
+
+      // 1) Sem sessão -> 401
+      const r401 = await fetch(`${base}/api/campaigns`);
+      expect(r401.status).toBe(401);
+
+      // 2) Sessão válida, mas módulo crm.campanhas bloqueado -> 403
+      mockSession = {
+        sessionId: "sess-1",
+        userId: "u-1",
+        tenantId: "tenant-a",
+        role: "admin",
+        permissions: ["crm.clientes"],
+        userEmail: "admin@a.com",
+      };
+      mockAllowed = false;
+      const r403 = await fetch(`${base}/api/campaigns`);
+      expect(r403.status).toBe(403);
+
+      // 3) Sessão válida + crm.campanhas liberado -> 200
+      mockAllowed = true;
+      const r200 = await fetch(`${base}/api/campaigns`);
+      expect(r200.status).toBe(200);
+      const body = await r200.json();
+      expect(body.items).toHaveLength(1);
+      expect(body.items[0].clientId).toBe("tenant-a");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
