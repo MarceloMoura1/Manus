@@ -3,10 +3,11 @@ import { z } from "zod";
 export const CAMPAIGN_OBJECTIVES = ["reactivation", "quote_rescue", "custom_segment"] as const;
 export type CampaignObjective = (typeof CAMPAIGN_OBJECTIVES)[number];
 
-export const CAMPAIGN_SOURCES = ["sales", "funnel", "tickets"] as const;
+export const CAMPAIGN_SOURCES = ["clients", "sales", "funnel", "tickets"] as const;
 export type CampaignSource = (typeof CAMPAIGN_SOURCES)[number];
 
 export const CAMPAIGN_PERIODS = [
+  "all",
   "yesterday",
   "7d",
   "15_30d",
@@ -46,15 +47,17 @@ const hhmmSchema = z
   .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Horário deve estar no formato HH:MM");
 
 export const campaignFilterSchema = z.object({
-  source: z.enum(CAMPAIGN_SOURCES).default("sales"),
-  period: z.enum(CAMPAIGN_PERIODS).default("30d_plus"),
+  source: z.enum(CAMPAIGN_SOURCES).default("clients"),
+  period: z.enum(CAMPAIGN_PERIODS).default("all"),
   customStart: z.string().trim().max(32).optional().nullable(),
   customEnd: z.string().trim().max(32).optional().nullable(),
+  search: z.string().trim().max(120).optional().nullable(),
   stageId: z.coerce.number().int().positive().optional().nullable(),
   status: z.string().trim().max(40).optional().nullable(),
   productId: z.coerce.number().int().positive().optional().nullable(),
   cooldownDays: z.coerce.number().int().min(0).max(365).default(15),
   excludeOptOut: z.boolean().default(true),
+  selectedPhones: z.array(z.string().trim().min(8).max(32)).max(2000).optional().nullable(),
 });
 
 export type CampaignFilterInput = z.infer<typeof campaignFilterSchema>;
@@ -176,5 +179,6 @@ export interface CampaignFilterOptionsResponse {
   products: Array<{ id: number; name: string; category: string | null }>;
   ticketStatuses: Array<{ value: string; label: string }>;
   saleStatuses: Array<{ value: string; label: string }>;
+  clientStatuses: Array<{ value: string; label: string }>;
 }
 

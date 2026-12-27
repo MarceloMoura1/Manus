@@ -5,7 +5,9 @@ import { registerCampaignRoutes } from "./http-router";
 import {
   buildSafeRecipientSchedule,
   createCampaign,
+  filterSelectedAudienceContacts,
   isContactOptedOut,
+  matchesAudienceSearch,
   pauseCampaign,
   previewCampaignAudience,
   renderCampaignTemplate,
@@ -511,6 +513,221 @@ describe("CRM Campanhas V1 — serviço, filtros, cadência segura e ciclo de vi
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("suporta origem clients (Clientes cadastrados), busca por nome/telefone e envio restrito aos selecionados", async () => {
+    const clientRows = [
+      {
+        crmClientId: "cli-10",
+        sourceRecordId: "cli-10",
+        contactName: "José Henrique",
+        rawPhone: "(41) 99100-0001",
+        lastService: "Padaria Central",
+        activityDate: "2026-12-20T12:00:00.000Z",
+        valueCents: 0,
+        stageOrStatus: "ativo",
+        tags: "",
+        observations: "",
+        lifecycleState: "active",
+        clientStatus: "ativo",
+      },
+      {
+        crmClientId: "cli-11",
+        sourceRecordId: "cli-11",
+        contactName: "Mariana Souza",
+        rawPhone: "(41) 99200-0002",
+        lastService: "Studio MS",
+        activityDate: "2026-12-19T12:00:00.000Z",
+        valueCents: 0,
+        stageOrStatus: "ativo",
+        tags: "",
+        observations: "",
+        lifecycleState: "active",
+        clientStatus: "ativo",
+      },
+      {
+        crmClientId: "cli-12",
+        sourceRecordId: "cli-12",
+        contactName: "Pedro OptOut",
+        rawPhone: "(41) 99300-0003",
+        lastService: "Loja Sul",
+        activityDate: "2026-12-18T12:00:00.000Z",
+        valueCents: 0,
+        stageOrStatus: "ativo",
+        tags: "opt-out",
+        observations: "",
+        lifecycleState: "active",
+        clientStatus: "ativo",
+      },
+    ];
+
+    const campaigns = new Map<number, any>();
+    const insertedRecipients: any[] = [];
+    let nextId = 1;
+
+    const mockPool = {
+      execute: vi.fn(async (sql: string, params: any[] = []) => {
+        const q = sql.replace(/\s+/g, " ").trim();
+        if (q.startsWith("CREATE TABLE") || q.startsWith("ALTER TABLE")) return [[]];
+        if (q.includes("FROM megadesk_crm_clients c")) return [clientRows];
+        if (q.includes("FROM megadesk_crm_campaign_opt_outs")) return [[]];
+        if (q.includes("SELECT DISTINCT phone_normalized FROM megadesk_crm_campaign_recipients")) return [[]];
+        if (q.startsWith("INSERT INTO megadesk_crm_campaigns")) {
+          const id = nextId++;
+          campaigns.set(id, {
+            id,
+            public_id: params[0],
+            client_id: params[1],
+            name: params[2],
+            objective: params[3],
+            status: "draft",
+            source: params[4],
+            filters_json: params[5],
+            message_template: params[6],
+            media_url: params[7],
+            media_mime_type: params[8],
+            media_file_name: params[9],
+            schedule_mode: params[10],
+            scheduled_for: params[11],
+            window_start: params[12],
+            window_end: params[13],
+            allow_saturday: params[14],
+            min_interval_seconds: params[15],
+            max_interval_seconds: params[16],
+            daily_limit: params[17],
+            total_recipients: 0,
+            sent_count: 0,
+            failed_count: 0,
+            replied_count: 0,
+            skipped_count: 0,
+            created_by: params[18],
+            updated_by: params[19],
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          });
+          return [{ insertId: id }];
+        }
+        if (q.startsWith("DELETE FROM megadesk_crm_campaign_recipients")) return [{ affectedRows: 0 }];
+        if (q.startsWith("INSERT INTO megadesk_crm_campaign_recipients")) {
+          insertedRecipients.push({
+            id: insertedRecipients.length + 1,
+            campaign_id: params[0],
+            client_id: params[1],
+            crm_client_id: params[2],
+            contact_name: params[3],
+            phone_normalized: params[4],
+            rendered_message: params[8],
+            status: "pending",
+          });
+          return [{ affectedRows: 1 }];
+        }
+        if (q.startsWith("UPDATE megadesk_crm_campaigns SET status = ?, total_recipients = ?")) {
+          const row = campaigns.get(params[5]);
+          if (row) {
+            row.status = params[0];
+            row.total_recipients = params[1];
+          }
+          return [{ affectedRows: 1 }];
+        }
+        if (q.startsWith("SELECT * FROM megadesk_crm_campaigns WHERE client_id = ?")) {
+          return [[...campaigns.values()].filter((c) => c.client_id === params[0] && c.public_id === params[1])];
+        }
+        if (q.startsWith("SELECT id, crm_client_id, contact_name")) {
+          return [insertedRecipients.filter((r) => r.campaign_id === params[1])];
+        }
+        return [[]];
+      }),
+    };
+
+    // 1. Prévia por busca de nome sem acento ("jose") encontra somente José
+    const byName = await previewCampaignAudience(
+      "tenant-x",
+      { source: "clients", period: "all", search: "jose", cooldownDays: 0, excludeOptOut: true, page: 1, pageSize: 15 },
+      mockPool
+    );
+    expect(byName.summary.validCount).toBe(1);
+    expect(byName.items[0].name).toBe("José Henrique");
+
+    // 2. Prévia por busca de telefone ("99200") encontra somente Mariana
+    const byPhone = await previewCampaignAudience(
+      "tenant-x",
+      { source: "clients", period: "all", search: "99200", cooldownDays: 0, excludeOptOut: true, page: 1, pageSize: 15 },
+      mockPool
+    );
+    expect(byPhone.summary.validCount).toBe(1);
+    expect(byPhone.items[0].phoneNormalized).toBe("5541992000002");
+
+    // 3. Seleção individual: escolher apenas Mariana (ignorando José e bloqueando Pedro OptOut mesmo se informado)
+    const filtered = filterSelectedAudienceContacts(
+      [
+        { crmClientId: "cli-10", sourceRecordId: "cli-10", name: "José Henrique", phone: "41991000001", phoneNormalized: "5541991000001", source: "clients", lastService: "Padaria", lastPurchaseDate: null, valueCents: 0, stageOrStatus: "ativo" },
+        { crmClientId: "cli-11", sourceRecordId: "cli-11", name: "Mariana Souza", phone: "41992000002", phoneNormalized: "5541992000002", source: "clients", lastService: "Studio", lastPurchaseDate: null, valueCents: 0, stageOrStatus: "ativo" },
+      ],
+      ["(41) 99200-0002", "5541993000003"]
+    );
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].phoneNormalized).toBe("5541992000002");
+    expect(matchesAudienceSearch(filtered[0], "mariana")).toBe(true);
+
+    // 4. Lançamento com selectedPhones envia SOMENTE para o contato selecionado
+    const created = await createCampaign(
+      "tenant-x",
+      "admin@x.com",
+      {
+        name: "Oferta VIP Selecionada",
+        objective: "custom_segment",
+        filter: {
+          source: "clients",
+          period: "all",
+          cooldownDays: 0,
+          excludeOptOut: true,
+          selectedPhones: ["5541992000002"],
+        },
+        messageTemplate: "Oi {nome}, condição exclusiva para você!",
+        scheduleMode: "now",
+        windowStart: "08:30",
+        windowEnd: "18:30",
+        allowSaturday: false,
+        minIntervalSeconds: 45,
+        maxIntervalSeconds: 90,
+        dailyLimit: 50,
+        launch: true,
+      },
+      mockPool
+    );
+    expect(created.status).toBe("running");
+    expect(created.metrics.totalRecipients).toBe(1);
+    expect(created.recipients).toHaveLength(1);
+    expect(created.recipients[0].phoneNormalized).toBe("5541992000002");
+
+    // 5. Lançamento com selectedPhones vazio bloqueia envio acidental em massa
+    await expect(
+      createCampaign(
+        "tenant-x",
+        "admin@x.com",
+        {
+          name: "Sem Selecionados",
+          objective: "custom_segment",
+          filter: {
+            source: "clients",
+            period: "all",
+            cooldownDays: 0,
+            excludeOptOut: true,
+            selectedPhones: [],
+          },
+          messageTemplate: "Oi {nome}, teste!",
+          scheduleMode: "now",
+          windowStart: "08:30",
+          windowEnd: "18:30",
+          allowSaturday: false,
+          minIntervalSeconds: 45,
+          maxIntervalSeconds: 90,
+          dailyLimit: 50,
+          launch: true,
+        },
+        mockPool
+      )
+    ).rejects.toThrow(/Selecione ao menos 1 contato/);
   });
 });
 

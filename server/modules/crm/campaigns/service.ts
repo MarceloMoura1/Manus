@@ -39,7 +39,7 @@ export async function ensureCampaignTables(
       name VARCHAR(180) NOT NULL,
       objective ENUM('reactivation','quote_rescue','custom_segment') NOT NULL DEFAULT 'reactivation',
       status ENUM('draft','scheduled','running','paused','completed','cancelled') NOT NULL DEFAULT 'draft',
-      source ENUM('sales','funnel','tickets') NOT NULL DEFAULT 'sales',
+      source ENUM('clients','sales','funnel','tickets') NOT NULL DEFAULT 'clients',
       filters_json JSON NOT NULL,
       message_template TEXT NOT NULL,
       media_url LONGTEXT NULL,
@@ -106,6 +106,13 @@ export async function ensureCampaignTables(
     )
   `);
 
+  // Garante idempotentemente que a coluna source aceite 'clients' em bancos já migrados na 0062
+  await pool
+    .execute(
+      `ALTER TABLE megadesk_crm_campaigns MODIFY COLUMN source ENUM('clients','sales','funnel','tickets') NOT NULL DEFAULT 'clients'`
+    )
+    .catch(() => {});
+
   tablesEnsured = true;
 }
 
@@ -131,6 +138,8 @@ export function resolvePeriodBounds(
 ): PeriodDateBounds {
   const DAY_MS = 24 * 60 * 60 * 1000;
   switch (period) {
+    case "all":
+      return { startDate: null, endDate: null };
     case "yesterday": {
       const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 0, 0, 0));
       const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 23, 59, 59));
@@ -238,6 +247,63 @@ async function fetchRawCandidates(
   now: Date = new Date()
 ): Promise<RawCandidateRow[]> {
   const bounds = resolvePeriodBounds(filter.period, filter.customStart, filter.customEnd, now);
+
+  if (filter.source === "clients") {
+    const where: string[] = ["c.client_id = ?"];
+    const params: unknown[] = [clientId];
+
+    if (filter.status && filter.status !== "all") {
+      where.push("c.status = ?");
+      params.push(filter.status);
+    }
+    if (bounds.startDate) {
+      where.push("COALESCE(c.last_interaction_at, c.updated_at, c.created_at) >= ?");
+      params.push(toMysqlDateTime(bounds.startDate));
+    }
+    if (bounds.endDate) {
+      where.push("COALESCE(c.last_interaction_at, c.updated_at, c.created_at) <= ?");
+      params.push(toMysqlDateTime(bounds.endDate));
+    }
+
+    const [rows] = (await pool.execute(
+      `SELECT
+         c.crm_client_id AS crmClientId,
+         c.crm_client_id AS sourceRecordId,
+         COALESCE(NULLIF(TRIM(c.responsible_name), ''), NULLIF(TRIM(c.company_name), ''), 'Cliente') AS contactName,
+         COALESCE(NULLIF(TRIM(c.whatsapp), ''), NULLIF(TRIM(c.phone), ''), '') AS rawPhone,
+         COALESCE(
+           NULLIF(TRIM(c.company_name), ''),
+           'Cliente cadastrado'
+         ) AS lastService,
+         COALESCE(c.last_interaction_at, c.updated_at, c.created_at) AS activityDate,
+         0 AS valueCents,
+         c.status AS stageOrStatus,
+         c.tags AS tags,
+         c.observations AS observations,
+         c.lifecycle_state AS lifecycleState,
+         c.status AS clientStatus
+       FROM megadesk_crm_clients c
+       WHERE ${where.join(" AND ")}
+       ORDER BY COALESCE(c.last_interaction_at, c.updated_at, c.created_at) DESC
+       LIMIT 1000`,
+      params
+    )) as any[];
+
+    return (rows || []).map((r: any) => ({
+      crmClientId: r.crmClientId ? String(r.crmClientId) : null,
+      sourceRecordId: String(r.sourceRecordId || ""),
+      contactName: String(r.contactName || "Cliente").trim(),
+      rawPhone: String(r.rawPhone || "").trim(),
+      lastService: String(r.lastService || "Cliente cadastrado").trim().slice(0, 180),
+      activityDate: r.activityDate ?? null,
+      valueCents: Number(r.valueCents || 0),
+      stageOrStatus: String(r.stageOrStatus || "ativo"),
+      tags: r.tags ?? null,
+      observations: r.observations ?? null,
+      lifecycleState: r.lifecycleState ?? "active",
+      clientStatus: r.clientStatus ?? "ativo",
+    }));
+  }
 
   if (filter.source === "sales") {
     const where: string[] = ["o.client_id = ?", "o.archived_at IS NULL"];
@@ -472,6 +538,51 @@ async function loadOptOutAndCooldownPhones(
   return { optOutPhones, cooldownPhones };
 }
 
+function normalizeSearchTerm(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+export function matchesAudienceSearch(
+  contact: Pick<CampaignAudienceContact, "name" | "phone" | "phoneNormalized" | "lastService">,
+  rawSearch: string | null | undefined
+): boolean {
+  const term = normalizeSearchTerm(String(rawSearch || ""));
+  if (!term) return true;
+  const digitsTerm = term.replace(/\D/g, "");
+  if (normalizeSearchTerm(contact.name).includes(term)) return true;
+  if (normalizeSearchTerm(contact.lastService).includes(term)) return true;
+  if (digitsTerm.length >= 2) {
+    const rawDigits = String(contact.phone || "").replace(/\D/g, "");
+    const normDigits = String(contact.phoneNormalized || "").replace(/\D/g, "");
+    if (rawDigits.includes(digitsTerm) || normDigits.includes(digitsTerm)) return true;
+  }
+  return false;
+}
+
+export function filterSelectedAudienceContacts(
+  validContacts: CampaignAudienceContact[],
+  selectedPhones?: string[] | null
+): CampaignAudienceContact[] {
+  if (!Array.isArray(selectedPhones)) {
+    return validContacts;
+  }
+  const allowed = new Set<string>();
+  for (const raw of selectedPhones) {
+    const res = normalizeContactPhone(raw);
+    if (res.status === "valid" && res.value) {
+      allowed.add(res.value);
+    } else {
+      const digits = String(raw || "").replace(/\D/g, "");
+      if (digits.length >= 8) allowed.add(digits);
+    }
+  }
+  return validContacts.filter((c) => allowed.has(c.phoneNormalized));
+}
+
 export async function evaluateCampaignAudience(
   clientId: string,
   filter: CampaignFilterInput,
@@ -496,9 +607,21 @@ export async function evaluateCampaignAudience(
   let excludedOptOut = 0;
   let excludedCooldown = 0;
   let excludedDuplicate = 0;
+  let matchedBySearch = 0;
 
   for (const row of rawRows) {
     const phoneResult = normalizeContactPhone(row.rawPhone);
+    const candidateForSearch = {
+      name: row.contactName,
+      phone: row.rawPhone,
+      phoneNormalized: phoneResult.status === "valid" && phoneResult.value ? phoneResult.value : "",
+      lastService: row.lastService,
+    };
+    if (filter.search && !matchesAudienceSearch(candidateForSearch, filter.search)) {
+      continue;
+    }
+    matchedBySearch += 1;
+
     if (phoneResult.status !== "valid" || !phoneResult.value) {
       excludedNoPhone += 1;
       continue;
@@ -547,7 +670,7 @@ export async function evaluateCampaignAudience(
 
   return {
     summary: {
-      totalMatched: rawRows.length,
+      totalMatched: matchedBySearch,
       validCount: validContacts.length,
       excludedOptOut,
       excludedNoPhone,
@@ -619,6 +742,12 @@ export async function listCampaignFilterOptions(
       { value: "active", label: "Ativa / Confirmada" },
       { value: "negotiation", label: "Em negociação / Orçamento" },
       { value: "approved", label: "Aprovada" },
+    ],
+    clientStatuses: [
+      { value: "all", label: "Todos os clientes" },
+      { value: "ativo", label: "Ativo" },
+      { value: "lead", label: "Lead" },
+      { value: "inativo", label: "Inativo" },
     ],
   };
 }
@@ -763,7 +892,20 @@ async function materializeCampaignRecipients(
   pool: Pick<Pool, "execute">,
   now: Date = new Date()
 ): Promise<{ totalRecipients: number; nextStatus: CampaignStatus; scheduledFor: Date | null }> {
-  const { validContacts } = await evaluateCampaignAudience(clientId, input.filter, pool, now);
+  const { validContacts: allValidContacts } = await evaluateCampaignAudience(
+    clientId,
+    input.filter,
+    pool,
+    now
+  );
+  const validContacts = filterSelectedAudienceContacts(
+    allValidContacts,
+    input.filter.selectedPhones
+  );
+
+  if (Array.isArray(input.filter.selectedPhones) && validContacts.length === 0) {
+    throw new Error("Selecione ao menos 1 contato válido para iniciar ou agendar a campanha.");
+  }
 
   const requestedStart =
     input.scheduleMode === "scheduled" && input.scheduledFor

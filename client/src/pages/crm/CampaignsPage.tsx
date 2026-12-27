@@ -22,6 +22,8 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
+  Search,
   Send,
   ShieldCheck,
   ShoppingBag,
@@ -30,11 +32,12 @@ import {
   Trash2,
   Upload,
   Users,
+  X,
 } from "lucide-react";
 
 type CampaignObjective = "reactivation" | "quote_rescue" | "custom_segment";
-type CampaignSource = "sales" | "funnel" | "tickets";
-type CampaignPeriod = "yesterday" | "7d" | "15_30d" | "30d_plus" | "60d_plus" | "custom";
+type CampaignSource = "clients" | "sales" | "funnel" | "tickets";
+type CampaignPeriod = "all" | "yesterday" | "7d" | "15_30d" | "30d_plus" | "60d_plus" | "custom";
 type CampaignStatus = "draft" | "scheduled" | "running" | "paused" | "completed" | "cancelled";
 type CampaignScheduleMode = "now" | "scheduled";
 
@@ -43,11 +46,13 @@ interface CampaignFilterState {
   period: CampaignPeriod;
   customStart: string;
   customEnd: string;
+  search: string;
   stageId: number | null;
   status: string;
   productId: number | null;
   cooldownDays: number;
   excludeOptOut: boolean;
+  selectedPhones?: string[] | null;
 }
 
 interface AudienceContact {
@@ -135,6 +140,7 @@ interface FilterOptions {
   products: Array<{ id: number; name: string; category: string | null }>;
   ticketStatuses: Array<{ value: string; label: string }>;
   saleStatuses: Array<{ value: string; label: string }>;
+  clientStatuses: Array<{ value: string; label: string }>;
 }
 
 const OBJECTIVES: Array<{
@@ -166,15 +172,16 @@ const OBJECTIVES: Array<{
   {
     id: "custom_segment",
     title: "Segmento livre",
-    subtitle: "Monte um recorte sob medida combinando Vendas, Funil de Vendas ou Tickets.",
-    defaultSource: "tickets",
-    defaultPeriod: "7d",
+    subtitle: "Escolha contatos da base de Clientes cadastrados, Vendas, Funil ou Tickets.",
+    defaultSource: "clients",
+    defaultPeriod: "all",
     defaultTemplate:
-      "Olá {nome}! Passando para saber como ficou tudo após {ultimo_servico} ({data_ultima_compra}). Qualquer necessidade, nossa equipe está à disposição por aqui!",
+      "Olá {nome}! Tudo bem? Passando com uma novidade especial da nossa equipe para você. Qualquer dúvida, estamos à disposição por aqui!",
   },
 ];
 
 const PERIOD_OPTIONS: Array<{ value: CampaignPeriod; label: string }> = [
+  { value: "all", label: "Todo o período" },
   { value: "yesterday", label: "Ontem" },
   { value: "7d", label: "Últimos 7 dias" },
   { value: "15_30d", label: "15 a 30 dias" },
@@ -211,10 +218,29 @@ const STATUS_META: Record<CampaignStatus, { label: string; className: string }> 
 };
 
 const SOURCE_LABELS: Record<CampaignSource, string> = {
+  clients: "Clientes cadastrados",
   sales: "Vendas / Pedidos",
   funnel: "Funil de Vendas",
   tickets: "Tickets",
 };
+
+export function toggleSelectedPhone(current: string[], phone: string): string[] {
+  return current.includes(phone)
+    ? current.filter((p) => p !== phone)
+    : [...current, phone];
+}
+
+export function selectAllVisiblePhones(current: string[], visiblePhones: string[]): string[] {
+  const next = new Set(current);
+  for (const phone of visiblePhones) {
+    if (phone) next.add(phone);
+  }
+  return Array.from(next);
+}
+
+export function clearSelectedPhones(): string[] {
+  return [];
+}
 
 const WIZARD_STEPS = [
   { num: 1, label: "Objetivo" },
@@ -298,6 +324,12 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
       { value: "negotiation", label: "Em negociação / Orçamento" },
       { value: "approved", label: "Aprovada" },
     ],
+    clientStatuses: [
+      { value: "all", label: "Todos os clientes" },
+      { value: "ativo", label: "Ativo" },
+      { value: "lead", label: "Lead" },
+      { value: "inativo", label: "Inativo" },
+    ],
   });
 
   // Estado do formulário do wizard (5 passos)
@@ -305,16 +337,19 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
   const [name, setName] = useState("Campanha de Reativação");
   const [objective, setObjective] = useState<CampaignObjective>("reactivation");
   const [filter, setFilter] = useState<CampaignFilterState>({
-    source: "sales",
-    period: "30d_plus",
+    source: "clients",
+    period: "all",
     customStart: "",
     customEnd: "",
+    search: "",
     stageId: null,
     status: "all",
     productId: null,
     cooldownDays: 15,
     excludeOptOut: true,
   });
+  const [selectedPhones, setSelectedPhones] = useState<string[]>([]);
+  const [hasCustomizedSelection, setHasCustomizedSelection] = useState(false);
   const [messageTemplate, setMessageTemplate] = useState(OBJECTIVES[0].defaultTemplate);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [mediaMimeType, setMediaMimeType] = useState<string | null>(null);
@@ -356,7 +391,11 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
   const loadOptions = useCallback(async () => {
     try {
       const res = await apiJson<FilterOptions>("/api/campaigns/options");
-      setOptions(res);
+      setOptions((prev) => ({
+        ...prev,
+        ...res,
+        clientStatuses: res.clientStatuses?.length ? res.clientStatuses : prev.clientStatuses,
+      }));
     } catch {
       // mantém fallbacks locais
     }
@@ -378,24 +417,28 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
             period: filter.period,
             customStart: filter.period === "custom" ? filter.customStart || null : null,
             customEnd: filter.period === "custom" ? filter.customEnd || null : null,
+            search: filter.search.trim() || null,
             stageId: filter.source === "funnel" ? filter.stageId : null,
             status: filter.status || "all",
             productId: filter.source === "sales" ? filter.productId : null,
             cooldownDays: filter.cooldownDays,
             excludeOptOut: filter.excludeOptOut,
             page: pageToLoad,
-            pageSize: 10,
+            pageSize: 15,
           }),
         });
         setPreview(res);
         setPreviewPage(res.page);
+        if (!hasCustomizedSelection && pageToLoad === 1) {
+          setSelectedPhones(res.items.map((c) => c.phoneNormalized));
+        }
       } catch (err: any) {
         toast.error(err?.message || "Erro ao calcular prévia do público.");
       } finally {
         setLoadingPreview(false);
       }
     },
-    [filter]
+    [filter, hasCustomizedSelection]
   );
 
   useEffect(() => {
@@ -413,16 +456,19 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     setName("Campanha de Reativação");
     setObjective("reactivation");
     setFilter({
-      source: "sales",
-      period: "30d_plus",
+      source: "clients",
+      period: "all",
       customStart: "",
       customEnd: "",
+      search: "",
       stageId: null,
       status: "all",
       productId: null,
       cooldownDays: 15,
       excludeOptOut: true,
     });
+    setSelectedPhones([]);
+    setHasCustomizedSelection(false);
     setMessageTemplate(OBJECTIVES[0].defaultTemplate);
     setMediaUrl(null);
     setMediaMimeType(null);
@@ -445,16 +491,24 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     setName(item.name);
     setObjective(item.objective);
     setFilter({
-      source: item.filter?.source || item.source || "sales",
-      period: item.filter?.period || "30d_plus",
+      source: item.filter?.source || item.source || "clients",
+      period: item.filter?.period || "all",
       customStart: item.filter?.customStart || "",
       customEnd: item.filter?.customEnd || "",
+      search: item.filter?.search || "",
       stageId: item.filter?.stageId ?? null,
       status: item.filter?.status || "all",
       productId: item.filter?.productId ?? null,
       cooldownDays: item.filter?.cooldownDays ?? 15,
       excludeOptOut: item.filter?.excludeOptOut ?? true,
     });
+    if (Array.isArray(item.filter?.selectedPhones)) {
+      setSelectedPhones(item.filter.selectedPhones);
+      setHasCustomizedSelection(true);
+    } else {
+      setSelectedPhones([]);
+      setHasCustomizedSelection(false);
+    }
     setMessageTemplate(item.messageTemplate);
     setMediaUrl(item.mediaUrl);
     setMediaMimeType(item.mediaMimeType);
@@ -489,12 +543,54 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
         ...prev,
         source: preset.defaultSource,
         period: preset.defaultPeriod,
+        search: "",
         stageId: null,
         productId: null,
         status: "all",
       }));
+      setSelectedPhones([]);
+      setHasCustomizedSelection(false);
       setMessageTemplate(preset.defaultTemplate);
     }
+  };
+
+  const handleResetFilters = (targetSource?: CampaignSource) => {
+    setFilter((prev) => ({
+      ...prev,
+      source: targetSource ?? prev.source,
+      period: "all",
+      customStart: "",
+      customEnd: "",
+      search: "",
+      stageId: null,
+      productId: null,
+      status: "all",
+      cooldownDays: 0,
+      excludeOptOut: true,
+    }));
+    setHasCustomizedSelection(false);
+    setSelectedPhones([]);
+  };
+
+  const handleToggleContact = (phoneNormalized: string) => {
+    setHasCustomizedSelection(true);
+    setSelectedPhones((prev) => toggleSelectedPhone(prev, phoneNormalized));
+  };
+
+  const handleSelectAllVisible = () => {
+    if (!preview?.items?.length) return;
+    setHasCustomizedSelection(true);
+    setSelectedPhones((prev) =>
+      selectAllVisiblePhones(
+        prev,
+        preview.items.map((c) => c.phoneNormalized)
+      )
+    );
+  };
+
+  const handleClearSelection = () => {
+    setHasCustomizedSelection(true);
+    setSelectedPhones(clearSelectedPhones());
   };
 
   const insertVariable = (variable: string) => {
@@ -546,6 +642,11 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
       setStep(3);
       return;
     }
+    if (launch && selectedPhones.length === 0) {
+      toast.error("Selecione ao menos 1 contato no Passo 2 para iniciar ou agendar a campanha.");
+      setStep(2);
+      return;
+    }
     if (launch && scheduleMode === "scheduled" && !scheduledFor) {
       toast.error("Escolha a data e hora do agendamento ou selecione 'Enviar agora'.");
       setStep(4);
@@ -562,11 +663,13 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
           period: filter.period,
           customStart: filter.period === "custom" ? filter.customStart || null : null,
           customEnd: filter.period === "custom" ? filter.customEnd || null : null,
+          search: filter.search.trim() || null,
           stageId: filter.source === "funnel" ? filter.stageId : null,
           status: filter.status || "all",
           productId: filter.source === "sales" ? filter.productId : null,
           cooldownDays: filter.cooldownDays,
           excludeOptOut: filter.excludeOptOut,
+          selectedPhones,
         },
         messageTemplate: messageTemplate.trim(),
         mediaUrl,
@@ -644,7 +747,19 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     );
   }, [campaigns]);
 
-  const sampleContact = preview?.items?.[0] ?? null;
+  const selectedPhoneSet = useMemo(() => new Set(selectedPhones), [selectedPhones]);
+  const selectedCount = selectedPhones.length;
+  const visiblePhones = useMemo(
+    () => (preview?.items ?? []).map((c) => c.phoneNormalized),
+    [preview]
+  );
+  const allVisibleSelected =
+    visiblePhones.length > 0 && visiblePhones.every((p) => selectedPhoneSet.has(p));
+
+  const sampleContact = useMemo(() => {
+    const items = preview?.items ?? [];
+    return items.find((c) => selectedPhoneSet.has(c.phoneNormalized)) ?? items[0] ?? null;
+  }, [preview, selectedPhoneSet]);
   const whatsappPreviewText = useMemo(
     () => renderClientPreviewMessage(messageTemplate, sampleContact),
     [messageTemplate, sampleContact]
@@ -981,19 +1096,30 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
             {/* PASSO 2: PÚBLICO & FILTROS */}
             {step === 2 && (
               <div className="space-y-6">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    Passo 2 — Público, Filtros e Travas de Segurança
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Escolha a origem dos dados (Vendas, Funil ou Tickets), o recorte de período e visualize a prévia instantânea.
-                  </p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                      Passo 2 — Público, Seleção Individual e Travas de Segurança
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                      Escolha a origem (Clientes cadastrados, Vendas, Funil ou Tickets), filtre e marque exatamente quais contatos receberão a campanha.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleResetFilters()}
+                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Limpar filtros
+                  </button>
                 </div>
 
-                {/* Origem */}
-                <div className="grid gap-3 sm:grid-cols-3">
+                {/* Origem (4 fontes: Clientes cadastrados + Vendas + Funil + Tickets) */}
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   {(
                     [
+                      { id: "clients", label: "Clientes cadastrados", desc: "Base completa de clientes do CRM", icon: Users },
                       { id: "sales", label: "Vendas / Pedidos", desc: "Clientes por data da compra e produto", icon: ShoppingBag },
                       { id: "funnel", label: "Funil de Vendas (CRM)", desc: "Leads e oportunidades por estágio", icon: Filter },
                       { id: "tickets", label: "Tickets / Atendimento", desc: "Clientes por status de atendimento", icon: Ticket },
@@ -1005,18 +1131,21 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                       <button
                         key={src.id}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
                           setFilter((prev) => ({
                             ...prev,
                             source: src.id,
+                            period: src.id === "clients" ? "all" : prev.period,
                             stageId: null,
                             productId: null,
                             status: "all",
-                          }))
-                        }
+                          }));
+                          setSelectedPhones([]);
+                          setHasCustomizedSelection(false);
+                        }}
                         className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
                           selected
-                            ? "border-blue-600 bg-blue-50/70 dark:border-blue-500 dark:bg-blue-500/10"
+                            ? "border-blue-600 bg-blue-50/70 ring-1 ring-blue-600/30 dark:border-blue-500 dark:bg-blue-500/10"
                             : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950/40"
                         }`}
                       >
@@ -1030,53 +1159,100 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                   })}
                 </div>
 
-                {/* Período */}
-                <div>
-                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Período da última compra / interação
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {PERIOD_OPTIONS.map((p) => (
-                      <button
-                        key={p.value}
-                        type="button"
-                        onClick={() => setFilter((prev) => ({ ...prev, period: p.value }))}
-                        className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                          filter.period === p.value
-                            ? "border-blue-600 bg-blue-600 text-white"
-                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                  {filter.period === "custom" && (
-                    <div className="mt-3 grid max-w-md grid-cols-2 gap-3">
-                      <div>
-                        <label className="mb-1 block text-xs text-slate-500">Data inicial</label>
-                        <input
-                          type="date"
-                          value={filter.customStart}
-                          onChange={(e) => setFilter((prev) => ({ ...prev, customStart: e.target.value }))}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-slate-500">Data final</label>
-                        <input
-                          type="date"
-                          value={filter.customEnd}
-                          onChange={(e) => setFilter((prev) => ({ ...prev, customEnd: e.target.value }))}
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                        />
-                      </div>
+                {/* Busca rápida + Período */}
+                <div className="grid gap-4 lg:grid-cols-12">
+                  <div className="lg:col-span-5">
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Buscar por nome ou telefone
+                    </label>
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={filter.search}
+                        onChange={(e) => setFilter((prev) => ({ ...prev, search: e.target.value }))}
+                        placeholder="Ex.: Maria, 41 99999..."
+                        className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-8 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                      {filter.search && (
+                        <button
+                          type="button"
+                          aria-label="Limpar busca"
+                          onClick={() => setFilter((prev) => ({ ...prev, search: "" }))}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
-                  )}
+                  </div>
+
+                  <div className="lg:col-span-7">
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Período da última compra / interação
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PERIOD_OPTIONS.map((p) => (
+                        <button
+                          key={p.value}
+                          type="button"
+                          onClick={() => setFilter((prev) => ({ ...prev, period: p.value }))}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                            filter.period === p.value
+                              ? "border-blue-600 bg-blue-600 text-white"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    {filter.period === "custom" && (
+                      <div className="mt-3 grid max-w-md grid-cols-2 gap-3">
+                        <div>
+                          <label className="mb-1 block text-xs text-slate-500">Data inicial</label>
+                          <input
+                            type="date"
+                            value={filter.customStart}
+                            onChange={(e) => setFilter((prev) => ({ ...prev, customStart: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs text-slate-500">Data final</label>
+                          <input
+                            type="date"
+                            value={filter.customEnd}
+                            onChange={(e) => setFilter((prev) => ({ ...prev, customEnd: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Filtros específicos + travas */}
                 <div className="grid gap-4 md:grid-cols-3">
+                  {filter.source === "clients" && (
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                        Status do cliente
+                      </label>
+                      <select
+                        value={filter.status}
+                        onChange={(e) => setFilter((prev) => ({ ...prev, status: e.target.value }))}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      >
+                        {options.clientStatuses.map((st) => (
+                          <option key={st.value} value={st.value}>
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   {filter.source === "sales" && (
                     <>
                       <div>
@@ -1213,26 +1389,54 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                   </span>
                 </label>
 
-                {/* Prévia instantânea */}
+                {/* Prévia instantânea + Seleção Individual */}
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                      <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                      Prévia Instantânea do Público
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                        <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                        Seleção de Contatos
+                      </span>
+                      <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300">
+                        {selectedCount} selecionado{selectedCount === 1 ? "" : "s"}
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => runPreview(previewPage)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${loadingPreview ? "animate-spin" : ""}`} />
-                      Recalcular
-                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={visiblePhones.length === 0}
+                        onClick={handleSelectAllVisible}
+                        className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-40 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
+                      >
+                        Selecionar todos (visíveis)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedCount === 0}
+                        onClick={handleClearSelection}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                      >
+                        Limpar seleção
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => runPreview(previewPage)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${loadingPreview ? "animate-spin" : ""}`} />
+                        Recalcular
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-3 dark:border-blue-500/30 dark:bg-blue-500/15">
+                      <div className="text-[11px] font-medium text-blue-700 dark:text-blue-300">Selecionados</div>
+                      <div className="text-xl font-bold text-blue-700 dark:text-blue-300">{selectedCount}</div>
+                    </div>
                     <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 dark:border-emerald-500/30 dark:bg-emerald-500/10">
-                      <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Contatos válidos</div>
+                      <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Válidos no filtro</div>
                       <div className="text-xl font-bold text-emerald-700 dark:text-emerald-300">
                         {preview?.summary.validCount ?? 0}
                       </div>
@@ -1267,33 +1471,70 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                       <table className="w-full text-left text-xs">
                         <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
                           <tr>
-                            <th className="px-3 py-2 font-semibold">Contato</th>
-                            <th className="px-3 py-2 font-semibold">WhatsApp</th>
-                            <th className="px-3 py-2 font-semibold">Último Serviço / Item</th>
-                            <th className="px-3 py-2 font-semibold">Data</th>
-                            <th className="px-3 py-2 font-semibold text-right">Valor</th>
+                            <th className="w-10 px-3 py-2.5 text-center">
+                              <input
+                                type="checkbox"
+                                aria-label="Selecionar todos visíveis"
+                                checked={allVisibleSelected}
+                                onChange={() => {
+                                  if (allVisibleSelected) {
+                                    setHasCustomizedSelection(true);
+                                    const visSet = new Set(visiblePhones);
+                                    setSelectedPhones((prev) => prev.filter((p) => !visSet.has(p)));
+                                  } else {
+                                    handleSelectAllVisible();
+                                  }
+                                }}
+                                className="h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600"
+                              />
+                            </th>
+                            <th className="px-3 py-2.5 font-semibold">Contato</th>
+                            <th className="px-3 py-2.5 font-semibold">WhatsApp</th>
+                            <th className="px-3 py-2.5 font-semibold">Último Serviço / Origem</th>
+                            <th className="px-3 py-2.5 font-semibold">Data</th>
+                            <th className="px-3 py-2.5 font-semibold text-right">Valor</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {preview.items.map((c) => (
-                            <tr key={`${c.sourceRecordId}-${c.phoneNormalized}`}>
-                              <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">{c.name}</td>
-                              <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{c.phoneNormalized}</td>
-                              <td className="max-w-[240px] truncate px-3 py-2 text-slate-600 dark:text-slate-300">
-                                {c.lastService}
-                              </td>
-                              <td className="px-3 py-2 text-slate-500">{c.lastPurchaseDate || "—"}</td>
-                              <td className="px-3 py-2 text-right font-medium text-slate-700 dark:text-slate-200">
-                                {c.valueCents > 0 ? formatMoneyBrl(c.valueCents) : "—"}
-                              </td>
-                            </tr>
-                          ))}
+                          {preview.items.map((c) => {
+                            const isChecked = selectedPhoneSet.has(c.phoneNormalized);
+                            return (
+                              <tr
+                                key={`${c.sourceRecordId}-${c.phoneNormalized}`}
+                                onClick={() => handleToggleContact(c.phoneNormalized)}
+                                className={`cursor-pointer transition ${
+                                  isChecked
+                                    ? "bg-blue-50/50 hover:bg-blue-50 dark:bg-blue-500/10 dark:hover:bg-blue-500/15"
+                                    : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                                }`}
+                              >
+                                <td className="px-3 py-2.5 text-center" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`Selecionar ${c.name}`}
+                                    checked={isChecked}
+                                    onChange={() => handleToggleContact(c.phoneNormalized)}
+                                    className="h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600"
+                                  />
+                                </td>
+                                <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white">{c.name}</td>
+                                <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">{c.phoneNormalized}</td>
+                                <td className="max-w-[240px] truncate px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                                  {c.lastService}
+                                </td>
+                                <td className="px-3 py-2.5 text-slate-500">{c.lastPurchaseDate || "—"}</td>
+                                <td className="px-3 py-2.5 text-right font-medium text-slate-700 dark:text-slate-200">
+                                  {c.valueCents > 0 ? formatMoneyBrl(c.valueCents) : "—"}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                       {preview.totalPages > 1 && (
                         <div className="flex items-center justify-between border-t border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
                           <span className="text-slate-500">
-                            Página {preview.page} de {preview.totalPages}
+                            Página {preview.page} de {preview.totalPages} ({selectedCount} selecionado{selectedCount === 1 ? "" : "s"} no total)
                           </span>
                           <div className="flex gap-1.5">
                             <button
@@ -1317,8 +1558,33 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                       )}
                     </div>
                   ) : (
-                    <div className="mt-3 rounded-xl border border-dashed border-slate-300 py-6 text-center text-xs text-slate-500 dark:border-slate-700">
-                      Nenhum contato elegível encontrado para este recorte. Ajuste o período ou os filtros acima.
+                    <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-white/80 px-4 py-7 text-center dark:border-slate-700 dark:bg-slate-900/50">
+                      <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                        Nenhum contato elegível encontrado para este recorte
+                      </div>
+                      <p className="mx-auto mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
+                        Tente ampliar o período para &ldquo;Todo o período&rdquo;, limpar os filtros ou consultar diretamente sua base de Clientes cadastrados.
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleResetFilters()}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Limpar filtros
+                        </button>
+                        {filter.source !== "clients" && (
+                          <button
+                            type="button"
+                            onClick={() => handleResetFilters("clients")}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            <Users className="h-3.5 w-3.5" />
+                            Ver Clientes cadastrados
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1630,9 +1896,9 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Contatos válidos:</span>
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                        {preview?.summary.validCount ?? 0}
+                      <span className="text-slate-500">Contatos selecionados:</span>
+                      <span className="font-bold text-blue-600 dark:text-blue-400">
+                        {selectedCount} de {preview?.summary.validCount ?? 0} válido(s)
                       </span>
                     </div>
                   </div>
@@ -1666,6 +1932,19 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                   </div>
                 </div>
 
+                {selectedCount === 0 && (
+                  <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                    <span>Nenhum contato selecionado para envio. Volte ao Passo 2 e marque ao menos 1 contato.</span>
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+                    >
+                      Ir para Passo 2
+                    </button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
                   <button
                     type="button"
@@ -1678,12 +1957,12 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                   </button>
                   <button
                     type="button"
-                    disabled={saving || (preview?.summary.validCount ?? 0) === 0}
+                    disabled={saving || selectedCount === 0}
                     onClick={() => handleSaveCampaign(true)}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
                   >
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                    {scheduleMode === "now" ? "Iniciar Campanha" : "Agendar Campanha"}
+                    {scheduleMode === "now" ? `Iniciar Campanha (${selectedCount})` : `Agendar Campanha (${selectedCount})`}
                   </button>
                 </div>
               </div>

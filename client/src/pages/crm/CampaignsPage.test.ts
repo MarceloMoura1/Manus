@@ -6,7 +6,12 @@ import {
   resolveEffectiveUserModules,
 } from "@shared/tenant-modules";
 import { resolveApiUrl } from "@/lib/trpc-url";
-import { renderClientPreviewMessage } from "./CampaignsPage";
+import {
+  clearSelectedPhones,
+  renderClientPreviewMessage,
+  selectAllVisiblePhones,
+  toggleSelectedPhone,
+} from "./CampaignsPage";
 
 describe("CRM Campanhas V1 — visibilidade em CRM, permissões MegaAdmin e prévia WhatsApp", () => {
   it("expõe crm.campanhas no catálogo do MegaAdmin e habilita por empresa e por usuário via interseção", () => {
@@ -67,6 +72,21 @@ describe("CRM Campanhas V1 — visibilidade em CRM, permissões MegaAdmin e pré
       }
     );
     expect(msg).toBe("Olá João, vimos Combo Burger em 15/11/2026!");
+  });
+
+  it("gerencia seleção individual de contatos (marcar/desmarcar, selecionar todos visíveis e limpar seleção)", () => {
+    let selected: string[] = [];
+    selected = toggleSelectedPhone(selected, "5541991110001");
+    expect(selected).toEqual(["5541991110001"]);
+
+    selected = selectAllVisiblePhones(selected, ["5541991110001", "5541991110002", "5541991110003"]);
+    expect(selected).toEqual(["5541991110001", "5541991110002", "5541991110003"]);
+
+    selected = toggleSelectedPhone(selected, "5541991110002");
+    expect(selected).toEqual(["5541991110001", "5541991110003"]);
+
+    selected = clearSelectedPhones();
+    expect(selected).toEqual([]);
   });
 });
 
