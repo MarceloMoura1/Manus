@@ -269,6 +269,25 @@ async function dispatchBotConversationMessageInternal(input: BotDispatchInput): 
         return;
       }
 
+      if (handoffIntent && !allowAi && cleanedItems.length === 0) {
+        console.warn(`[BotWebhook] Diretiva [[HANDOFF_AI:${handoffIntent}]] ignorada em modo 100% Typebot sem texto alternativo — transferindo para atendente para evitar loop.`);
+        await deliverBotMessage({
+          tenantId,
+          conversationId,
+          phone,
+          text: "Vou transferir você para um de nossos atendentes dar continuidade ao seu pedido. Aguarde só um instante por favor!",
+        });
+        await transferConversationToHuman({
+          tenantId,
+          conversationId,
+          phone,
+          reason: `Handoff de IA (${handoffIntent}) acionado em modo 100% Typebot`,
+        });
+        clearConversationCognitiveMode(tenantId, conversationId);
+        clearTypebotSession(tenantId, conversationId);
+        return;
+      }
+
       const { transferred } = await deliverTurnItems(input, cleanedItems);
       const explicitHumanRequest = /falar com atendente|quero atendente|atendimento humano|falar com humano/i.test(text);
 

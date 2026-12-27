@@ -313,11 +313,15 @@ function richTextToPlain(nodes: any[]): string {
 
 /** Converte markdown simples do Typebot para a formatação do WhatsApp. */
 function markdownToWhatsApp(md: string): string {
-  return md
+  const cleaned = md
     .replace(/\*\*(.+?)\*\*/g, "*$1*")
     .replace(/__(.+?)__/g, "_$1_")
     .replace(/\\([*_~`])/g, "$1")
     .trim();
+  if (/^Invalid message\.?\s*Please,?\s*try again\.?$/i.test(cleaned)) {
+    return "Não entendi essa opção. Por favor, responda com o número ou o nome de uma das opções abaixo:";
+  }
+  return cleaned;
 }
 
 export function typebotMessageToText(message: any): string {
@@ -358,12 +362,13 @@ function normalizeComparisonText(s: string): string {
     .trim();
 }
 
-/** Para inputs de escolha, permite que o cliente responda com o número ou texto da opção. */
+/** Para inputs de escolha, permite que o cliente responda com o número (ex: "1", "1.", "1 - ...") ou texto da opção. */
 export function mapChoiceAnswer(input: any, text: string): string {
   if (!input || (input.type !== "choice input" && input.type !== "picture choice input")) return text;
   const items: any[] = Array.isArray(input.items) ? input.items : [];
   const trimmed = text.trim();
-  const n = Number(trimmed);
+  const leadingNum = trimmed.match(/^(\d+)(?:[\s.):-]+.*)?$/);
+  const n = leadingNum ? Number(leadingNum[1]) : Number.NaN;
   if (Number.isInteger(n) && n >= 1 && n <= items.length) {
     return String(items[n - 1]?.content ?? items[n - 1]?.title ?? text);
   }
