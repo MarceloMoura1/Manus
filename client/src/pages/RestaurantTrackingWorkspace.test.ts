@@ -179,8 +179,13 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(homeSourceForTicket).toContain('data-testid="ticket-customer-view-profile"');
     expect(homeSourceForTicket).toContain("Ver perfil");
     expect(homeSourceForTicket).toContain('data-testid="ticket-status-confirm-modal"');
-    expect(homeSourceForTicket).toContain("observations={selectedChamado.observations || \"\"}");
+    expect(homeSourceForTicket).toContain('observations={selectedChamado.observations || ""}');
     expect(homeSourceForTicket).toContain("{!isRestaurantNiche && (");
+    expect(homeSourceForTicket).toContain("requestRestaurantStageChange(value)");
+    expect(homeSourceForTicket).toContain('data-testid="ticket-collaborators-modal"');
+    expect(homeSourceForTicket).toContain('data-testid="ticket-forward-modal"');
+    expect(homeSourceForTicket).toContain("updateDeliveryOrderDetailsMutation.mutateAsync");
+    expect(homeSourceForTicket).toContain("dark:file:bg-emerald-950/60 dark:file:text-emerald-300");
 
     const pickerSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/DeliveryMenuItemsPicker.tsx"),

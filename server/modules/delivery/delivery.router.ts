@@ -26,6 +26,7 @@ import {
   quickCreateTenantMotoboy,
   startDeliveryRoute,
   toggleUserMotoboyTag,
+  updateDeliveryOrderDetails,
   updateDeliveryStage,
   updateMotoboyLocation,
 } from "./delivery.service";
@@ -183,6 +184,28 @@ export const deliveryRouter = router({
         actorUserName: actor?.userName || ctx.userEmail || "Operador",
       });
       return { order };
+    }),
+
+  updateOrderDetails: megadeskProcedure
+    .input(
+      z.object({
+        ticketId: z.string().min(1),
+        customerName: z.string().max(180).optional(),
+        customerPhone: z.string().max(40).optional(),
+        items: z.array(deliveryItemSchema).optional(),
+        deliveryFee: z.number().min(0).optional(),
+        paymentMethod: z.string().max(80).optional(),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const actor = await getActiveClientUser(ctx.tenantId, ctx.operationalUserId ?? "");
+      const order = await updateDeliveryOrderDetails({
+        ...input,
+        clientId: ctx.tenantId,
+        actorUserId: actor?.userId || ctx.operationalUserId,
+        actorUserName: actor?.userName || ctx.userEmail || "Operador",
+      });
+      return { ok: true, order };
     }),
 
   assignMotoboy: megadeskProcedure

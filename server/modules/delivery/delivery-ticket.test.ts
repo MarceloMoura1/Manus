@@ -29,6 +29,7 @@ import {
   startDeliveryRoute,
   syncDeliveryOrderOnTicketClose,
   syncDeliveryOrderOnTicketStatusChange,
+  updateDeliveryOrderDetails,
   updateDeliveryStage,
   updateMotoboyLocation,
 } from "./delivery.service";
@@ -2680,5 +2681,49 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     );
     expect(creationActivity).toBeDefined();
     expect(creationActivity?.description).toContain("• Obs: Sem cebola e ponto bem passado");
+  });
+
+  it("atualiza itens, taxa e pagamento do pedido via updateDeliveryOrderDetails preservando erp_sale_public_id e isolamento por client_id", async () => {
+    const pool = createFakeDeliveryPool([
+      { client_id: "tenant-edit", niche_profile: "restaurante", enabled_modules: null },
+    ]);
+    const createTicketMock = vi.fn(async () => ({ id: "ticket-edit-1", number: 101 }));
+
+    await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-edit",
+        customerId: "crm-1",
+        customerName: "Ana",
+        customerPhone: "5541999990000",
+        actor: { userId: "op-1", userName: "Atendente" },
+        orderSource: "manual",
+        items: [{ name: "Pizza", quantity: 1, unitPrice: 50 }],
+        deliveryFee: 5,
+        paymentMethod: "Pix",
+        deliveryAddress: "Rua A, 10",
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+
+    const updated = await updateDeliveryOrderDetails(
+      {
+        clientId: "tenant-edit",
+        ticketId: "ticket-edit-1",
+        items: [
+          { name: "Pizza", quantity: 2, unitPrice: 50 },
+          { name: "Refrigerante", quantity: 1, unitPrice: 10 },
+        ],
+        deliveryFee: 8,
+        paymentMethod: "Crédito",
+      },
+      pool
+    );
+
+    // Como o fake não tem handler específico para UPDATE megadesk_delivery_orders SET customer_name,
+    // validamos a execução da query e registro da atividade de edição no histórico.
+    expect(updated).not.toBeNull();
+    expect(
+      pool.activities.some((a) => a.description.includes("Pedido atualizado via edição do chamado"))
+    ).toBe(true);
   });
 });

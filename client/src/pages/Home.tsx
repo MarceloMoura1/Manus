@@ -3937,10 +3937,14 @@ export function TicketsPage({
   const [showCloseModal, setShowCloseModal] = React.useState(false);
   const [closeResolution, setCloseResolution] = React.useState('');
   const [pendingStatusChange, setPendingStatusChange] = React.useState<{
-    nextStatus: 'open' | 'in_progress' | 'waiting' | 'closed';
+    nextStatus?: 'open' | 'in_progress' | 'waiting' | 'closed';
+    nextStageLabel?: string;
     fromLabel: string;
     toLabel: string;
   } | null>(null);
+  const [editDeliveryItems, setEditDeliveryItems] = React.useState<SelectedDeliveryItem[]>([]);
+  const [editDeliveryFee, setEditDeliveryFee] = React.useState<string>('0');
+  const [editDeliveryPayment, setEditDeliveryPayment] = React.useState<string>('Pix');
   const [showEditCard, setShowEditCard] = React.useState(false);
   const [editForm, setEditForm] = React.useState<{
     customerId: string;
@@ -4058,6 +4062,11 @@ export function TicketsPage({
   const utils = trpc.useUtils();
   const updateChamadoMutation = trpc.chamados.update.useMutation();
   const updateDeliveryStageMutation = trpc.delivery.updateStage.useMutation();
+  const updateDeliveryOrderDetailsMutation = trpc.delivery.updateOrderDetails.useMutation();
+  const selectedTicketDeliveryQuery = trpc.delivery.getByTicket.useQuery(
+    { ticketId: selectedChamado?.id || '' },
+    { enabled: isRestaurantNiche && !!selectedChamado?.id && showEditCard, refetchOnWindowFocus: false }
+  );
   const addActivityMutation = trpc.chamados.addActivity.useMutation();
   const editActivityMutation = trpc.chamados.editActivity.useMutation();
   const createChamadoMutation = trpc.chamados.create.useMutation();
@@ -4159,6 +4168,26 @@ export function TicketsPage({
       setShowEditCustomerDropdown(false);
     }
   }, [showEditCard, selectedChamado]);
+
+  React.useEffect(() => {
+    const order = selectedTicketDeliveryQuery.data?.order;
+    if (showEditCard && order) {
+      setEditDeliveryItems(
+        (order.items ?? []).map((it: any) => ({
+          productPublicId: String(it.productPublicId || it.name),
+          name: String(it.name),
+          quantity: Number(it.quantity || 1),
+          unitPrice: Number(it.unitPrice || 0),
+        }))
+      );
+      setEditDeliveryFee(String(order.deliveryFee ?? 0));
+      setEditDeliveryPayment(String(order.paymentMethod || 'Pix'));
+    } else if (showEditCard && !order) {
+      setEditDeliveryItems([]);
+      setEditDeliveryFee('0');
+      setEditDeliveryPayment('Pix');
+    }
+  }, [showEditCard, selectedTicketDeliveryQuery.data]);
 
   const showToast = (message: string, type: 'success' | 'error') => {
     setToastMessage({ message, type });
@@ -4333,6 +4362,13 @@ export function TicketsPage({
     const fromLabel = resolveTicketDisplayStatus(selectedChamado).label;
     const toLabel = getStatusLabel(newStatus);
     setPendingStatusChange({ nextStatus: newStatus, fromLabel, toLabel });
+  };
+
+  const requestRestaurantStageChange = (stageLabel: string) => {
+    if (!selectedChamado) return;
+    const fromLabel = resolveTicketDisplayStatus(selectedChamado).label;
+    if (fromLabel.toLowerCase() === stageLabel.trim().toLowerCase()) return;
+    setPendingStatusChange({ nextStageLabel: stageLabel, fromLabel, toLabel: stageLabel });
   };
 
   const handleOpenCustomerProfile = () => {
@@ -4669,23 +4705,47 @@ export function TicketsPage({
     }
 
     try {
+      const linkedOrder = selectedTicketDeliveryQuery.data?.order;
+      const effectiveTitle = isRestaurantNiche
+        ? (editDeliveryItems.length > 0
+            ? buildRestaurantOrderTitle(selectedEditCrmCustomer.name, editDeliveryItems)
+            : (editForm.title.trim() || selectedChamado.title || 'Itens a definir'))
+        : editForm.title;
+
       const result = await updateChamadoMutation.mutateAsync({
         chamadoId: selectedChamado.id,
         customerId: editForm.customerId,
-        title: editForm.title,
+        title: effectiveTitle,
         observations: editForm.observations,
         priority: editForm.priority,
       });
+
+      if (isRestaurantNiche && linkedOrder) {
+        await updateDeliveryOrderDetailsMutation.mutateAsync({
+          ticketId: selectedChamado.id,
+          customerName: selectedEditCrmCustomer.name,
+          customerPhone: selectedEditCrmCustomer.phone || undefined,
+          items: editDeliveryItems.length > 0 ? editDeliveryItems : undefined,
+          deliveryFee: Math.max(0, Number(editDeliveryFee || 0)),
+          paymentMethod: editDeliveryPayment,
+        });
+      }
 
       setSelectedChamado((current: any) => current?.id === selectedChamado.id
         ? { ...current, ...result.chamado }
         : current,
       );
       setShowEditCard(false);
-      showToast('Chamado atualizado com sucesso', 'success');
+      showToast(isRestaurantNiche ? 'Pedido atualizado com sucesso' : 'Chamado atualizado com sucesso', 'success');
       await Promise.all([
         utils.chamados.getDetail.invalidate({ chamadoId: selectedChamado.id }),
         utils.chamados.list.invalidate(),
+        ...(isRestaurantNiche
+          ? [
+              utils.delivery.getByTicket.invalidate({ ticketId: selectedChamado.id }),
+              utils.delivery.liveOverview.invalidate(),
+            ]
+          : []),
       ]);
     } catch (error) {
       console.error('Erro ao atualizar chamado:', error);
@@ -5952,18 +6012,41 @@ export function TicketsPage({
 
           {/* Barra de ações do detalhe: mantém os handlers existentes na ordem canônica */}
           <div data-testid="ticket-action-bar" className="mx-4 mt-3 flex min-h-[72px] items-stretch justify-start overflow-x-auto rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-sm dark:border-slate-800 dark:bg-slate-900/90 sm:mx-6 lg:mx-8 lg:justify-center">
-            <Select value={selectedChamado.status} onValueChange={(value) => requestStatusChange(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
-              <SelectTrigger data-testid="ticket-status-action" data-action="status" aria-label="Alterar status" className="group flex !h-[58px] min-w-[88px] flex-col justify-center gap-1 rounded-lg border-0 bg-transparent px-3 py-1.5 text-slate-600 shadow-none hover:bg-blue-50 hover:text-blue-700 focus:ring-2 focus:ring-blue-200 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300 dark:focus:ring-blue-900 [&>svg:last-child]:hidden">
-                <Clock className="h-5 w-5" />
-                <span className="text-[11px] font-medium">Status</span>
-              </SelectTrigger>
-              <SelectContent className="border-2 border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
-                <SelectItem value="open">Aberto</SelectItem>
-                <SelectItem value="in_progress">Em Progresso</SelectItem>
-                <SelectItem value="waiting">Aguardando</SelectItem>
-                <SelectItem value="closed">Encerrado</SelectItem>
-              </SelectContent>
-            </Select>
+            {isRestaurantNiche ? (
+              <Select
+                value={resolveTicketDisplayStatus(selectedChamado).label}
+                onValueChange={(value) => requestRestaurantStageChange(value)}
+              >
+                <SelectTrigger data-testid="ticket-status-action" data-action="status" aria-label="Alterar status" className="group flex !h-[58px] min-w-[88px] cursor-pointer flex-col justify-center gap-1 rounded-lg border-0 bg-transparent px-3 py-1.5 text-slate-600 shadow-none transition-all duration-150 hover:bg-blue-50 hover:text-blue-700 focus:ring-2 focus:ring-blue-200 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300 dark:focus:ring-blue-900 [&>svg:last-child]:hidden">
+                  <Clock className="h-5 w-5 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="text-[11px] font-medium">Status</span>
+                </SelectTrigger>
+                <SelectContent className="rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                  {restaurantStageList.map((stage) => (
+                    <SelectItem
+                      key={stage.name}
+                      value={stage.name}
+                      className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 hover:text-slate-950 focus:bg-slate-100 focus:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:bg-slate-800 dark:focus:text-white"
+                    >
+                      {stage.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <Select value={selectedChamado.status} onValueChange={(value) => requestStatusChange(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
+                <SelectTrigger data-testid="ticket-status-action" data-action="status" aria-label="Alterar status" className="group flex !h-[58px] min-w-[88px] cursor-pointer flex-col justify-center gap-1 rounded-lg border-0 bg-transparent px-3 py-1.5 text-slate-600 shadow-none transition-all duration-150 hover:bg-blue-50 hover:text-blue-700 focus:ring-2 focus:ring-blue-200 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300 dark:focus:ring-blue-900 [&>svg:last-child]:hidden">
+                  <Clock className="h-5 w-5 transition-transform duration-150 group-hover:scale-105" />
+                  <span className="text-[11px] font-medium">Status</span>
+                </SelectTrigger>
+                <SelectContent className="rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                  <SelectItem value="open" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 focus:bg-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800">Aberto</SelectItem>
+                  <SelectItem value="in_progress" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 focus:bg-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800">Em Progresso</SelectItem>
+                  <SelectItem value="waiting" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 focus:bg-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800">Aguardando</SelectItem>
+                  <SelectItem value="closed" className="cursor-pointer transition-colors duration-150 hover:bg-slate-100 focus:bg-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800">Encerrado</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
             <div role="separator" className="my-3 w-px shrink-0 bg-slate-200 dark:bg-slate-800"></div>
             <button type="button" data-testid="ticket-manage-collaborators" data-action="collaborators" className="group relative flex h-[58px] min-w-[104px] flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-slate-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300" onClick={handleToggleCollaboratorsCard}>
               {/* Gerenciar colaboradores - mantém */}
@@ -6125,29 +6208,38 @@ export function TicketsPage({
           </div>
 
           {showAttachmentsModal && selectedChamado && (
-            <div data-testid="ticket-attachments-backdrop" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[1px]">
-              <div role="dialog" aria-modal="true" aria-labelledby="ticket-attachments-title" className="w-full max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-                <div className="mb-4 flex items-center justify-between"><h3 id="ticket-attachments-title" className="text-lg font-bold text-slate-900">Anexar arquivo</h3><button type="button" aria-label="Fechar anexos" onClick={() => { setShowAttachmentsModal(false); setTicketAttachmentFile(null); ticketAttachmentAttemptIdRef.current = null; }} className="text-slate-400 transition-colors hover:text-slate-600"><X className="h-5 w-5" /></button></div>
+            <div data-testid="ticket-attachments-backdrop" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]">
+              <div role="dialog" aria-modal="true" aria-labelledby="ticket-attachments-title" className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+                <div className="mb-4 flex items-center justify-between">
+                  <h3 id="ticket-attachments-title" className="text-lg font-bold text-slate-900 dark:text-slate-100">Anexar arquivo</h3>
+                  <button type="button" aria-label="Fechar anexos" onClick={() => { setShowAttachmentsModal(false); setTicketAttachmentFile(null); ticketAttachmentAttemptIdRef.current = null; }} className="text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"><X className="h-5 w-5" /></button>
+                </div>
                 <div className="space-y-4">
-                  <div><label htmlFor="ticket-attachment-file" className="mb-2 block text-sm font-semibold text-slate-700">Selecionar arquivo</label><input id="ticket-attachment-file" data-testid="ticket-attachment-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx" onChange={event => { const file = event.target.files?.[0] ?? null; setTicketAttachmentFile(file); ticketAttachmentAttemptIdRef.current = file ? crypto.randomUUID() : null; }} className="block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-emerald-50 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-emerald-700" /></div>
-                  {ticketAttachmentFile ? <div data-testid="ticket-attachment-preview" className="flex items-center justify-between rounded-lg border border-emerald-100 bg-emerald-50 p-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-800">{ticketAttachmentFile.name}</p><p className="text-xs text-slate-500">{(ticketAttachmentFile.size / 1024).toFixed(1)} KB</p></div><button type="button" onClick={() => { setTicketAttachmentFile(null); ticketAttachmentAttemptIdRef.current = null; }} className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-700" aria-label="Remover arquivo"><X className="h-4 w-4" /></button></div> : null}
-                  <p className="text-xs text-slate-500">PDF, PNG, JPEG, WEBP, TXT, CSV, DOC, DOCX, XLS e XLSX até 12 MiB.</p>
-                  <div className="flex gap-3 border-t border-slate-200 pt-4"><Button type="button" onClick={handleTicketAttachmentUpload} disabled={!ticketAttachmentFile || uploadAttachmentMutation.isPending} className="flex-1 bg-emerald-600 font-semibold text-white hover:bg-emerald-700">{uploadAttachmentMutation.isPending ? 'Anexando...' : 'Anexar'}</Button><Button type="button" variant="outline" onClick={() => { setShowAttachmentsModal(false); setTicketAttachmentFile(null); ticketAttachmentAttemptIdRef.current = null; }} className="flex-1 border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50">Cancelar</Button></div>
+                  <div>
+                    <label htmlFor="ticket-attachment-file" className="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-300">Selecionar arquivo</label>
+                    <input id="ticket-attachment-file" data-testid="ticket-attachment-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.doc,.docx,.xls,.xlsx" onChange={event => { const file = event.target.files?.[0] ?? null; setTicketAttachmentFile(file); ticketAttachmentAttemptIdRef.current = file ? crypto.randomUUID() : null; }} className="block w-full cursor-pointer rounded-xl border border-slate-300 bg-white p-2 text-sm text-slate-700 file:mr-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-emerald-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:file:bg-emerald-950/60 dark:file:text-emerald-300" />
+                  </div>
+                  {ticketAttachmentFile ? <div data-testid="ticket-attachment-preview" className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-800/70 dark:bg-emerald-950/30"><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{ticketAttachmentFile.name}</p><p className="text-xs text-slate-500 dark:text-slate-400">{(ticketAttachmentFile.size / 1024).toFixed(1)} KB</p></div><button type="button" onClick={() => { setTicketAttachmentFile(null); ticketAttachmentAttemptIdRef.current = null; }} className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200" aria-label="Remover arquivo"><X className="h-4 w-4" /></button></div> : null}
+                  <p className="text-xs text-slate-500 dark:text-slate-400">PDF, PNG, JPEG, WEBP, TXT, CSV, DOC, DOCX, XLS e XLSX até 12 MiB.</p>
+                  <div className="flex gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+                    <Button type="button" onClick={handleTicketAttachmentUpload} disabled={!ticketAttachmentFile || uploadAttachmentMutation.isPending} className="flex-1 bg-emerald-600 font-semibold text-white hover:bg-emerald-700 cursor-pointer">{uploadAttachmentMutation.isPending ? 'Anexando...' : 'Anexar'}</Button>
+                    <Button type="button" variant="outline" onClick={() => { setShowAttachmentsModal(false); setTicketAttachmentFile(null); ticketAttachmentAttemptIdRef.current = null; }} className="flex-1 border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer">Cancelar</Button>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
           {showRegisterActivityModal && selectedChamado && (
-            <div data-testid="register-activity-backdrop" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[1px]">
-              <div data-testid="register-activity-modal" role="dialog" aria-modal="true" aria-labelledby="register-activity-title" className="w-full max-w-2xl max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div data-testid="register-activity-backdrop" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]">
+              <div data-testid="register-activity-modal" role="dialog" aria-modal="true" aria-labelledby="register-activity-title" className="w-full max-w-2xl max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 id="register-activity-title" className="text-lg font-bold text-slate-900">Registrar Atividade</h3>
+                  <h3 id="register-activity-title" className="text-lg font-bold text-slate-900 dark:text-slate-100">Registrar Atividade</h3>
                   <button
                     type="button"
                     aria-label="Fechar registro de atividade"
                     onClick={() => setShowRegisterActivityModal(false)}
-                    className="text-slate-400 hover:text-slate-600 transition-colors"
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -6156,24 +6248,24 @@ export function TicketsPage({
                 <div className="space-y-4">
                   {/* Descricao */}
                   <div>
-                    <label htmlFor="register-activity-description" className="text-sm font-semibold text-slate-700 block mb-2">Descrição</label>
+                    <label htmlFor="register-activity-description" className="text-sm font-semibold text-slate-700 dark:text-slate-300 block mb-2">Descrição</label>
                     <textarea
                       id="register-activity-description"
                       data-testid="register-activity-description"
                       placeholder="Descreva a atividade realizada..."
                       value={activityDescription}
                       onChange={(e) => setActivityDescription(e.target.value)}
-                      className="h-32 w-full resize-none rounded-lg border border-slate-300 bg-white p-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                      className="h-32 w-full resize-none rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:ring-blue-900/40"
                     />
                   </div>
 
                   {/* Botoes */}
-                  <div className="flex gap-3 border-t border-slate-200 pt-4">
+                  <div className="flex gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
                     <Button
                       type="button"
                       onClick={handleRegisterActivity}
                       disabled={registerActivityMutation.isPending}
-                      className="flex-1 bg-blue-600 font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
+                      className="flex-1 bg-blue-600 font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 cursor-pointer"
                     >
                       {registerActivityMutation.isPending ? 'Registrando...' : 'Registrar'}
                     </Button>
@@ -6181,7 +6273,7 @@ export function TicketsPage({
                       type="button"
                       onClick={() => setShowRegisterActivityModal(false)}
                       variant="outline"
-                      className="flex-1 border-slate-300 bg-white font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                      className="flex-1 border-slate-300 bg-white font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                     >
                       Cancelar
                     </Button>
@@ -6227,9 +6319,14 @@ export function TicketsPage({
                     type="button"
                     data-testid="ticket-status-confirm-ok"
                     onClick={() => {
-                      const next = pendingStatusChange.nextStatus;
+                      const nextStatus = pendingStatusChange.nextStatus;
+                      const nextStage = pendingStatusChange.nextStageLabel;
                       setPendingStatusChange(null);
-                      void handleUpdateStatus(next);
+                      if (nextStage) {
+                        void handleUpdateRestaurantStage(nextStage);
+                      } else if (nextStatus) {
+                        void handleUpdateStatus(nextStatus);
+                      }
                     }}
                     className="bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
                   >
@@ -6302,122 +6399,145 @@ export function TicketsPage({
 
           {/* Card Suspenso de Encaminhamento */}
           {showForwardCard && selectedChamado && (
-            <div className="absolute top-[280px] left-1/2 transform -translate-x-1/2 z-50 bg-white rounded-lg shadow-2xl border border-slate-200 p-6 w-96">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-slate-900">Encaminhar Chamado</h3>
-                <button
-                  onClick={() => setShowForwardCard(false)}
-                  className="text-slate-400 hover:text-slate-600 transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                {/* Select de Atendentes */}
-                <div>
-                  <label className="text-sm font-semibold text-slate-700 block mb-2">Atendente</label>
-                  <Select value={forwardAttendant} onValueChange={setForwardAttendant}>
-                    <SelectTrigger className="bg-slate-50 border-2 border-slate-200 focus:border-blue-500 transition-colors">
-                      <SelectValue placeholder="Selecione um atendente" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-white border-2 border-slate-200">
-                      {clientUsers.map(user => (
-                        <SelectItem key={user.userId} value={user.userId}>
-                          {user.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {/* Campo de Observações */}
-                <div>
-                  <label className="text-sm font-semibold text-slate-700 block mb-2">Observações</label>
-                  <textarea
-                    placeholder="obs:"
-                    value={forwardObservations}
-                    onChange={e => setForwardObservations(e.target.value)}
-                    className="w-full px-3 py-2 border-2 border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 transition-colors resize-none"
-                    rows={3}
-                  />
-                </div>
-
-                {/* Botões */}
-                <div className="flex gap-3 pt-4 border-t border-slate-200">
-                  <Button
-                    onClick={handleForwardChamado}
-                    disabled={!forwardAttendant}
-                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-                  >
-                    ✅ Encaminhar
-                  </Button>
-                  <Button
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]">
+              <div data-testid="ticket-forward-modal" role="dialog" aria-modal="true" className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Encaminhar Chamado</h3>
+                  <button
+                    type="button"
+                    aria-label="Fechar encaminhamento"
                     onClick={() => setShowForwardCard(false)}
-                    variant="outline"
-                    className="flex-1 border-2 border-slate-300 text-slate-700 hover:bg-slate-100 font-semibold"
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
                   >
-                    ✕ Cancelar
-                  </Button>
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  {/* Select de Atendentes */}
+                  <div>
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 block mb-2">Atendente</label>
+                    <Select value={forwardAttendant} onValueChange={setForwardAttendant}>
+                      <SelectTrigger className="h-10 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 cursor-pointer transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:bg-slate-800">
+                        <SelectValue placeholder="Selecione um atendente" />
+                      </SelectTrigger>
+                      <SelectContent className="rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                        {clientUsers.map(user => (
+                          <SelectItem key={user.userId} value={user.userId} className="cursor-pointer transition-colors hover:bg-slate-100 focus:bg-slate-100 dark:hover:bg-slate-800 dark:focus:bg-slate-800">
+                            {user.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Campo de Observações */}
+                  <div>
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 block mb-2">Observações</label>
+                    <textarea
+                      placeholder="Observação do encaminhamento (opcional)..."
+                      value={forwardObservations}
+                      onChange={e => setForwardObservations(e.target.value)}
+                      className="w-full px-3 py-2.5 border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 rounded-xl focus:outline-none focus:border-blue-500 transition-colors resize-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                      rows={3}
+                    />
+                  </div>
+
+                  {/* Botões */}
+                  <div className="flex gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                    <Button
+                      type="button"
+                      onClick={handleForwardChamado}
+                      disabled={!forwardAttendant}
+                      className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                    >
+                      Encaminhar
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => setShowForwardCard(false)}
+                      variant="outline"
+                      className="flex-1 border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
           {showManageCollaboratorsCard && selectedChamado && (
-            <div className="absolute top-[280px] left-1/2 transform -translate-x-1/2 z-50 bg-white rounded-lg shadow-2xl border border-slate-200 p-6 w-96 max-h-[500px] overflow-y-auto">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-slate-900">Gerenciar Colaboradores</h3>
-                <button
-                  onClick={() => setShowManageCollaboratorsCard(false)}
-                  className="text-slate-400 hover:text-slate-600 transition-colors"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                {/* Lista de Colaboradores com Checkboxes */}
-                <div className="space-y-2">
-                  <label className="text-sm font-semibold text-slate-700 block mb-3">Selecione os colaboradores:</label>
-                  {clientUsers.length === 0 ? (
-                    <p className="text-sm text-slate-500">Nenhum usuário disponível</p>
-                  ) : (
-                    clientUsers.map(user => (
-                      <div key={user.userId} className="flex items-center gap-3 p-3 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors">
-                        <input
-                          type="checkbox"
-                          id={`collab-${user.userId}`}
-                          checked={selectedCollaborators.some(c => c.userId === user.userId)}
-                          onChange={() => toggleCollaborator(user.userId, user.name)}
-                          className="w-5 h-5 text-blue-600 rounded cursor-pointer"
-                        />
-                        <label htmlFor={`collab-${user.userId}`} className="flex-1 cursor-pointer text-slate-700 font-medium">
-                          {user.name}
-                        </label>
-                      </div>
-                    ))
-                  )}
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]">
+              <div data-testid="ticket-collaborators-modal" role="dialog" aria-modal="true" className="w-full max-w-md max-h-[80vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">Gerenciar Colaboradores</h3>
+                  <button
+                    type="button"
+                    aria-label="Fechar colaboradores"
+                    onClick={() => setShowManageCollaboratorsCard(false)}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
 
-                {/* Botões */}
-                <div className="flex gap-3 pt-4 border-t border-slate-200">
-                  <Button
-                    onClick={handleUpdateCollaborators}
-                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
-                  >
-                    ✅ Salvar
-                  </Button>
-                  <Button
-                    onClick={() => {
-                      setShowManageCollaboratorsCard(false);
-                      setIsEditingCollaborators(false);
-                    }}
-                    variant="outline"
-                    className="flex-1 border-2 border-slate-300 text-slate-700 hover:bg-slate-100 font-semibold"
-                  >
-                    ✗ Cancelar
-                  </Button>
+                <div className="space-y-4">
+                  {/* Lista de Colaboradores com Checkboxes */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-2">Selecione os colaboradores</label>
+                    {clientUsers.length === 0 ? (
+                      <p className="text-sm text-slate-500 dark:text-slate-400">Nenhum usuário disponível</p>
+                    ) : (
+                      clientUsers.map(user => {
+                        const isChecked = selectedCollaborators.some(c => c.userId === user.userId);
+                        return (
+                          <label
+                            key={user.userId}
+                            htmlFor={`collab-${user.userId}`}
+                            className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                              isChecked
+                                ? 'border-blue-400 bg-blue-50/70 dark:border-blue-700 dark:bg-blue-950/40'
+                                : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800/70'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              id={`collab-${user.userId}`}
+                              checked={isChecked}
+                              onChange={() => toggleCollaborator(user.userId, user.name)}
+                              className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
+                            />
+                            <span className="flex-1 text-sm font-medium text-slate-800 dark:text-slate-100">
+                              {user.name}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Botões */}
+                  <div className="flex gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                    <Button
+                      type="button"
+                      onClick={handleUpdateCollaborators}
+                      className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                    >
+                      Salvar
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setShowManageCollaboratorsCard(false);
+                        setIsEditingCollaborators(false);
+                      }}
+                      variant="outline"
+                      className="flex-1 border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -6425,15 +6545,17 @@ export function TicketsPage({
 
           {/* Card Suspenso de Editar Chamado */}
           {showEditCard && selectedChamado && (
-            <div data-testid="ticket-edit-backdrop" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[1px]">
-              <div data-testid="ticket-edit-modal" role="dialog" aria-modal="true" aria-labelledby="ticket-edit-title" className="w-full max-w-[600px] max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl sm:p-8">
+            <div data-testid="ticket-edit-backdrop" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]">
+              <div data-testid="ticket-edit-modal" role="dialog" aria-modal="true" aria-labelledby="ticket-edit-title" className={`w-full ${isRestaurantNiche ? 'max-w-2xl' : 'max-w-[600px]'} max-h-[calc(100vh-2rem)] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:p-8`}>
                 <div className="flex items-center justify-between mb-4">
-                  <h3 id="ticket-edit-title" className="text-lg font-bold text-slate-900">Editar Chamado</h3>
+                  <h3 id="ticket-edit-title" className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    {isRestaurantNiche ? 'Editar Pedido' : 'Editar Chamado'}
+                  </h3>
                   <button
                     type="button"
                     aria-label="Fechar edição do chamado"
                     onClick={() => setShowEditCard(false)}
-                    className="text-slate-400 hover:text-slate-600 transition-colors"
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -6442,7 +6564,7 @@ export function TicketsPage({
                 <div className="space-y-4">
                   {/* Cliente */}
                   <div className="relative">
-                    <label htmlFor="edit-ticket-customer" className="block text-sm font-medium text-slate-700 mb-2">Cliente</label>
+                    <label htmlFor="edit-ticket-customer" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Cliente</label>
                     <div className="relative">
                       <Input
                         id="edit-ticket-customer"
@@ -6456,17 +6578,17 @@ export function TicketsPage({
                         onBlur={() => window.setTimeout(() => setShowEditCustomerDropdown(false), 200)}
                         placeholder="Buscar cliente por nome, CPF/CNPJ, telefone..."
                         autoComplete="off"
-                        className={`w-full bg-white pr-8 text-slate-900 ${editCustomerError ? 'border-red-500' : selectedEditCrmCustomer ? 'border-green-500' : 'border-slate-300 focus:border-blue-500'}`}
+                        className={`w-full bg-white dark:bg-slate-950 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 ${editCustomerError ? 'border-red-500' : selectedEditCrmCustomer ? 'border-emerald-500' : 'border-slate-300 dark:border-slate-700 focus:border-blue-500'}`}
                       />
                       {(editCustomerSearchQuery.isLoading || editCustomerSearchQuery.isFetching || editCustomerSearch.trim() !== debouncedEditCustomerSearch) && editCustomerSearch.trim().length >= 2 && !selectedEditCrmCustomer && (
                         <div className="absolute right-3 top-1/2 -translate-y-1/2">
                           <div className="h-4 w-4 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
                         </div>
                       )}
-                      {selectedEditCrmCustomer && <div className="absolute right-3 top-1/2 -translate-y-1/2 text-green-600">✓</div>}
+                      {selectedEditCrmCustomer && <div className="absolute right-3 top-1/2 -translate-y-1/2 text-emerald-500 font-bold">✓</div>}
                     </div>
                     {showEditCustomerDropdown && (editCustomerSearchQuery.data?.customers.length ?? 0) > 0 && (
-                      <div id="edit-ticket-customer-options" role="listbox" className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-300 bg-white shadow-lg">
+                      <div id="edit-ticket-customer-options" role="listbox" className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
                         {editCustomerSearchQuery.data?.customers.map((customer: any) => (
                           <button
                             key={customer.id}
@@ -6474,86 +6596,112 @@ export function TicketsPage({
                             role="option"
                             aria-selected={selectedEditCrmCustomer?.id === customer.id}
                             onMouseDown={() => handleSelectEditCustomer(customer)}
-                            className="w-full border-b border-slate-200 px-4 py-3 text-left text-slate-900 transition-colors last:border-0 hover:bg-blue-50"
+                            className="w-full border-b border-slate-100 px-4 py-3 text-left text-slate-900 transition-colors last:border-0 hover:bg-blue-50 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
                           >
                             <div className="text-sm font-semibold">{customer.name}</div>
                             {(customer.document || customer.phone) && (
-                              <div className="text-xs text-slate-600">{[customer.document, customer.phone].filter(Boolean).join(' · ')}</div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400">{[customer.document, customer.phone].filter(Boolean).join(' · ')}</div>
                             )}
                           </button>
                         ))}
                       </div>
                     )}
                     {showEditCustomerDropdown && editCustomerSearchQuery.data?.customers.length === 0 && !editCustomerSearchQuery.isFetching && editCustomerSearch.trim() === debouncedEditCustomerSearch && (
-                      <div className="absolute z-50 mt-1 w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm text-slate-600 shadow-lg">
+                      <div className="absolute z-50 mt-1 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
                         Nenhum cliente encontrado em ERP &gt; Clientes.
                       </div>
                     )}
                     {editCustomerSearchQuery.isError && showEditCustomerDropdown && (
-                      <p className="mt-1 text-xs font-medium text-red-600">Não foi possível buscar os clientes. Tente novamente.</p>
+                      <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">Não foi possível buscar os clientes. Tente novamente.</p>
                     )}
-                    {editCustomerError && <p className="mt-1 text-xs font-medium text-red-600">{editCustomerError}</p>}
+                    {editCustomerError && <p className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">{editCustomerError}</p>}
                   </div>
 
-                  {/* Título */}
-                  <div>
-                    <label htmlFor="edit-ticket-title" className="block text-sm font-medium text-slate-700 mb-2">Título</label>
-                    <Input
-                      id="edit-ticket-title"
-                      type="text"
-                      value={editForm.title}
-                      onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
-                      placeholder="Título do chamado"
-                      className="w-full"
-                    />
-                  </div>
+                  {isRestaurantNiche && selectedTicketDeliveryQuery.data?.order ? (
+                    <>
+                      <DeliveryMenuItemsPicker
+                        compact
+                        items={editDeliveryItems}
+                        onChange={setEditDeliveryItems}
+                        deliveryFee={editDeliveryFee}
+                        onDeliveryFeeChange={setEditDeliveryFee}
+                      />
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Forma de pagamento</label>
+                        <Select value={editDeliveryPayment} onValueChange={setEditDeliveryPayment}>
+                          <SelectTrigger className="h-9 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 cursor-pointer dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                            {RESTAURANT_PAYMENT_OPTIONS.map((opt) => (
+                              <SelectItem key={opt} value={opt} className="cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
+                                {opt}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </>
+                  ) : !isRestaurantNiche ? (
+                    <div>
+                      <label htmlFor="edit-ticket-title" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Título</label>
+                      <Input
+                        id="edit-ticket-title"
+                        type="text"
+                        value={editForm.title}
+                        onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                        placeholder="Título do chamado"
+                        className="w-full bg-white text-slate-900 border-slate-300 dark:bg-slate-950 dark:text-slate-100 dark:border-slate-700"
+                      />
+                    </div>
+                  ) : null}
 
                   {/* Observações */}
                   <div>
-                    <label htmlFor="edit-ticket-observations" className="block text-sm font-medium text-slate-700 mb-2">Observações</label>
+                    <label htmlFor="edit-ticket-observations" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Observações</label>
                     <textarea
                       id="edit-ticket-observations"
                       value={editForm.observations}
                       onChange={(e) => setEditForm({ ...editForm, observations: e.target.value })}
-                      placeholder="Observações iniciais"
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      placeholder="Observações do pedido / chamado"
+                      className="w-full px-3 py-2.5 border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                       rows={3}
                     />
                   </div>
 
                   {/* Prioridade */}
                   <div>
-                    <label className="block text-sm font-medium text-slate-700 mb-2">Prioridade</label>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Prioridade</label>
                     <Select value={editForm.priority} onValueChange={(value) => setEditForm({ ...editForm, priority: value as 'media' | 'baixa' | 'alta' | 'critica' })}>
-                      <SelectTrigger className="bg-slate-50 dark:bg-slate-700 border-2 border-slate-200 dark:border-slate-600 focus:border-blue-500 transition-colors">
+                      <SelectTrigger className="h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100 cursor-pointer">
                         <SelectValue placeholder="Selecione a prioridade" />
                       </SelectTrigger>
-                      <SelectContent className="bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-600">
-                        <SelectItem value="baixa">🟢 Baixa</SelectItem>
-                        <SelectItem value="media">🟡 Média</SelectItem>
-                        <SelectItem value="alta">🔴 Alta</SelectItem>
-                        <SelectItem value="critica">🔴 Crítica</SelectItem>
+                      <SelectContent className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 shadow-xl">
+                        <SelectItem value="baixa" className="cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">🟢 Baixa</SelectItem>
+                        <SelectItem value="media" className="cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">🟡 Média</SelectItem>
+                        <SelectItem value="alta" className="cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">🔴 Alta</SelectItem>
+                        <SelectItem value="critica" className="cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">🔴 Crítica</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
 
                   {/* Botões */}
-                  <div className="flex gap-3 pt-4 border-t border-slate-200">
+                  <div className="flex gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
                     <Button
                       type="button"
                       onClick={handleSaveEditedChamado}
-                      disabled={updateChamadoMutation.isPending}
-                      className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                      disabled={updateChamadoMutation.isPending || updateDeliveryOrderDetailsMutation.isPending}
+                      className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
                     >
-                      ✅ Salvar
+                      {(updateChamadoMutation.isPending || updateDeliveryOrderDetailsMutation.isPending) ? 'Salvando...' : 'Salvar'}
                     </Button>
                     <Button
                       type="button"
                       onClick={() => setShowEditCard(false)}
                       variant="outline"
-                      className="flex-1 border-2 border-slate-300 text-slate-700 hover:bg-slate-100 font-semibold"
+                      className="flex-1 border-slate-300 bg-white text-slate-700 hover:bg-slate-100 font-semibold dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                     >
-                      ✗ Cancelar
+                      Cancelar
                     </Button>
                   </div>
                 </div>

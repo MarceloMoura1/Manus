@@ -3740,3 +3740,110 @@ export async function syncDeliveryOrderOnTicketStatusChange(
 
   return { updated: false };
 }
+
+/**
+ * Atualiza itens, taxa de entrega, pagamento e snapshot do cliente em um pedido
+ * de delivery vinculado ao ticket (usado por Editar Chamado no nicho Restaurante),
+ * sem duplicar venda no ERP nem perder dados da entrega.
+ */
+export async function updateDeliveryOrderDetails(
+  input: {
+    clientId: string;
+    ticketId: string;
+    customerName?: string;
+    customerPhone?: string;
+    items?: Array<{
+      productPublicId?: string | null;
+      name: string;
+      quantity: number;
+      unitPrice: number;
+    }>;
+    deliveryFee?: number;
+    paymentMethod?: string;
+    actorUserId?: string | null;
+    actorUserName?: string | null;
+  },
+  pool: NicheQueryExecutor = getPool()
+): Promise<DeliveryOrderRecord | null> {
+  await assertTenantNiche(input.clientId, ["restaurante"], pool);
+  await ensureDeliveryOrdersTable(pool);
+
+  const existing = await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool);
+  if (!existing) return null;
+
+  const nextItems =
+    input.items !== undefined ? normalizeDeliveryItems(input.items) : existing.items;
+  const nextSummary =
+    input.items !== undefined
+      ? formatDeliveryItemsSummary(nextItems)
+      : existing.itemsSummary;
+  const nextFee =
+    input.deliveryFee !== undefined
+      ? Math.max(0, Number(input.deliveryFee || 0))
+      : existing.deliveryFee;
+  const itemsSubtotal =
+    nextItems.length > 0
+      ? nextItems.reduce((acc, it) => acc + it.subtotal, 0)
+      : Math.max(0, existing.orderTotal - existing.deliveryFee);
+  const nextTotal = Number((itemsSubtotal + nextFee).toFixed(2));
+  const nextPayment =
+    input.paymentMethod !== undefined && input.paymentMethod.trim()
+      ? input.paymentMethod.trim()
+      : existing.paymentMethod;
+  const nextCustomerName =
+    input.customerName !== undefined && input.customerName.trim()
+      ? input.customerName.trim()
+      : existing.customerName;
+  const nextCustomerPhone =
+    input.customerPhone !== undefined
+      ? input.customerPhone.trim()
+      : existing.customerPhone;
+
+  await pool.execute(
+    `UPDATE megadesk_delivery_orders
+     SET customer_name = ?,
+         customer_phone = ?,
+         items_json = ?,
+         items_summary = ?,
+         delivery_fee = ?,
+         order_total = ?,
+         payment_method = ?
+     WHERE client_id = ? AND ticket_id = ?`,
+    [
+      nextCustomerName,
+      nextCustomerPhone,
+      nextItems.length > 0 ? JSON.stringify(nextItems) : null,
+      nextSummary,
+      nextFee,
+      nextTotal,
+      nextPayment,
+      input.clientId,
+      input.ticketId,
+    ]
+  );
+
+  await recordDeliveryTicketActivity(pool, {
+    clientId: input.clientId,
+    ticketId: input.ticketId,
+    actorUserId: input.actorUserId || "system",
+    actorUserName: input.actorUserName || "Operador",
+    actionType: "ticket_edited",
+    description: `Pedido atualizado via edição do chamado${nextSummary ? ` • Itens: ${nextSummary}` : ""} • Total: R$ ${nextTotal.toFixed(2).replace(".", ",")}.`,
+    metadata: {
+      eventType: "delivery_order_edited",
+      orderTotal: nextTotal,
+      deliveryFee: nextFee,
+      paymentMethod: nextPayment,
+    },
+  });
+
+  const updated = await getDeliveryOrderByTicket(input.clientId, input.ticketId, pool);
+  if (updated) {
+    emitDeliveryRealtime(input.clientId, "delivery:updated", {
+      action: "order_edited",
+      ticketId: input.ticketId,
+      orderId: updated.id,
+    });
+  }
+  return updated;
+}

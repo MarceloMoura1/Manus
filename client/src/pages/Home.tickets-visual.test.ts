@@ -32,6 +32,7 @@ vi.mock("@/lib/trpc", () => {
       useUtils: () => ({
         chamados: { list: { invalidate }, getStatusCounts: { invalidate }, getDetail: { invalidate }, searchCustomers: { invalidate } },
         crm: { list: { invalidate }, lifecycleCounts: { invalidate } },
+        delivery: { getByTicket: { invalidate }, liveOverview: { invalidate } },
       }),
       crm: {
         create: { useMutation: mutation },
@@ -52,6 +53,7 @@ vi.mock("@/lib/trpc", () => {
       },
       delivery: {
         updateStage: { useMutation: mutation },
+        updateOrderDetails: { useMutation: mutation },
         getByTicket: { useQuery: () => query({ order: null }) },
         menuCatalog: { useQuery: () => query({ items: [] }) },
       },
