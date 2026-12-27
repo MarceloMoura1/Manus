@@ -32,6 +32,11 @@ import { registerCrmWebhookIngressRoutes } from "../modules/crm/automations/webh
 import { registerBotRoutes } from "../modules/bot/bot.router";
 import { registerVoiceShortcutRoutes } from "../routes/voice-shortcut";
 import { registerAiTokenUsageRoutes } from "../routes/ai-token-usage";
+import { registerCampaignRoutes } from "../modules/crm/campaigns/http-router";
+import {
+  startCampaignQueueWorker,
+  stopCampaignQueueWorker,
+} from "../modules/crm/campaigns/campaign-queue-worker";
 import { createLegacyTypebotPathRedirect, createTypebotHostProxy } from "../modules/bot/typebot-proxy";
 import { createTypebotStorageProxy } from "../modules/bot/typebot-storage-proxy";
 export { typebotWorkspaceService } from "../modules/bot/typebot-workspace.service";
@@ -181,6 +186,7 @@ async function startServer() {
   registerBotRoutes(app);
   registerVoiceShortcutRoutes(app);
   registerAiTokenUsageRoutes(app);
+  registerCampaignRoutes(app);
 
   // ─── Webhooks ─────────────────────────────────────────────────────────────
   // Meta WhatsApp Business API
@@ -272,7 +278,8 @@ async function startServer() {
 
       try {
         stopRoutineScheduler();
-    stopProspectingQueueWorker();
+        stopProspectingQueueWorker();
+        stopCampaignQueueWorker();
         clearTenantConnections();
         await closePool();
         console.log("[Server] Pool de conexões MySQL encerrado com sucesso.");
@@ -292,6 +299,7 @@ async function startServer() {
     if (shouldStartTicketAttachmentReconciler()) startTicketAttachmentReconciler();
     startRoutineScheduler();
     startProspectingQueueWorker();
+    startCampaignQueueWorker();
     const displayHost = listenHost || "localhost";
     console.log(`\nMegaDesk rodando em http://${displayHost}:${port}`);
     console.log(`Admin:  http://${displayHost}:${port}/admin\n`);

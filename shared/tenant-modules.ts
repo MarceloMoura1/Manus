@@ -418,6 +418,7 @@ export function hasAnyErpEnabled(enabledModules: unknown): boolean {
 export const CRM_SECTION_MODULES = [
   { section: 'summary', key: 'crm.resumo' },
   { section: 'clients', key: 'crm.clientes' },
+  { section: 'campaigns', key: 'crm.clientes' },
   { section: 'proposals', key: 'crm.propostas' },
   { section: 'leads', key: 'crm.leads' },
   { section: 'prospecting', key: 'crm.leads' },

@@ -271,7 +271,7 @@ export function isRestaurantMotoboySession(session: MegaDeskSession | null | und
   );
 }
 
-export type RouteId = "home" | "active-attendance" | "conversations" | "tickets" | "tickets-restaurant" | "tracking" | "motoboy-deliveries" | "motoboy-earnings" | "erp-summary" | "erp-clients" | "erp-products" | "erp-services" | "erp-stock" | "erp-suppliers" | "erp-purchases" | "erp-sales" | "erp-finance" | "erp-fiscal" | "erp-reports" | "crm-summary" | "crm-pipeline" | "crm-leads" | "crm-prospecting" | "crm-clients" | "crm-activities" | "crm-proposals" | "crm-automations" | "crm-reports" | "settings" | "bot-config" | "ai-assistant" | "ai-token-usage" | "notifications" | "whatsapp-config" | "admin-settings";
+export type RouteId = "home" | "active-attendance" | "conversations" | "tickets" | "tickets-restaurant" | "tracking" | "motoboy-deliveries" | "motoboy-earnings" | "erp-summary" | "erp-clients" | "erp-products" | "erp-services" | "erp-stock" | "erp-suppliers" | "erp-purchases" | "erp-sales" | "erp-finance" | "erp-fiscal" | "erp-reports" | "crm-summary" | "crm-pipeline" | "crm-leads" | "crm-prospecting" | "crm-campaigns" | "crm-clients" | "crm-activities" | "crm-proposals" | "crm-automations" | "crm-reports" | "settings" | "bot-config" | "ai-assistant" | "ai-token-usage" | "notifications" | "whatsapp-config" | "admin-settings";
 
 export function getTicketsSidebarItems(enabledModules: unknown): Array<{ id: "tickets" | "tickets-restaurant"; label: "Tickets"; path: "/tickets" | "/tickets-restaurante"; ticketMode: TicketMode }> {
   const items: Array<{ id: "tickets" | "tickets-restaurant"; label: "Tickets"; path: "/tickets" | "/tickets-restaurante"; ticketMode: TicketMode }> = [];
@@ -7474,6 +7474,7 @@ export function AuthenticatedShell({
     if (window.location.pathname === "/crm/funil") return "crm-pipeline";
     if (window.location.pathname === "/crm/leads") return "crm-leads";
     if (window.location.pathname === "/crm/prospeccao") return "crm-prospecting";
+    if (window.location.pathname === "/crm/campanhas") return "crm-campaigns";
     if (window.location.pathname === "/crm/atividades") return "crm-activities";
     if (window.location.pathname === "/crm/propostas" || (window.location.pathname === "/crm" && new URLSearchParams(window.location.search).get("tab") === "proposals")) return "crm-proposals";
     if (window.location.pathname === "/crm/automacoes") return "crm-automations";
@@ -7545,6 +7546,8 @@ export function AuthenticatedShell({
                               ? "/crm/leads"
                             : targetRoute === "crm-prospecting"
                               ? "/crm/prospeccao"
+                              : targetRoute === "crm-campaigns"
+                                ? "/crm/campanhas"
                               : targetRoute === "crm-activities"
                                 ? "/crm/atividades"
                                 : targetRoute === "crm-proposals"
@@ -7628,7 +7631,7 @@ export function AuthenticatedShell({
       setActiveCrmClientId(path === "/erp/clientes" || path === "/crm/clientes" ? new URLSearchParams(window.location.search).get("crmClientId") : null);
       const salesRoute = readSalesRoute(path);
       setActiveSalePublicId(salesRoute.matches ? salesRoute.salePublicId : null);
-      setActive(path === "/tickets-restaurante" ? "tickets-restaurant" : path === "/tickets" ? "tickets" : path === "/erp/clientes" ? "erp-clients" : path === "/erp/produtos" ? "erp-products" : path === "/erp/servicos" ? "erp-services" : path === "/erp/estoque" ? "erp-stock" : path === "/erp/fornecedores" ? "erp-suppliers" : path === "/erp/compras" ? "erp-purchases" : salesRoute.matches ? "erp-sales" : path === "/erp/financeiro" ? "erp-finance" : path === "/erp/fiscal" ? "erp-fiscal" : path === "/erp/relatorios" ? "erp-reports" : path === "/erp" ? "erp-summary" : path === "/crm/clientes" ? "crm-clients" : path === "/crm/funil" ? "crm-pipeline" : path === "/crm/leads" ? "crm-leads" : path === "/crm/prospeccao" ? "crm-prospecting" : path === "/crm/atividades" ? "crm-activities" : path === "/crm/propostas" ? "crm-proposals" : path === "/crm/automacoes" ? "crm-automations" : path === "/crm/relatorios" ? "crm-reports" : path === "/crm" ? "crm-summary" : event.state?.megadeskRoute === "conversations" ? "conversations" : "home");
+      setActive(path === "/tickets-restaurante" ? "tickets-restaurant" : path === "/tickets" ? "tickets" : path === "/erp/clientes" ? "erp-clients" : path === "/erp/produtos" ? "erp-products" : path === "/erp/servicos" ? "erp-services" : path === "/erp/estoque" ? "erp-stock" : path === "/erp/fornecedores" ? "erp-suppliers" : path === "/erp/compras" ? "erp-purchases" : salesRoute.matches ? "erp-sales" : path === "/erp/financeiro" ? "erp-finance" : path === "/erp/fiscal" ? "erp-fiscal" : path === "/erp/relatorios" ? "erp-reports" : path === "/erp" ? "erp-summary" : path === "/crm/clientes" ? "crm-clients" : path === "/crm/funil" ? "crm-pipeline" : path === "/crm/leads" ? "crm-leads" : path === "/crm/prospeccao" ? "crm-prospecting" : path === "/crm/campanhas" ? "crm-campaigns" : path === "/crm/atividades" ? "crm-activities" : path === "/crm/propostas" ? "crm-proposals" : path === "/crm/automacoes" ? "crm-automations" : path === "/crm/relatorios" ? "crm-reports" : path === "/crm" ? "crm-summary" : event.state?.megadeskRoute === "conversations" ? "conversations" : "home");
       window.setTimeout(() => mainContentRef.current?.focus(), 0);
     };
     window.addEventListener("popstate", restoreFromHistory);
@@ -7864,8 +7867,8 @@ export function AuthenticatedShell({
     enabledModules,
     onNavigate: navigateToErpSection,
   });
-  const crmSection = (active === "crm-pipeline" ? "pipeline" : active === "crm-leads" ? "leads" : active === "crm-prospecting" ? "prospecting" : active === "crm-clients" ? "clients" : active === "crm-activities" ? "activities" : active === "crm-proposals" ? "proposals" : active === "crm-automations" ? "automations" : active === "crm-reports" ? "reports" : "summary") as CrmSection;
-  const navigateToCrmSection = (section: CrmSection) => navigateToRoute(section === "pipeline" ? "crm-pipeline" : section === "leads" ? "crm-leads" : section === "prospecting" ? "crm-prospecting" : section === "clients" ? "crm-clients" : section === "activities" ? "crm-activities" : section === "proposals" ? "crm-proposals" : section === "automations" ? "crm-automations" : section === "reports" ? "crm-reports" : "crm-summary");
+  const crmSection = (active === "crm-pipeline" ? "pipeline" : active === "crm-leads" ? "leads" : active === "crm-prospecting" ? "prospecting" : active === "crm-campaigns" ? "campaigns" : active === "crm-clients" ? "clients" : active === "crm-activities" ? "activities" : active === "crm-proposals" ? "proposals" : active === "crm-automations" ? "automations" : active === "crm-reports" ? "reports" : "summary") as CrmSection;
+  const navigateToCrmSection = (section: CrmSection) => navigateToRoute(section === "pipeline" ? "crm-pipeline" : section === "leads" ? "crm-leads" : section === "prospecting" ? "crm-prospecting" : section === "campaigns" ? "crm-campaigns" : section === "clients" ? "crm-clients" : section === "activities" ? "crm-activities" : section === "proposals" ? "crm-proposals" : section === "automations" ? "crm-automations" : section === "reports" ? "crm-reports" : "crm-summary");
   const crmTopbarItems = getCrmTopbarItems({
     enabledModules,
     onNavigate: navigateToCrmSection,

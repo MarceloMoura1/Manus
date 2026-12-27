@@ -11,6 +11,7 @@ import { ReportsPage } from "./ReportsPage";
 import { LeadsPage } from "./LeadsPage";
 import { ProspectingPage } from "./ProspectingPage";
 import { PipelinePage } from "./PipelinePage";
+import { CampaignsPage } from "./CampaignsPage";
 import {
   LayoutDashboard,
   Users,
@@ -21,6 +22,7 @@ import {
   SlidersHorizontal,
   Calendar,
   BarChart3,
+  Megaphone,
 } from "lucide-react";
 
 export type CrmSection =
@@ -28,6 +30,7 @@ export type CrmSection =
   | "pipeline"
   | "leads"
   | "prospecting"
+  | "campaigns"
   | "clients"
   | "activities"
   | "proposals"
@@ -45,6 +48,7 @@ export function getCrmTopbarItems({
   const items: ModuleTopbarItem[] = [
     { id: "summary" as const, label: "Resumo", icon: LayoutDashboard, hidden: !isEnabled("crm.resumo"), onSelect: () => onNavigate("summary") },
     { id: "clients" as const, label: "Clientes", icon: Users, hidden: !isEnabled("crm.clientes"), onSelect: () => onNavigate("clients") },
+    { id: "campaigns" as const, label: "Campanhas", icon: Megaphone, hidden: !isEnabled("crm.clientes"), onSelect: () => onNavigate("campaigns") },
     { id: "proposals" as const, label: "Propostas", icon: FileText, hidden: !isEnabled("crm.propostas"), onSelect: () => onNavigate("proposals") },
     { id: "leads" as const, label: "Leads", icon: UserPlus, hidden: !isEnabled("crm.leads"), onSelect: () => onNavigate("leads") },
     { id: "prospecting" as const, label: "Prospecção B2B", icon: Search, hidden: !isEnabled("crm.leads"), onSelect: () => onNavigate("prospecting") },
@@ -143,6 +147,12 @@ export function CRMWorkspace({
     case "prospecting":
       content = isEnabled("crm.leads") ? (
         <ProspectingPage onNavigate={onNavigate} onClientNavigate={onClientNavigate} />
+      ) : denied;
+      break;
+
+    case "campaigns":
+      content = isEnabled("crm.clientes") ? (
+        <CampaignsPage whatsappConnected={whatsappConnected} />
       ) : denied;
       break;
 
