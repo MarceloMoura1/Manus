@@ -419,26 +419,6 @@ export function DeliveryTicketCard({
         </div>
       )}
 
-      {/* Observações do Pedido em evidência para a cozinha */}
-      {String(observations ?? "").trim().length > 0 && (
-        <div
-          data-testid="kitchen-observations-banner"
-          className="flex items-start gap-3 rounded-xl border border-amber-300 dark:border-amber-700/80 bg-amber-50/90 dark:bg-amber-950/40 px-4 py-3 text-amber-950 dark:text-amber-100 shadow-xs"
-        >
-          <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-400/40 dark:border-amber-700/60">
-            <ChefHat className="h-4 w-4" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-              Observações para a Cozinha
-            </p>
-            <p className="mt-0.5 text-sm font-semibold whitespace-pre-wrap break-words leading-snug">
-              {String(observations).trim()}
-            </p>
-          </div>
-        </div>
-      )}
-
       {/* Stepper Horizontal de Etapas */}
       <div
         data-testid="delivery-stage-stepper"
@@ -515,6 +495,15 @@ export function DeliveryTicketCard({
             ) : (
               <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
                 {order.itemsSummary || "Sem itens detalhados."}
+              </p>
+            )}
+            {String(observations ?? "").trim().length > 0 && (
+              <p
+                data-testid="delivery-order-observation"
+                className="pt-1.5 text-xs text-slate-600 dark:text-slate-300 whitespace-pre-wrap break-words"
+              >
+                <span className="font-semibold text-slate-800 dark:text-slate-200">Obs:</span>{" "}
+                {String(observations).trim()}
               </p>
             )}
           </div>

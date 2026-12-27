@@ -165,8 +165,10 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(cardSource).toContain("utils.chamados.list.invalidate()");
     expect(cardSource).toContain("utils.chamados.getDetail.invalidate({ chamadoId: ticketId })");
     expect(cardSource).toContain("utils.chamados.getStatusCounts.invalidate()");
-    expect(cardSource).toContain('data-testid="kitchen-observations-banner"');
-    expect(cardSource).toContain("Observações para a Cozinha");
+    expect(cardSource).not.toContain('data-testid="kitchen-observations-banner"');
+    expect(cardSource).not.toContain("Observações para a Cozinha");
+    expect(cardSource).toContain('data-testid="delivery-order-observation"');
+    expect(cardSource).toContain("Obs:");
     expect(cardSource).toContain('data-testid="delivery-stage-confirm-modal"');
     expect(cardSource).toContain("Tem certeza que deseja mudar o status de");
 
