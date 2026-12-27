@@ -5497,33 +5497,39 @@ export function TicketsPage({
                       <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                         Tipo de entrega
                       </label>
-                      <select
-                        data-testid="new-order-delivery-type"
+                      <Select
                         value={newDeliveryForm.addressType}
-                        onChange={(e) => {
-                          const nextType = e.target.value as 'pessoalmente' | 'casa' | 'apartamento' | 'comercial' | 'outro';
+                        onValueChange={(value) => {
+                          const nextType = value as 'pessoalmente' | 'casa' | 'apartamento' | 'comercial' | 'outro';
                           setNewDeliveryForm((d) => ({
                             ...d,
                             addressType: nextType,
                             ...(nextType === 'pessoalmente' ? { deliveryFee: '0' } : {}),
                           }));
                         }}
-                        className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                       >
-                        <option value="pessoalmente">Pessoalmente (Retirada / Balcão)</option>
-                        <option value="casa">Casa</option>
-                        <option value="apartamento">Apartamento</option>
-                        <option value="comercial">Comercial</option>
-                        <option value="outro">Outro</option>
-                      </select>
+                        <SelectTrigger
+                          data-testid="new-order-delivery-type"
+                          className="w-full h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl shadow-xl">
+                          <SelectItem value="pessoalmente">Pessoalmente (Retirada / Balcão)</SelectItem>
+                          <SelectItem value="casa">Casa</SelectItem>
+                          <SelectItem value="apartamento">Apartamento</SelectItem>
+                          <SelectItem value="comercial">Comercial</SelectItem>
+                          <SelectItem value="outro">Outro</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     {isPickupOrder ? (
                       <div
                         data-testid="new-order-pickup-notice"
-                        className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2.5 text-xs text-emerald-800 dark:text-emerald-200"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
                       >
-                        Retirada no balcão / pessoalmente: sem taxa de entrega (R$ 0,00) e sem necessidade de endereço.
+                        Retirada no balcão · sem taxa e sem endereço
                       </div>
                     ) : (
                       <>
@@ -5592,18 +5598,24 @@ export function TicketsPage({
                         <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1.5">
                           Forma de pagamento
                         </label>
-                        <select
-                          data-testid="new-order-payment-method"
+                        <Select
                           value={newDeliveryForm.paymentMethod}
-                          onChange={(e) => setNewDeliveryForm((d) => ({ ...d, paymentMethod: e.target.value }))}
-                          className="w-full h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                          onValueChange={(value) => setNewDeliveryForm((d) => ({ ...d, paymentMethod: value }))}
                         >
-                          {RESTAURANT_PAYMENT_OPTIONS.map((option) => (
-                            <option key={option} value={option}>
-                              {option}
-                            </option>
-                          ))}
-                        </select>
+                          <SelectTrigger
+                            data-testid="new-order-payment-method"
+                            className="w-full h-9 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl shadow-xl">
+                            {RESTAURANT_PAYMENT_OPTIONS.map((option) => (
+                              <SelectItem key={option} value={option}>
+                                {option}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                         {newDeliveryForm.paymentMethod === 'Outro' && (
                           <input
                             type="text"

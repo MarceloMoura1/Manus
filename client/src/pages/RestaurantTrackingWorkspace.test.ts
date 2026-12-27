@@ -174,7 +174,8 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(pickerSource).toContain("dark:border-slate-800");
     expect(pickerSource).toContain("dark:text-slate-100");
     expect(pickerSource).toContain('data-testid="delivery-pickup-fee-badge"');
-    expect(pickerSource).toContain("R$ 0,00 (Pessoalmente)");
+    expect(pickerSource).toContain("R$ 0,00");
+    expect(pickerSource).not.toContain("R$ 0,00 (Pessoalmente)");
 
     // Pagamento em lista pronta para restaurante + cadastro rápido + entrega Pessoalmente no modal Novo Pedido
     expect(RESTAURANT_PAYMENT_OPTIONS).toEqual([
@@ -198,8 +199,9 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(homeSource).toContain("trpc.crm.create.useMutation()");
     expect(homeSource).toContain("handleSelectCustomer(createdCustomer)");
     expect(homeSource).toContain('data-testid="new-order-delivery-type"');
-    expect(homeSource).toContain('<option value="pessoalmente">Pessoalmente (Retirada / Balcão)</option>');
+    expect(homeSource).toContain('<SelectItem value="pessoalmente">Pessoalmente (Retirada / Balcão)</SelectItem>');
     expect(homeSource).toContain('data-testid="new-order-pickup-notice"');
+    expect(homeSource).toContain("Retirada no balcão · sem taxa e sem endereço");
     expect(homeSource).toContain("pickupMode={isPickupOrder}");
     expect(homeSource).toContain("deliveryFee={isPickupOrder ? '0' : newDeliveryForm.deliveryFee}");
     expect(homeSource).toContain("...(nextType === 'pessoalmente' ? { deliveryFee: '0' } : {})");

@@ -338,9 +338,9 @@ export function DeliveryMenuItemsPicker({
           {pickupMode ? (
             <div
               data-testid="delivery-pickup-fee-badge"
-              className="flex h-8 items-center rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-white/80 dark:bg-slate-950/80 px-2.5 text-xs font-bold text-emerald-700 dark:text-emerald-300"
+              className="flex h-8 items-center whitespace-nowrap text-sm font-extrabold text-emerald-700 dark:text-emerald-300"
             >
-              R$ 0,00 (Pessoalmente)
+              R$ 0,00
             </div>
           ) : (
             <input
