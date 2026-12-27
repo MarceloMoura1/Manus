@@ -165,6 +165,20 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(cardSource).toContain("utils.chamados.list.invalidate()");
     expect(cardSource).toContain("utils.chamados.getDetail.invalidate({ chamadoId: ticketId })");
     expect(cardSource).toContain("utils.chamados.getStatusCounts.invalidate()");
+    expect(cardSource).toContain('data-testid="kitchen-observations-banner"');
+    expect(cardSource).toContain("Observações para a Cozinha");
+    expect(cardSource).toContain('data-testid="delivery-stage-confirm-modal"');
+    expect(cardSource).toContain("Tem certeza que deseja mudar o status de");
+
+    const homeSourceForTicket = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    expect(homeSourceForTicket).toContain('data-testid="ticket-customer-view-profile"');
+    expect(homeSourceForTicket).toContain("Ver perfil");
+    expect(homeSourceForTicket).toContain('data-testid="ticket-status-confirm-modal"');
+    expect(homeSourceForTicket).toContain("observations={selectedChamado.observations || \"\"}");
+    expect(homeSourceForTicket).toContain("{!isRestaurantNiche && (");
 
     const pickerSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/DeliveryMenuItemsPicker.tsx"),

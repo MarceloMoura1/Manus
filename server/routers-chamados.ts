@@ -526,6 +526,7 @@ export const chamadosRouter = router({
             addressComplement: input.delivery.addressComplement ?? null,
             destinationLat: input.delivery.destinationLat ?? null,
             destinationLng: input.delivery.destinationLng ?? null,
+            observations: input.observations ?? null,
             actorUserId: creator.userId,
             actorUserName: creator.userName,
           });

@@ -2651,4 +2651,34 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
     expect(orderRows[0].stage_label).toBe("Em Preparo");
     expect(orderRows[0].delivery_status).toBe("pending");
   });
+
+  it("inclui Observação na mensagem inicial de criação do pedido no histórico do chamado", async () => {
+    const pool = createFakeDeliveryPool([
+      { client_id: "tenant-obs", niche_profile: "restaurante", enabled_modules: null },
+    ]);
+    const createTicketMock = vi.fn(async () => ({ id: "ticket-obs-1", number: 99 }));
+
+    await createRestaurantOrderWithTicket(
+      {
+        clientId: "tenant-obs",
+        customerId: "crm-obs-1",
+        customerName: "Lucas Pereira",
+        customerPhone: "5541998887766",
+        actor: { userId: "op-1", userName: "Atendente" },
+        orderSource: "manual",
+        items: [{ name: "X-Burger", quantity: 1, unitPrice: 28 }],
+        deliveryFee: 5,
+        paymentMethod: "Pix",
+        deliveryAddress: "Rua das Flores, 50",
+        observations: "Sem cebola e ponto bem passado",
+      },
+      { pool, createTicket: createTicketMock as any }
+    );
+
+    const creationActivity = pool.activities.find((a) =>
+      a.description.includes("Pedido de delivery criado")
+    );
+    expect(creationActivity).toBeDefined();
+    expect(creationActivity?.description).toContain("• Obs: Sem cebola e ponto bem passado");
+  });
 });

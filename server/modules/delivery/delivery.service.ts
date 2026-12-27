@@ -1211,6 +1211,7 @@ export async function createDeliveryOrderForTicket(
     addressComplement?: string | null;
     destinationLat?: number | null;
     destinationLng?: number | null;
+    observations?: string | null;
     motoboyUserId?: string | null;
     routeSequence?: number;
     actorUserId?: string | null;
@@ -1318,6 +1319,8 @@ export async function createDeliveryOrderForTicket(
 
   // Registro automático no Histórico do Ticket
   const totalFormatted = `R$ ${computedOrderTotal.toFixed(2).replace(".", ",")}`;
+  const cleanObservation = String(input.observations ?? "").trim();
+  const obsNote = cleanObservation ? ` • Obs: ${cleanObservation}` : "";
   const saleNote = syncedSale
     ? ` • Venda ${syncedSale.orderNumber} criada em ERP > Vendas.`
     : " • Aguardando conferência/aceite para envio à cozinha e geração em ERP > Vendas.";
@@ -1327,12 +1330,13 @@ export async function createDeliveryOrderForTicket(
     actorUserId: input.actorUserId || "system",
     actorUserName: input.actorUserName || ORDER_SOURCE_LABEL[orderSource],
     actionType: "ticket_created",
-    description: `Pedido de delivery criado (origem: ${ORDER_SOURCE_LABEL[orderSource]}) • Status: ${stageLabel} • Total: ${totalFormatted}${finalItemsSummary ? ` • Itens: ${finalItemsSummary}` : ""}.${saleNote}`,
+    description: `Pedido de delivery criado (origem: ${ORDER_SOURCE_LABEL[orderSource]}) • Status: ${stageLabel} • Total: ${totalFormatted}${finalItemsSummary ? ` • Itens: ${finalItemsSummary}` : ""}${obsNote}.${saleNote}`,
     metadata: {
       eventType: "delivery_order_created",
       orderSource,
       stageLabel,
       orderTotal: computedOrderTotal,
+      ...(cleanObservation ? { observations: cleanObservation } : {}),
       erpSalePublicId: syncedSale?.publicId ?? null,
     },
   });
@@ -1444,6 +1448,7 @@ export async function createRestaurantOrderWithTicket(
       addressComplement: input.addressComplement,
       destinationLat: input.destinationLat,
       destinationLng: input.destinationLng,
+      observations: input.observations,
       actorUserId: input.actor.userId,
       actorUserName: input.actor.userName,
     },

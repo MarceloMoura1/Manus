@@ -59,12 +59,14 @@ export function DeliveryTicketCard({
   ticketId,
   customerName,
   customerPhone,
+  observations,
   isAdmin,
   onStatusChanged,
 }: {
   ticketId: string;
   customerName: string;
   customerPhone: string;
+  observations?: string | null;
   isAdmin: boolean;
   onStatusChanged?: () => void;
 }) {
@@ -85,6 +87,7 @@ export function DeliveryTicketCard({
   const [routeSequence, setRouteSequence] = useState<string>("1");
   const [deliveryFeeInput, setDeliveryFeeInput] = useState<string>("0");
   const [copiedLink, setCopiedLink] = useState(false);
+  const [pendingStageConfirm, setPendingStageConfirm] = useState<RestaurantStage | null>(null);
 
   // Formulário para vincular delivery em ticket manual ainda sem pedido de entrega
   const [selectedItems, setSelectedItems] = useState<SelectedDeliveryItem[]>([]);
@@ -416,6 +419,26 @@ export function DeliveryTicketCard({
         </div>
       )}
 
+      {/* Observações do Pedido em evidência para a cozinha */}
+      {String(observations ?? "").trim().length > 0 && (
+        <div
+          data-testid="kitchen-observations-banner"
+          className="flex items-start gap-3 rounded-xl border border-amber-300 dark:border-amber-700/80 bg-amber-50/90 dark:bg-amber-950/40 px-4 py-3 text-amber-950 dark:text-amber-100 shadow-xs"
+        >
+          <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-400/40 dark:border-amber-700/60">
+            <ChefHat className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              Observações para a Cozinha
+            </p>
+            <p className="mt-0.5 text-sm font-semibold whitespace-pre-wrap break-words leading-snug">
+              {String(observations).trim()}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Stepper Horizontal de Etapas */}
       <div
         data-testid="delivery-stage-stepper"
@@ -430,7 +453,10 @@ export function DeliveryTicketCard({
                 key={stage}
                 type="button"
                 disabled={stageMutation.isPending}
-                onClick={() => stageMutation.mutate({ ticketId, stageLabel: stage as RestaurantStage })}
+                onClick={() => {
+                  if (stage === order.stageLabel) return;
+                  setPendingStageConfirm(stage as RestaurantStage);
+                }}
                 className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition cursor-pointer ${
                   isActive
                     ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
@@ -683,6 +709,55 @@ export function DeliveryTicketCard({
           </div>
         </div>
       </div>
+      {/* Modal de confirmação antes de mudar etapa/status */}
+      {pendingStageConfirm && (
+        <div
+          data-testid="delivery-stage-confirm-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[1px] p-4"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-2xl space-y-4"
+          >
+            <div className="space-y-1.5">
+              <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                Confirmar alteração de status
+              </h4>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                Tem certeza que deseja mudar o status de{" "}
+                <strong className="text-slate-900 dark:text-white">&ldquo;{order.stageLabel}&rdquo;</strong>{" "}
+                para{" "}
+                <strong className="text-emerald-700 dark:text-emerald-400">&ldquo;{pendingStageConfirm}&rdquo;</strong>?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <Button
+                type="button"
+                variant="outline"
+                data-testid="delivery-stage-confirm-cancel"
+                onClick={() => setPendingStageConfirm(null)}
+                className="border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                data-testid="delivery-stage-confirm-ok"
+                disabled={stageMutation.isPending}
+                onClick={() => {
+                  const target = pendingStageConfirm;
+                  setPendingStageConfirm(null);
+                  stageMutation.mutate({ ticketId, stageLabel: target });
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+              >
+                Confirmar alteração
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

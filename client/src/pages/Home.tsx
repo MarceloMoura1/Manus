@@ -3891,11 +3891,13 @@ const STANDARD_STATUS_NAME_SET = new Set([
 
 export function TicketsPage({
   onOpenMobileMenu,
+  onNavigateToClient,
   nicheProfile,
   enabledModules,
   ticketMode,
 }: {
   onOpenMobileMenu?: () => void;
+  onNavigateToClient?: (crmClientId: string) => void;
   nicheProfile?: string;
   enabledModules?: unknown;
   ticketMode?: TicketMode;
@@ -3934,6 +3936,11 @@ export function TicketsPage({
   const ticketAttachmentAttemptIdRef = React.useRef<string | null>(null);
   const [showCloseModal, setShowCloseModal] = React.useState(false);
   const [closeResolution, setCloseResolution] = React.useState('');
+  const [pendingStatusChange, setPendingStatusChange] = React.useState<{
+    nextStatus: 'open' | 'in_progress' | 'waiting' | 'closed';
+    fromLabel: string;
+    toLabel: string;
+  } | null>(null);
   const [showEditCard, setShowEditCard] = React.useState(false);
   const [editForm, setEditForm] = React.useState<{
     customerId: string;
@@ -4319,6 +4326,26 @@ export function TicketsPage({
         }
       }
     }
+  };
+
+  const requestStatusChange = (newStatus: 'open' | 'in_progress' | 'waiting' | 'closed') => {
+    if (!selectedChamado || newStatus === selectedChamado.status) return;
+    const fromLabel = resolveTicketDisplayStatus(selectedChamado).label;
+    const toLabel = getStatusLabel(newStatus);
+    setPendingStatusChange({ nextStatus: newStatus, fromLabel, toLabel });
+  };
+
+  const handleOpenCustomerProfile = () => {
+    if (!detailCustomer.id) return;
+    if (onNavigateToClient) {
+      onNavigateToClient(detailCustomer.id);
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent("megadesk:navigate", {
+        detail: { route: "crm-clients", crmClientId: detailCustomer.id },
+      })
+    );
   };
 
   const handleUpdateStatus = async (newStatus: 'open' | 'in_progress' | 'waiting' | 'closed') => {
@@ -5821,45 +5848,11 @@ export function TicketsPage({
               </h1>
             </div>
 
-            {/* Status e Botao Encerrar */}
+            {/* Status (oculto no topo para o nicho Restaurante) e Botao Encerrar */}
             <div className="flex flex-wrap items-center gap-2 md:justify-end">
-              {isRestaurantNiche && customStatuses.length > 0 ? (
-                (() => {
-                  const disp = resolveTicketDisplayStatus(selectedChamado);
-                  return (
-                    <Select
-                      value={disp.label}
-                      onValueChange={(value) => void handleUpdateRestaurantStage(value)}
-                    >
-                      <SelectTrigger
-                        data-testid="ticket-status-control"
-                        data-status={selectedChamado.status}
-                        style={
-                          disp.color
-                            ? {
-                                backgroundColor: `${disp.color}18`,
-                                borderColor: `${disp.color}55`,
-                                color: disp.color,
-                              }
-                            : undefined
-                        }
-                        className="h-9 min-w-[168px] border font-semibold focus:ring-2 focus:ring-blue-200"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className="bg-white border-2 border-slate-200 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100">
-                        {customStatuses.map((cs) => (
-                          <SelectItem key={cs.statusId} value={cs.name}>
-                            {cs.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  );
-                })()
-              ) : (
-                <Select value={selectedChamado.status} onValueChange={(value) => handleUpdateStatus(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
-                  <SelectTrigger data-testid="ticket-status-control" data-status={selectedChamado.status} className={`h-9 w-36 border ${getStatusBadgeColor(selectedChamado.status)} focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-900`}>
+              {!isRestaurantNiche && (
+                <Select value={selectedChamado.status} onValueChange={(value) => requestStatusChange(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
+                  <SelectTrigger data-testid="ticket-status-control" data-status={selectedChamado.status} className={`h-9 w-36 border ${getStatusBadgeColor(selectedChamado.status)} cursor-pointer focus:ring-2 focus:ring-blue-200 dark:focus:ring-blue-900`}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-white border-2 border-slate-200 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100">
@@ -5872,7 +5865,7 @@ export function TicketsPage({
               )}
               <Button
                 onClick={() => setShowCloseModal(true)}
-                className="h-9 bg-red-500 px-4 font-semibold text-white hover:bg-red-600"
+                className="h-9 bg-red-500 px-4 font-semibold text-white hover:bg-red-600 cursor-pointer"
               >
                 Encerrar Ticket
               </Button>
@@ -5887,8 +5880,30 @@ export function TicketsPage({
                 <div className="min-w-0">
                   <p id="ticket-customer-heading" className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Cliente</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <p className="truncate text-base font-semibold text-slate-900 dark:text-slate-100 sm:text-lg">{detailCustomer.name || 'N/A'}</p>
+                    {detailCustomer.id ? (
+                      <button
+                        type="button"
+                        onClick={handleOpenCustomerProfile}
+                        className="truncate text-left text-base font-semibold text-slate-900 hover:text-blue-600 dark:text-slate-100 dark:hover:text-blue-400 sm:text-lg transition-colors cursor-pointer"
+                        title="Abrir perfil do cliente"
+                      >
+                        {detailCustomer.name || 'N/A'}
+                      </button>
+                    ) : (
+                      <p className="truncate text-base font-semibold text-slate-900 dark:text-slate-100 sm:text-lg">{detailCustomer.name || 'N/A'}</p>
+                    )}
                     {detailCustomer.source === 'erp' && <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">ERP</span>}
+                    {detailCustomer.id && (
+                      <button
+                        type="button"
+                        data-testid="ticket-customer-view-profile"
+                        onClick={handleOpenCustomerProfile}
+                        className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-800/80 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-900/60 transition-colors cursor-pointer"
+                      >
+                        Ver perfil
+                        <ArrowUpRight className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -5924,6 +5939,7 @@ export function TicketsPage({
               ticketId={selectedChamado.id}
               customerName={detailCustomer.name || ""}
               customerPhone={detailCustomer.phone || ""}
+              observations={selectedChamado.observations || ""}
               isAdmin={isAdminUser}
               onStatusChanged={() => {
                 void utils.chamados.list.invalidate();
@@ -5936,7 +5952,7 @@ export function TicketsPage({
 
           {/* Barra de ações do detalhe: mantém os handlers existentes na ordem canônica */}
           <div data-testid="ticket-action-bar" className="mx-4 mt-3 flex min-h-[72px] items-stretch justify-start overflow-x-auto rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-sm dark:border-slate-800 dark:bg-slate-900/90 sm:mx-6 lg:mx-8 lg:justify-center">
-            <Select value={selectedChamado.status} onValueChange={(value) => handleUpdateStatus(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
+            <Select value={selectedChamado.status} onValueChange={(value) => requestStatusChange(value as 'open' | 'in_progress' | 'waiting' | 'closed')}>
               <SelectTrigger data-testid="ticket-status-action" data-action="status" aria-label="Alterar status" className="group flex !h-[58px] min-w-[88px] flex-col justify-center gap-1 rounded-lg border-0 bg-transparent px-3 py-1.5 text-slate-600 shadow-none hover:bg-blue-50 hover:text-blue-700 focus:ring-2 focus:ring-blue-200 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-300 dark:focus:ring-blue-900 [&>svg:last-child]:hidden">
                 <Clock className="h-5 w-5" />
                 <span className="text-[11px] font-medium">Status</span>
@@ -6170,6 +6186,55 @@ export function TicketsPage({
                       Cancelar
                     </Button>
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Modal de confirmação de mudança de status */}
+          {pendingStatusChange && selectedChamado && (
+            <div
+              data-testid="ticket-status-confirm-modal"
+              className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center z-50 p-4"
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 w-full max-w-md space-y-4"
+              >
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Confirmar alteração de status
+                  </h3>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Tem certeza que deseja mudar o status de{' '}
+                    <strong className="text-slate-900 dark:text-white">&ldquo;{pendingStatusChange.fromLabel}&rdquo;</strong>{' '}
+                    para{' '}
+                    <strong className="text-blue-600 dark:text-blue-400">&ldquo;{pendingStatusChange.toLabel}&rdquo;</strong>?
+                  </p>
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    data-testid="ticket-status-confirm-cancel"
+                    onClick={() => setPendingStatusChange(null)}
+                    className="border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    data-testid="ticket-status-confirm-ok"
+                    onClick={() => {
+                      const next = pendingStatusChange.nextStatus;
+                      setPendingStatusChange(null);
+                      void handleUpdateStatus(next);
+                    }}
+                    className="bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer"
+                  >
+                    Confirmar
+                  </Button>
                 </div>
               </div>
             </div>
@@ -7921,8 +7986,8 @@ export function AuthenticatedShell({
                 setAttendanceIntent(current => consumeAttendanceLaunchIntent(current, launch));
               }}
             />}
-            {active === "tickets" && <TicketsPage key="tickets-standard" ticketMode="standard" nicheProfile={session.nicheProfile} enabledModules={enabledModules} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
-            {active === "tickets-restaurant" && <TicketsPage key="tickets-restaurant" ticketMode="restaurant" nicheProfile={session.nicheProfile} enabledModules={enabledModules} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
+            {active === "tickets" && <TicketsPage key="tickets-standard" ticketMode="standard" nicheProfile={session.nicheProfile} enabledModules={enabledModules} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
+            {active === "tickets-restaurant" && <TicketsPage key="tickets-restaurant" ticketMode="restaurant" nicheProfile={session.nicheProfile} enabledModules={enabledModules} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onOpenMobileMenu={() => { setSidebarOpen(true); setMobileDrawerOpen(true); }} />}
             {active === "tracking" && (hasDeliveryFeature(session.nicheProfile, enabledModules) ? <RestaurantTrackingWorkspace /> : <TrackingPage />)}
             {active.startsWith("crm-") && <CRMWorkspace section={crmSection} onNavigate={navigateToCrmSection} canAccessClients={canAccessCrmClients(session)} initialCrmClientId={activeCrmClientId ?? undefined} initialSalePublicId={activeSalePublicId ?? undefined} onClientNavigate={handleClientNavigate} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onNavigateToSale={salePublicId => navigateToRoute("crm-proposals", { salePublicId })} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} canPermanentlyDeleteClients={session.userRole === "admin"} enabledModules={enabledModules} isRestaurantNiche={hasDeliveryFeature(session.nicheProfile, enabledModules)} />}
             {active.startsWith("erp-") && <ERPWorkspace section={erpSection} onNavigate={navigateToErpSection} canAccessClients={canAccessClients} canAccessSales={canAccessSales} canAccessFinance={canAccessFinance} canAccessFiscal={canAccessFiscal} canAccessReports={canAccessReports} canPermanentlyDeleteClients={session.userRole === "admin"} initialCrmClientId={activeCrmClientId ?? undefined} initialSalePublicId={activeSalePublicId ?? undefined} onClientNavigate={handleClientNavigate} onNavigateToClient={crmClientId => navigateToRoute("crm-clients", { crmClientId })} onNavigateToSale={salePublicId => navigateToRoute("erp-sales", { salePublicId })} onNavigateToProposals={() => navigateToRoute("crm-proposals")} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} enabledModules={enabledModules} isRestaurantNiche={hasDeliveryFeature(session.nicheProfile, enabledModules)} />}
