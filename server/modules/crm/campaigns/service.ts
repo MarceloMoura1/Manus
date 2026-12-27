@@ -440,7 +440,7 @@ async function fetchRawCandidates(
   }
 
   // source === "tickets"
-  const where: string[] = ["t.client_id = ?"];
+  const where: string[] = ["t.clientId = ?"];
   const params: unknown[] = [clientId];
 
   if (filter.status && filter.status !== "all") {
@@ -448,22 +448,22 @@ async function fetchRawCandidates(
     params.push(filter.status);
   }
   if (bounds.startDate) {
-    where.push("t.updated_at >= ?");
+    where.push("t.updatedAt >= ?");
     params.push(toMysqlDateTime(bounds.startDate));
   }
   if (bounds.endDate) {
-    where.push("t.updated_at <= ?");
+    where.push("t.updatedAt <= ?");
     params.push(toMysqlDateTime(bounds.endDate));
   }
 
   const [rows] = (await pool.execute(
     `SELECT
-       t.customer_id AS crmClientId,
-       t.chamado_id AS sourceRecordId,
-       COALESCE(NULLIF(TRIM(t.customer_name), ''), NULLIF(TRIM(c.responsible_name), ''), NULLIF(TRIM(c.company_name), ''), 'Cliente') AS contactName,
+       t.customerId AS crmClientId,
+       t.chamadoId AS sourceRecordId,
+       COALESCE(NULLIF(TRIM(t.customerName), ''), NULLIF(TRIM(c.responsible_name), ''), NULLIF(TRIM(c.company_name), ''), 'Cliente') AS contactName,
        COALESCE(NULLIF(TRIM(t.customer_phone), ''), NULLIF(TRIM(c.whatsapp), ''), NULLIF(TRIM(c.phone), ''), '') AS rawPhone,
-       COALESCE(NULLIF(TRIM(t.title), ''), CONCAT('Ticket #', t.chamado_number)) AS lastService,
-       t.updated_at AS activityDate,
+       COALESCE(NULLIF(TRIM(t.title), ''), CONCAT('Ticket #', t.chamadoNumber)) AS lastService,
+       t.updatedAt AS activityDate,
        0 AS valueCents,
        t.status AS stageOrStatus,
        c.tags AS tags,
@@ -472,9 +472,9 @@ async function fetchRawCandidates(
        c.status AS clientStatus
      FROM megadesk_domain_chamados t
      LEFT JOIN megadesk_crm_clients c
-       ON c.client_id = t.client_id AND c.crm_client_id = t.customer_id
+       ON c.client_id = t.clientId AND c.crm_client_id = t.customerId
      WHERE ${where.join(" AND ")}
-     ORDER BY t.updated_at DESC
+     ORDER BY t.updatedAt DESC
      LIMIT 1000`,
     params
   )) as any[];
