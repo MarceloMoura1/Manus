@@ -160,6 +160,10 @@ describe("Torre de Controle & Rastreamento (layout lista esquerda + mapa direita
     expect(cardSource).toContain("dark:border-slate-800");
     expect(cardSource).toContain("dark:text-slate-100");
     expect(cardSource).toContain("assignMutation.mutate(");
+    expect(cardSource).toContain("syncAllTicketQueries");
+    expect(cardSource).toContain("utils.chamados.list.invalidate()");
+    expect(cardSource).toContain("utils.chamados.getDetail.invalidate({ chamadoId: ticketId })");
+    expect(cardSource).toContain("utils.chamados.getStatusCounts.invalidate()");
 
     const pickerSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/DeliveryMenuItemsPicker.tsx"),

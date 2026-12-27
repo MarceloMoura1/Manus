@@ -1465,7 +1465,25 @@ export async function getDeliveryOrderByTicket(
     [clientId, ticketId]
   )) as any[];
   if (!rows?.[0]) return null;
-  return mapRowToDeliveryOrder(rows[0]);
+
+  const order = mapRowToDeliveryOrder(rows[0]);
+  try {
+    const [ticketRows] = (await pool.execute(
+      "SELECT status FROM megadesk_domain_chamados WHERE clientId = ? AND chamadoId = ? LIMIT 1",
+      [clientId, ticketId]
+    )) as any[];
+    const ticketStatus = String(ticketRows?.[0]?.status || "").trim();
+    if (ticketStatus === "closed" && order.deliveryStatus !== "canceled") {
+      return {
+        ...order,
+        deliveryStatus: "delivered",
+        stageLabel: "Entregue",
+      };
+    }
+  } catch {
+    // Fallback seguro para pools de teste que não simulam megadesk_domain_chamados
+  }
+  return order;
 }
 
 export async function assignMotoboyToOrder(
@@ -3655,6 +3673,64 @@ export async function syncDeliveryOrderOnTicketClose(
     }
   } catch {
     // Tabela opcional em tenants não-restaurante ou ambientes de teste sem delivery
+  }
+
+  return { updated: false };
+}
+
+/**
+ * Mantém `megadesk_delivery_orders` alinhado quando o status canônico do ticket
+ * é alterado fora do card de delivery (ex.: reabertura de ticket fechado).
+ */
+export async function syncDeliveryOrderOnTicketStatusChange(
+  clientId: string,
+  ticketId: string,
+  nextStatus: "open" | "in_progress" | "waiting" | "closed",
+  pool: NicheQueryExecutor = getPool()
+): Promise<{ updated: boolean; stageLabel?: string; deliveryStatus?: DeliveryOrderStatus }> {
+  if (nextStatus === "closed") {
+    return syncDeliveryOrderOnTicketClose(clientId, ticketId, pool);
+  }
+
+  const cleanClientId = String(clientId || "").trim();
+  const cleanTicketId = String(ticketId || "").trim();
+  if (!cleanClientId || !cleanTicketId) {
+    return { updated: false };
+  }
+
+  const targetStage: RestaurantStageLabel =
+    nextStatus === "open"
+      ? "Novo Pedido"
+      : nextStatus === "waiting"
+        ? "Pronto p/ Motoboy"
+        : "Em Preparo";
+
+  try {
+    const [res] = (await pool.execute(
+      `UPDATE megadesk_delivery_orders
+       SET stage_label = ?,
+           delivery_status = CASE
+             WHEN ? = 'Pronto p/ Motoboy' AND motoboy_user_id IS NOT NULL THEN 'assigned'
+             ELSE 'pending'
+           END
+       WHERE client_id = ? AND ticket_id = ? AND delivery_status = 'delivered'`,
+      [targetStage, targetStage, cleanClientId, cleanTicketId]
+    )) as any[];
+
+    if (Number(res?.affectedRows ?? 0) > 0) {
+      emitDeliveryRealtime(cleanClientId, "delivery:updated", {
+        action: "ticket_reopened",
+        ticketId: cleanTicketId,
+        stageLabel: targetStage,
+      });
+      return {
+        updated: true,
+        stageLabel: targetStage,
+        deliveryStatus: targetStage === "Pronto p/ Motoboy" ? "assigned" : "pending",
+      };
+    }
+  } catch {
+    // Tabela opcional em tenants não-restaurante
   }
 
   return { updated: false };

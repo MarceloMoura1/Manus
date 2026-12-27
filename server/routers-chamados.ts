@@ -41,7 +41,7 @@ import { getCrmClientById, listCrmClients } from "./db-crm";
 import { getPool } from "./db";
 import {
   createDeliveryOrderForTicket,
-  syncDeliveryOrderOnTicketClose,
+  syncDeliveryOrderOnTicketStatusChange,
 } from "./modules/delivery/delivery.service";
 
 type DeliveryStageInfo = {
@@ -642,8 +642,8 @@ export const chamadosRouter = router({
           },
         });
         
-        if (updates.status === "closed") {
-          await syncDeliveryOrderOnTicketClose(clientId, chamadoId);
+        if (updates.status !== undefined) {
+          await syncDeliveryOrderOnTicketStatusChange(clientId, chamadoId, updates.status);
         }
 
         const chamado = await getChamadoWithActivities(chamadoId, clientId);

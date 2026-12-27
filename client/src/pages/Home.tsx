@@ -5701,6 +5701,7 @@ export function TicketsPage({
                 void utils.chamados.list.invalidate();
                 void utils.chamados.getDetail.invalidate({ chamadoId: selectedChamado.id });
                 void utils.chamados.getStatusCounts.invalidate();
+                void chamadosQuery.refetch();
               }}
             />
           )}

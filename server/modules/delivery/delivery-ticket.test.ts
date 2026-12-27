@@ -28,6 +28,7 @@ import {
   RESTAURANT_TICKET_STATUSES,
   startDeliveryRoute,
   syncDeliveryOrderOnTicketClose,
+  syncDeliveryOrderOnTicketStatusChange,
   updateDeliveryStage,
   updateMotoboyLocation,
 } from "./delivery.service";
@@ -2551,5 +2552,103 @@ describe("niche-guard & restaurant delivery tickets (Entregas 1 e 2)", () => {
         Entregue: 6,
       })
     ).toBe(5);
+  });
+
+  it("alinha getDeliveryOrderByTicket com chamado fechado (closed -> Entregue) e sincroniza reabertura via syncDeliveryOrderOnTicketStatusChange", async () => {
+    const orderRows = [
+      {
+        id: "dlv-10",
+        client_id: "tenant-a",
+        ticket_id: "ticket-10",
+        order_source: "manual",
+        items_json: null,
+        items_summary: "1x BoxTruss",
+        order_total: 150,
+        delivery_fee: 0,
+        payment_method: "Pix",
+        customer_name: "Marcelo",
+        customer_phone: "5541999999999",
+        delivery_address: "Rua X, 10",
+        address_type: "casa",
+        address_complement: null,
+        destination_lat: null,
+        destination_lng: null,
+        current_lat: null,
+        current_lng: null,
+        location_updated_at: null,
+        motoboy_user_id: null,
+        route_sequence: 1,
+        delivery_code: "1234",
+        tracking_token: "tok-10",
+        tracking_expires_at: null,
+        delivery_status: "pending",
+        stage_label: "Em Preparo",
+        erp_sale_public_id: null,
+        accepted_at: null,
+        started_at: null,
+        delivered_at: null,
+        created_at: new Date(),
+      },
+    ];
+    const ticketStatusById = new Map<string, string>([["tenant-a:ticket-10", "closed"]]);
+
+    const fakePool = {
+      async execute(sql: string, params: unknown[] = []) {
+        const q = sql.replace(/\s+/g, " ").trim();
+        if (
+          q.startsWith("CREATE TABLE IF NOT EXISTS") ||
+          q.startsWith("ALTER TABLE")
+        ) {
+          return [[], []];
+        }
+        if (q.startsWith("SELECT niche_profile, enabled_modules FROM megadesk_domain_clients")) {
+          return [[{ niche_profile: "restaurante", enabled_modules: null }], []];
+        }
+        if (q.startsWith("SELECT * FROM megadesk_delivery_orders WHERE client_id = ? AND ticket_id = ?")) {
+          const match = orderRows.find(
+            (r) => r.client_id === String(params[0]) && r.ticket_id === String(params[1])
+          );
+          return [match ? [match] : [], []];
+        }
+        if (q.startsWith("SELECT status FROM megadesk_domain_chamados WHERE clientId = ? AND chamadoId = ?")) {
+          const st = ticketStatusById.get(`${String(params[0])}:${String(params[1])}`);
+          return [st ? [{ status: st }] : [], []];
+        }
+        if (q.startsWith("UPDATE megadesk_delivery_orders SET stage_label = ?")) {
+          const [targetStage, , cid, tid] = params;
+          let affectedRows = 0;
+          for (const r of orderRows) {
+            if (r.client_id === String(cid) && r.ticket_id === String(tid) && r.delivery_status === "delivered") {
+              r.stage_label = String(targetStage);
+              r.delivery_status = "pending";
+              affectedRows++;
+            }
+          }
+          return [{ affectedRows }, []];
+        }
+        return [[], []];
+      },
+    };
+
+    const fetched = await getDeliveryOrderByTicket("tenant-a", "ticket-10", fakePool);
+    expect(fetched?.stageLabel).toBe("Entregue");
+    expect(fetched?.deliveryStatus).toBe("delivered");
+
+    // Reabertura de pedido entregue sincroniza para Em Preparo / pending
+    orderRows[0].stage_label = "Entregue";
+    orderRows[0].delivery_status = "delivered";
+    const reopened = await syncDeliveryOrderOnTicketStatusChange(
+      "tenant-a",
+      "ticket-10",
+      "in_progress",
+      fakePool
+    );
+    expect(reopened).toEqual({
+      updated: true,
+      stageLabel: "Em Preparo",
+      deliveryStatus: "pending",
+    });
+    expect(orderRows[0].stage_label).toBe("Em Preparo");
+    expect(orderRows[0].delivery_status).toBe("pending");
   });
 });

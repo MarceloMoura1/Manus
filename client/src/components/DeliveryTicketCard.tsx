@@ -104,15 +104,22 @@ export function DeliveryTicketCard({
     }
   }, [order]);
 
+  const syncAllTicketQueries = async () => {
+    await Promise.all([
+      utils.delivery.getByTicket.invalidate({ ticketId }),
+      utils.delivery.liveOverview.invalidate(),
+      utils.delivery.myQueue.invalidate(),
+      utils.chamados.list.invalidate(),
+      utils.chamados.getDetail.invalidate({ chamadoId: ticketId }),
+      utils.chamados.getStatusCounts.invalidate(),
+    ]);
+    onStatusChanged?.();
+  };
+
   const upsertMutation = trpc.delivery.upsertForTicket.useMutation({
     onSuccess: async () => {
       toast.success("Dados da entrega vinculados ao ticket!");
-      await Promise.all([
-        utils.delivery.getByTicket.invalidate({ ticketId }),
-        utils.delivery.liveOverview.invalidate(),
-        utils.delivery.myQueue.invalidate(),
-      ]);
-      onStatusChanged?.();
+      await syncAllTicketQueries();
     },
     onError: (err) => toast.error(err.message || "Não foi possível salvar os dados de entrega."),
   });
@@ -120,12 +127,7 @@ export function DeliveryTicketCard({
   const assignMutation = trpc.delivery.assignMotoboy.useMutation({
     onSuccess: async () => {
       toast.success("Motoboy e ordem da fila atualizados!");
-      await Promise.all([
-        utils.delivery.getByTicket.invalidate({ ticketId }),
-        utils.delivery.liveOverview.invalidate(),
-        utils.delivery.myQueue.invalidate(),
-      ]);
-      onStatusChanged?.();
+      await syncAllTicketQueries();
     },
     onError: (err) => toast.error(err.message || "Falha ao atribuir motoboy."),
   });
@@ -133,12 +135,7 @@ export function DeliveryTicketCard({
   const stageMutation = trpc.delivery.updateStage.useMutation({
     onSuccess: async () => {
       toast.success("Status do pedido atualizado!");
-      await Promise.all([
-        utils.delivery.getByTicket.invalidate({ ticketId }),
-        utils.delivery.liveOverview.invalidate(),
-        utils.delivery.myQueue.invalidate(),
-      ]);
-      onStatusChanged?.();
+      await syncAllTicketQueries();
     },
     onError: (err) => toast.error(err.message || "Falha ao atualizar etapa."),
   });
@@ -150,12 +147,7 @@ export function DeliveryTicketCard({
           ? "Pedido aceito, enviado para a cozinha (Em Preparo) e venda gerada em ERP > Vendas!"
           : "Pedido confirmado e enviado para a cozinha (Em Preparo)!"
       );
-      await Promise.all([
-        utils.delivery.getByTicket.invalidate({ ticketId }),
-        utils.delivery.liveOverview.invalidate(),
-        utils.delivery.myQueue.invalidate(),
-      ]);
-      onStatusChanged?.();
+      await syncAllTicketQueries();
     },
     onError: (err) => toast.error(err.message || "Não foi possível aceitar o pedido."),
   });
@@ -163,12 +155,7 @@ export function DeliveryTicketCard({
   const cancelOrderMutation = trpc.delivery.cancelOrder.useMutation({
     onSuccess: async () => {
       toast.success("Pedido cancelado e sincronizado com o ERP.");
-      await Promise.all([
-        utils.delivery.getByTicket.invalidate({ ticketId }),
-        utils.delivery.liveOverview.invalidate(),
-        utils.delivery.myQueue.invalidate(),
-      ]);
-      onStatusChanged?.();
+      await syncAllTicketQueries();
     },
     onError: (err) => toast.error(err.message || "Não foi possível cancelar o pedido."),
   });
@@ -182,12 +169,7 @@ export function DeliveryTicketCard({
           `Rota iniciada (Em Rota com Motoboy), mas o disparo WhatsApp não concluiu: ${res.whatsappError || "verifique a conexão WhatsApp"}`
         );
       }
-      await Promise.all([
-        utils.delivery.getByTicket.invalidate({ ticketId }),
-        utils.delivery.liveOverview.invalidate(),
-        utils.delivery.myQueue.invalidate(),
-      ]);
-      onStatusChanged?.();
+      await syncAllTicketQueries();
     },
     onError: (err) => toast.error(err.message || "Não foi possível iniciar a rota."),
   });
