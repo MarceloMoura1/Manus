@@ -52,7 +52,7 @@ import {
   toggleIntegrationEnabled,
   writeTenantIntegrations,
 } from "@/lib/admin-integrations";
-import { AdminIntegrationsTab } from "@/components/AdminIntegrationsTab";
+import { AdminIntegrationsTab, getIntegrationStatusLabel } from "@/components/AdminIntegrationsTab";
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -94,20 +94,29 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     });
   });
 
-  it("expõe todas as plataformas previstas no catálogo com categorias claras e estado inicial Sem conexão", () => {
+  it("expõe todas as plataformas previstas no catálogo (incluindo apps úteis ao ERP) com estado inicial Sem conexão", () => {
     const names = ADMIN_INTEGRATION_CATALOG.map((item) => item.name);
     expect(names).toEqual(
       expect.arrayContaining([
+        "Site do Cliente",
+        "Mercado Livre",
+        "Amazon",
+        "Shopee",
+        "Bling",
+        "Fiscal & Pagamentos",
+        "Mercado Pago",
         "iFood",
         "99Food",
-        "Mercado Livre",
-        "Shopee",
-        "Amazon",
-        "Bling",
-        "Site do Cliente",
+        "Google Sheets",
+        "Webhook / HTTP",
+        "WhatsApp API",
         "Facebook / Instagram",
       ])
     );
+
+    expect(getIntegrationStatusLabel("active")).toBe("Conexão ativa");
+    expect(getIntegrationStatusLabel("attention")).toBe("Atenção");
+    expect(getIntegrationStatusLabel("disconnected")).toBe("Sem conexão");
 
     const defaults = createDefaultTenantIntegrations();
     const summary = summarizeTenantIntegrations(defaults);
@@ -267,10 +276,17 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     );
 
     expect(html).toContain('data-testid="admin-integrations-page"');
-    expect(html).toContain("Central de Integrações");
-    expect(html).toContain("Atualizar / Verificar status");
+    expect(html).toContain("Integrações");
+    expect(html).toContain("Verificar status");
     expect(html).toContain('data-testid="integrations-tenant-selector"');
-    expect(html).toContain("1 de 9 ativa(s)");
+    expect(html).toContain(`1 de ${ADMIN_INTEGRATION_CATALOG.length} ativa(s)`);
+    expect(html).toContain('data-testid="integrations-grid"');
+    expect(html).toContain('data-testid="integration-sync-bar"');
+    expect(html).toContain('data-testid="integrations-status-list"');
+    expect(html).toContain('data-testid="integration-status-row-ifood"');
+    expect(html).toContain('data-testid="integration-status-row-client_website"');
+    expect(html).toContain("Conexão ativa");
+    expect(html).toContain("Sem conexão");
     expect(html).toContain("loja-fayers-matriz");
     expect(html).toContain("Chave ••••4321");
     expect(html).toContain('data-testid="integration-sync-ifood"');
@@ -281,7 +297,7 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(html).toContain("Sucesso");
   });
 
-  it("conecta AdminIntegrationsTab aos endpoints reais do backend tRPC (MegaDesk Admin e MegaAdmin) mantendo ERP limpo", () => {
+  it("garante faixa horizontal de sincronia sem scroll, sem seletor de itens e com blindagem anti-autofill conectada ao backend tRPC", () => {
     const erpSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/erp/ERPWorkspace.tsx"),
       "utf8"
@@ -303,20 +319,28 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(tabSource).not.toContain("integration-website-scope-all");
     expect(tabSource).not.toContain("integration-website-scope-selected");
     expect(tabSource).not.toContain("Itens do catálogo/portfólio para sincronizar");
+    // Sem modal alto com scroll interno
+    expect(tabSource).not.toContain("DialogContent");
+    expect(tabSource).not.toContain("overflow-y-auto");
+    expect(tabSource).toContain('data-testid="integration-sync-bar"');
+    expect(tabSource).toContain('data-testid="integrations-status-list"');
     expect(tabSource).toContain('data-testid="integration-modal-website-endpoint"');
     expect(tabSource).toContain('data-testid="integration-modal-products-origin-note"');
     expect(tabSource).toContain('data-testid="integration-modal-sync-btn"');
-    expect(tabSource).toContain("handleModalSyncNow");
+    expect(tabSource).toContain("handleSyncBarNow");
 
-    // Blindagem contra autofill do navegador: sem type="password" no modal, com autoComplete="off" e WebkitTextSecurity
-    const modalStart = tabSource.indexOf('data-testid="integration-config-modal"');
-    const modalChunk = tabSource.slice(modalStart);
-    expect(modalChunk).toContain('autoComplete="off"');
-    expect(modalChunk).toContain('data-lpignore="true"');
-    expect(modalChunk).toContain('data-1p-ignore="true"');
-    expect(modalChunk).toContain('WebkitTextSecurity: "disc"');
-    expect(modalChunk).not.toContain('type="password"');
-    expect(modalChunk).not.toContain(': "password"');
+    // Blindagem contra autofill do navegador na faixa horizontal: sem type="password", com autoComplete="off" e WebkitTextSecurity
+    const barStart = tabSource.indexOf('data-testid="integration-sync-bar"');
+    const barEnd = tabSource.indexOf('data-testid="integrations-status-list"');
+    const barChunk = tabSource.slice(barStart, barEnd);
+    expect(barChunk).toContain('autoComplete="off"');
+    expect(barChunk).toContain('data-lpignore="true"');
+    expect(barChunk).toContain('data-1p-ignore="true"');
+    expect(barChunk).toContain('WebkitTextSecurity: "disc"');
+    expect(barChunk).not.toContain('type="password"');
+    expect(barChunk).not.toContain(': "password"');
+    expect(barChunk).not.toContain("overflow-y-auto");
+    expect(barChunk).not.toContain("overflow-x-auto");
 
     const hubSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/AdminUnifiedHub.tsx"),

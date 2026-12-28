@@ -29,14 +29,18 @@ export type IntegrationSyncAction =
   | "cleared";
 
 export const INTEGRATION_PLATFORM_IDS = [
-  "ifood",
-  "99food",
+  "client_website",
   "mercado_livre",
-  "shopee",
   "amazon",
+  "shopee",
   "bling",
   "fiscal_gateway",
-  "client_website",
+  "mercado_pago",
+  "ifood",
+  "99food",
+  "google_sheets",
+  "webhook_http",
+  "whatsapp_api",
   "meta_social",
 ] as const;
 
@@ -219,42 +223,27 @@ export const INTEGRATION_CATEGORIES: ReadonlyArray<{
   label: string;
 }> = [
   { id: "all", label: "Todas" },
-  { id: "delivery", label: "Delivery / Restaurante" },
   { id: "ecommerce", label: "E-commerce" },
-  { id: "fiscal_finance", label: "Fiscal & Financeiro" },
-  { id: "web_messaging", label: "Web & Mensagens" },
+  { id: "delivery", label: "Delivery" },
+  { id: "fiscal_finance", label: "Fiscal & Pagamentos" },
+  { id: "web_messaging", label: "Web & Automação" },
 ];
 
 export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinition> = [
   {
-    id: "ifood",
-    name: "iFood",
-    category: "delivery",
-    categoryLabel: "Delivery / Restaurante",
+    id: "client_website",
+    name: "Site do Cliente",
+    category: "web_messaging",
+    categoryLabel: "Web & Automação",
     description:
-      "Receba pedidos de delivery, acompanhe status de preparo e mantenha o cardápio alinhado com a operação.",
-    identifierLabel: "ID da Loja (Merchant ID)",
-    identifierPlaceholder: "Ex.: 8a2f4b10-loja-principal",
-    credentialLabel: "Chave / Token de integração",
-    credentialPlaceholder: "Informe a chave gerada no portal do parceiro",
+      "Conecte seu site para verificar disponibilidade e enviar produtos marcados no ERP via HTTP/JSON.",
+    identifierLabel: "URL do Site",
+    identifierPlaceholder: "https://suaempresa.com.br",
+    credentialLabel: "Token / Chave (opcional)",
+    credentialPlaceholder: "Token Bearer / HMAC",
     accentClass:
-      "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70",
-    nextStepHint: "Conector completo de pedidos e status entrará no Passo 3.",
-  },
-  {
-    id: "99food",
-    name: "99Food",
-    category: "delivery",
-    categoryLabel: "Delivery / Restaurante",
-    description:
-      "Centralize os pedidos recebidos pelo 99Food diretamente na operação de cozinha e entregas.",
-    identifierLabel: "ID do Estabelecimento",
-    identifierPlaceholder: "Ex.: 99f-estabelecimento-01",
-    credentialLabel: "Chave de acesso da loja",
-    credentialPlaceholder: "Informe o token de autenticação da loja",
-    accentClass:
-      "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70",
-    nextStepHint: "Conector de recebimento via webhook entrará no Passo 3.",
+      "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800/70",
+    nextStepHint: "Conector piloto ativo com envio HTTP/JSON idempotente.",
   },
   {
     id: "mercado_livre",
@@ -262,29 +251,14 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     category: "ecommerce",
     categoryLabel: "E-commerce",
     description:
-      "Conecte sua conta para acompanhar vendas, estoque e mensagens pós-venda em um só lugar.",
+      "Conecte sua conta para sincronizar produtos, vendas e estoque do Mercado Livre.",
     identifierLabel: "Seller ID / Conta",
-    identifierPlaceholder: "Ex.: MLB-123456789",
+    identifierPlaceholder: "MLB-123456789",
     credentialLabel: "Token de aplicação",
-    credentialPlaceholder: "Informe o token OAuth ou chave da conta",
+    credentialPlaceholder: "Token OAuth ou chave da conta",
     accentClass:
       "text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-950/50 border-yellow-200 dark:border-yellow-800/70",
-    nextStepHint: "Sincronização bidirecional de pedidos e estoque entrará no Passo 3.",
-  },
-  {
-    id: "shopee",
-    name: "Shopee",
-    category: "ecommerce",
-    categoryLabel: "E-commerce",
-    description:
-      "Integre sua loja Shopee para consolidar pedidos, estoque disponível e status de envio.",
-    identifierLabel: "Shop ID",
-    identifierPlaceholder: "Ex.: 987654321",
-    credentialLabel: "Chave de parceiro (Partner Key)",
-    credentialPlaceholder: "Informe a chave de acesso da loja Shopee",
-    accentClass:
-      "text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 border-orange-200 dark:border-orange-800/70",
-    nextStepHint: "Importação automática de pedidos e estoque entrará no Passo 3.",
+    nextStepHint: "Canais de produto selecionados em ERP > Produtos.",
   },
   {
     id: "amazon",
@@ -292,74 +266,164 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     category: "ecommerce",
     categoryLabel: "E-commerce",
     description:
-      "Unifique pedidos, inventário e faturamento da sua operação na Amazon Seller.",
+      "Unifique catálogo, pedidos e inventário da sua operação na Amazon Seller.",
     identifierLabel: "Merchant Token / Seller ID",
-    identifierPlaceholder: "Ex.: A1B2C3D4E5F6G7",
+    identifierPlaceholder: "A1B2C3D4E5F6G7",
     credentialLabel: "Chave de integração",
-    credentialPlaceholder: "Informe o token de acesso do vendedor",
+    credentialPlaceholder: "Token de acesso do vendedor",
     accentClass:
       "text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800/70",
-    nextStepHint: "Sincronização automática de catálogo e pedidos entrará no Passo 3.",
+    nextStepHint: "Canais de produto selecionados em ERP > Produtos.",
+  },
+  {
+    id: "shopee",
+    name: "Shopee",
+    category: "ecommerce",
+    categoryLabel: "E-commerce",
+    description:
+      "Integre sua loja Shopee para consolidar catálogo, pedidos e estoque.",
+    identifierLabel: "Shop ID",
+    identifierPlaceholder: "987654321",
+    credentialLabel: "Partner Key / Token",
+    credentialPlaceholder: "Chave de acesso da loja Shopee",
+    accentClass:
+      "text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 border-orange-200 dark:border-orange-800/70",
+    nextStepHint: "Canais de produto selecionados em ERP > Produtos.",
   },
   {
     id: "bling",
     name: "Bling",
     category: "fiscal_finance",
-    categoryLabel: "Fiscal & Financeiro",
+    categoryLabel: "Fiscal & Pagamentos",
     description:
-      "Integre produtos, pedidos, emissão de notas fiscais e movimentações financeiras com o Bling.",
-    identifierLabel: "Identificador da Conta / Empresa",
-    identifierPlaceholder: "Ex.: empresa-matriz-bling",
+      "Integre produtos, pedidos, notas fiscais e estoque com o Bling.",
+    identifierLabel: "Conta / Empresa",
+    identifierPlaceholder: "empresa-matriz-bling",
     credentialLabel: "API Key / Token",
-    credentialPlaceholder: "Informe a chave de API do Bling",
+    credentialPlaceholder: "Chave de API do Bling",
     accentClass:
       "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70",
-    nextStepHint: "Sincronização contínua de NF-e e estoque entrará no Passo 3.",
+    nextStepHint: "Sincronização de ERP, estoque e notas fiscais.",
   },
   {
     id: "fiscal_gateway",
     name: "Fiscal & Pagamentos",
     category: "fiscal_finance",
-    categoryLabel: "Fiscal & Financeiro",
+    categoryLabel: "Fiscal & Pagamentos",
     description:
-      "Conecte emissores fiscais (NF-e / NFC-e), gateways de pagamento e conciliação financeira.",
+      "Conecte emissores fiscais (NF-e / NFC-e) e gateways de conciliação financeira.",
     identifierLabel: "CNPJ ou ID da Conta",
-    identifierPlaceholder: "Ex.: 12.345.678/0001-90",
+    identifierPlaceholder: "12.345.678/0001-90",
     credentialLabel: "Chave da API",
-    credentialPlaceholder: "Informe a chave secreta do provedor fiscal/financeiro",
+    credentialPlaceholder: "Chave secreta do provedor fiscal",
     accentClass:
       "text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/50 border-teal-200 dark:border-teal-800/70",
-    nextStepHint: "Conciliação automática e webhooks financeiros entrarão no Passo 3.",
+    nextStepHint: "Emissão fiscal e conciliação automatizada.",
   },
   {
-    id: "client_website",
-    name: "Site do Cliente",
-    category: "web_messaging",
-    categoryLabel: "Web & Mensagens",
+    id: "mercado_pago",
+    name: "Mercado Pago",
+    category: "fiscal_finance",
+    categoryLabel: "Fiscal & Pagamentos",
     description:
-      "Conecte seu site para verificar disponibilidade e enviar itens do catálogo/portfólio via endpoint HTTP/JSON.",
-    identifierLabel: "URL do Site",
-    identifierPlaceholder: "Ex.: https://suaempresa.com.br",
-    credentialLabel: "Token / Chave de Autenticação (opcional)",
-    credentialPlaceholder: "Token enviado em Authorization: Bearer e assinatura HMAC",
+      "Gere links de pagamento, Pix e acompanhe recebimentos no ERP.",
+    identifierLabel: "Conta / Collector ID",
+    identifierPlaceholder: "collector-123456",
+    credentialLabel: "Access Token",
+    credentialPlaceholder: "APP_USR-...",
     accentClass:
-      "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800/70",
-    nextStepHint: "Conector piloto ativo: teste HTTPS real e envio de catálogo/portfólio via webhook.",
+      "text-cyan-600 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800/70",
+    nextStepHint: "Pagamentos Pix, cartão e baixa automática.",
+  },
+  {
+    id: "ifood",
+    name: "iFood",
+    category: "delivery",
+    categoryLabel: "Delivery",
+    description:
+      "Receba pedidos de delivery e sincronize o cardápio com a cozinha.",
+    identifierLabel: "Merchant ID",
+    identifierPlaceholder: "8a2f4b10-loja-principal",
+    credentialLabel: "Chave / Token",
+    credentialPlaceholder: "Chave gerada no portal iFood",
+    accentClass:
+      "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70",
+    nextStepHint: "Pedidos de delivery e status em tempo real.",
+  },
+  {
+    id: "99food",
+    name: "99Food",
+    category: "delivery",
+    categoryLabel: "Delivery",
+    description:
+      "Centralize os pedidos recebidos pelo 99Food na operação de entregas.",
+    identifierLabel: "ID do Estabelecimento",
+    identifierPlaceholder: "99f-estabelecimento-01",
+    credentialLabel: "Token da loja",
+    credentialPlaceholder: "Token de autenticação da loja",
+    accentClass:
+      "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70",
+    nextStepHint: "Recebimento de pedidos 99Food via webhook.",
+  },
+  {
+    id: "google_sheets",
+    name: "Google Sheets",
+    category: "web_messaging",
+    categoryLabel: "Web & Automação",
+    description:
+      "Exporte vendas, leads e estoque automaticamente para planilhas Google.",
+    identifierLabel: "ID ou URL da Planilha",
+    identifierPlaceholder: "https://docs.google.com/spreadsheets/d/...",
+    credentialLabel: "Token / Chave da API",
+    credentialPlaceholder: "Token OAuth ou Service Key",
+    accentClass:
+      "text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950/50 border-green-200 dark:border-green-800/70",
+    nextStepHint: "Sincronização de relatórios e planilhas do ERP.",
+  },
+  {
+    id: "webhook_http",
+    name: "Webhook / HTTP",
+    category: "web_messaging",
+    categoryLabel: "Web & Automação",
+    description:
+      "Dispare eventos de pedidos, clientes e estoque para qualquer API externa.",
+    identifierLabel: "URL do Webhook",
+    identifierPlaceholder: "https://api.suaempresa.com.br/webhook",
+    credentialLabel: "Segredo / Token (opcional)",
+    credentialPlaceholder: "Token Bearer ou assinatura HMAC",
+    accentClass:
+      "text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/50 border-violet-200 dark:border-violet-800/70",
+    nextStepHint: "Integração flexível com Make, n8n ou APIs próprias.",
+  },
+  {
+    id: "whatsapp_api",
+    name: "WhatsApp API",
+    category: "web_messaging",
+    categoryLabel: "Web & Automação",
+    description:
+      "Conecte automações externas e notificações transacionais de atendimento.",
+    identifierLabel: "Número / Instância",
+    identifierPlaceholder: "5511999999999",
+    credentialLabel: "API Key / Token",
+    credentialPlaceholder: "Chave de acesso da instância",
+    accentClass:
+      "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70",
+    nextStepHint: "Alertas e automações conectados ao atendimento.",
   },
   {
     id: "meta_social",
     name: "Facebook / Instagram",
     category: "web_messaging",
-    categoryLabel: "Web & Mensagens",
+    categoryLabel: "Web & Automação",
     description:
-      "Centralize mensagens do Instagram Direct, Messenger e interações comerciais da sua marca.",
+      "Centralize mensagens do Instagram Direct, Messenger e interações comerciais.",
     identifierLabel: "Conta / Página (@usuario)",
-    identifierPlaceholder: "Ex.: @suaempresaoficial",
-    credentialLabel: "Token da Conta Comercial",
-    credentialPlaceholder: "Informe o token de acesso da conta conectada",
+    identifierPlaceholder: "@suaempresaoficial",
+    credentialLabel: "Token Comercial",
+    credentialPlaceholder: "Token de acesso da conta Meta",
     accentClass:
       "text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800/70",
-    nextStepHint: "Entrada de mensagens em tempo real na caixa de atendimento entrará no Passo 3.",
+    nextStepHint: "Mensagens e catálogo comercial Meta.",
   },
 ];
 
@@ -480,6 +544,19 @@ export function deriveIntegrationStatus(params: {
     return {
       status: "active",
       statusMessage: "Site e endpoint de sincronização configurados · pronto para envio de itens.",
+    };
+  }
+
+  if (params.provider === "webhook_http") {
+    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmedIdentifier)) {
+      return {
+        status: "attention",
+        statusMessage: "Informe uma URL de webhook válida iniciada por http:// ou https://.",
+      };
+    }
+    return {
+      status: "active",
+      statusMessage: "Webhook HTTP configurado e ativo.",
     };
   }
 
