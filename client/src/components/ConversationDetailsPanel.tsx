@@ -1,7 +1,8 @@
 import React from "react";
-import { Check, ChevronDown, Copy, Link2, Loader2, Pencil, Search, Target, UserPlus, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Link2, Loader2, Lock, Pencil, Search, Target, UserPlus, X } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
+import { ContactAvatar } from "@/components/ContactAvatar";
 import { ConversationMedia } from "@/components/ConversationMedia";
 import { ConversationActivityEvent } from "@/components/ConversationActivityEvent";
 import { ClientFormModal } from "@/pages/ClientesPage";
@@ -30,6 +31,7 @@ type Conversation = {
   crmEmail?: string | null;
   crmClientStatus?: string | null;
   crmClientTags?: string | null;
+  avatarUrl?: string | null;
   status?: string | null;
   assignedTo?: string | null;
   createdAt?: string | Date | null;
@@ -66,8 +68,8 @@ function ReadonlyQuote({ replyTo }: { replyTo: ConversationReplyPreview }) {
   </div>;
 }
 
-export function ConversationDetailsPanel({ conversation, open, canManageClients, onClose, onContactUpdated, onCrmLinked, onNavigate, onToast, onAssumeConversation }:
-  { conversation: Conversation; open: boolean; canManageClients: boolean; onClose: () => void; onContactUpdated: (contact: { displayName: string; companyText: string | null }) => void; onCrmLinked: (crm: { crmClientId: string | null; companyName?: string | null; crmClientStatus?: string | null }) => void; onNavigate: (route: string, detail?: Record<string, unknown>) => void; onToast: (message: string, type?: "success" | "error") => void; onAssumeConversation?: (conversationId: string) => void }) {
+export function ConversationDetailsPanel({ conversation, open, canManageClients, showContactAvatars = true, onClose, onContactUpdated, onCrmLinked, onNavigate, onToast, onAssumeConversation }:
+  { conversation: Conversation; open: boolean; canManageClients: boolean; showContactAvatars?: boolean; onClose: () => void; onContactUpdated: (contact: { displayName: string; companyText: string | null }) => void; onCrmLinked: (crm: { crmClientId: string | null; companyName?: string | null; crmClientStatus?: string | null }) => void; onNavigate: (route: string, detail?: Record<string, unknown>) => void; onToast: (message: string, type?: "success" | "error") => void; onAssumeConversation?: (conversationId: string) => void }) {
   const { theme } = useTheme();
   const [sections, setSections] = React.useState(() => new Set(initialSections));
   const closeButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -102,13 +104,17 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
   const candidates = trpc.conversations.companyCandidates.useQuery({ search: normalizedCrmSearch, limit: 10, offset: crmOffset }, { enabled: open && linking && crmSearchIsReady });
   const phoneCandidates = trpc.conversations.phoneCandidates.useQuery({ phone: conversation.phone ?? "" }, { enabled: open && !conversation.crmClientId && !!conversation.phone });
   const historyDetail = trpc.conversations.historyDetail.useQuery({ contactId: conversation.contactId ?? "", conversationId: historyId ?? "" }, { enabled: !!historyId && !!conversation.contactId });
+  const historyInternalNotes = trpc.conversations.listInternalNotes?.useQuery?.(
+    { conversationId: historyId ?? "", limit: 200 },
+    { enabled: !!historyId && !!conversation.contactId }
+  );
   const history = trpc.conversations.history.useQuery({ contactId: conversation.contactId ?? "", currentConversationId: conversation.id }, { enabled: open && !!conversation.contactId });
   const historyPage = trpc.conversations.historyPage.useQuery({ contactId: conversation.contactId ?? "", currentConversationId: conversation.id, offset: historyPageOffset }, { enabled: open && historyBrowserOpen && !!conversation.contactId });
   const tickets = trpc.conversations.linkedTickets.useQuery({ conversationId: conversation.id }, { enabled: open });
   const historyComposition = React.useMemo(() => composeConversationTimeline(
-    historyDetail.data?.messages ?? [],
+    [...(historyDetail.data?.messages ?? []), ...((historyInternalNotes?.data ?? []) as any[])],
     historyDetail.data?.events ?? [],
-  ), [historyDetail.data?.events, historyDetail.data?.messages]);
+  ), [historyDetail.data?.events, historyDetail.data?.messages, historyInternalNotes?.data]);
   const historyTimeline = historyComposition.timeline;
   const serverIndeterminateHistory = historyDetail.data?.indeterminateHistory ?? [];
   const historyIndeterminate = [
@@ -288,6 +294,23 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
         <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-2 text-xs"><dt>Status</dt><dd className="text-right font-medium text-slate-800 group-data-[theme=dark]:text-slate-100">{status}</dd><dt>Responsável</dt><dd className="text-right font-medium text-slate-800 group-data-[theme=dark]:text-slate-100">{conversation.assignedTo || "Não atribuído"}</dd><dt>Início</dt><dd className="text-right">{dateTime(conversation.createdAt)}</dd>{conversation.closedAt && <><dt>Encerramento</dt><dd className="text-right">{dateTime(conversation.closedAt)}</dd></>}</dl>
       </Section>
       <Section id="contact" title="Contato" open={sections.has("contact")} onToggle={() => toggle("contact")}>
+        <div className="flex items-center gap-3 pb-1">
+          <ContactAvatar
+            avatarUrl={conversation.avatarUrl}
+            showAvatar={showContactAvatars}
+            clickable
+            contactName={contactName}
+            contactSubtitle={contactPhone}
+            initials={contactName.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase() || "?"}
+            avatarColor="bg-blue-600"
+            alt={contactName}
+            className="h-12 w-12 text-base"
+          />
+          <div className="min-w-0 flex-1">
+            <strong className="block truncate text-sm text-slate-900 group-data-[theme=dark]:text-slate-100">{contactName}</strong>
+            <span className="block truncate text-xs text-slate-500 group-data-[theme=dark]:text-slate-400">{contactPhone}</span>
+          </div>
+        </div>
         {editingName && !conversation.crmClientId ? <div onKeyDown={event => keys(event, () => void save({ displayName: name }), () => { setName(conversation.name ?? ""); setEditingName(false); setFormError(null); })}>
           <label htmlFor="contact-name" className="mb-1 block text-xs font-medium">Nome</label>
           <input ref={nameInputRef} id="contact-name" value={name} maxLength={180} disabled={updateContact.isPending} onChange={event => setName(event.target.value)} className="min-h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-slate-900 outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:disabled:bg-slate-800" />
@@ -386,6 +409,22 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
             <div className="space-y-3">
               {historyTimeline.map((item: any, i: number) => {
                 if (item.kind === "activity") return <ConversationActivityEvent key={item.id || i} event={item} compact />;
+                if (item.isInternalNote === true || item.type === "internal_note" || item.sender === "internal_note") {
+                  return (
+                    <div key={item.id || i} className="flex justify-center">
+                      <div className="w-full max-w-[92%] rounded-xl border border-amber-300 border-l-4 border-l-amber-500 bg-amber-50 px-3.5 py-2.5 text-amber-950 shadow-xs dark:border-amber-600/60 dark:border-l-amber-400 dark:bg-amber-950/55 dark:text-amber-50 group-data-[theme=dark]:border-amber-600/60 group-data-[theme=dark]:border-l-amber-400 group-data-[theme=dark]:bg-amber-950/55 group-data-[theme=dark]:text-amber-50">
+                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 group-data-[theme=dark]:text-amber-300">
+                          <Lock className="h-3 w-3 shrink-0" />
+                          <span>Nota interna · {item.agentName || "Equipe"}</span>
+                        </div>
+                        <p className="whitespace-pre-wrap break-words text-sm">{item.text || item.message}</p>
+                        <span className="mt-1 block text-right text-[10px] text-amber-700/80 dark:text-amber-300/80 group-data-[theme=dark]:text-amber-300/80">
+                          {dateTime(item.timestamp)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
                 const out = item.direction === "outbound" || item.from === "agent";
                 const senderName = out ? operatorDisplayName(item) : item.sender;
                 return (

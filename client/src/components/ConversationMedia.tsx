@@ -5,8 +5,42 @@ import {
   createBrowserConversationMediaDeps,
 } from "@/lib/conversation-media-resource";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FileText, Loader2 } from "lucide-react";
+import { Download, FileText, Loader2, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
+
+export const IMAGE_ZOOM_MIN = 0.5;
+export const IMAGE_ZOOM_MAX = 4;
+export const IMAGE_ZOOM_STEP = 0.25;
+
+export function clampImageZoom(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(IMAGE_ZOOM_MIN, Math.min(IMAGE_ZOOM_MAX, Math.round(value * 100) / 100));
+}
+
+export function stepImageZoom(current: number, delta: number): number {
+  return clampImageZoom(current + delta);
+}
+
+export function resolveMediaDownloadFilename(
+  rawFileName: string | null | undefined,
+  mimeType?: string | null
+): string {
+  const cleaned = String(rawFileName ?? "")
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, "_");
+  if (cleaned && /\.[a-z0-9]{2,5}$/i.test(cleaned)) {
+    return cleaned;
+  }
+  const mime = String(mimeType ?? "").toLowerCase();
+  const ext = mime.includes("png")
+    ? "png"
+    : mime.includes("webp")
+      ? "webp"
+      : mime.includes("gif")
+        ? "gif"
+        : "jpg";
+  return `${cleaned || "imagem-conversa"}.${ext}`;
+}
 
 type Props = {
   conversationId: string;
@@ -243,7 +277,15 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
 
   const [url, setUrl] = React.useState<string | null>(directUrl);
   const [previewOpen, setPreviewOpen] = React.useState(false);
+  const [imageZoom, setImageZoom] = React.useState(1);
+  const [isDownloadingImage, setIsDownloadingImage] = React.useState(false);
   const [isOpeningDocument, setIsOpeningDocument] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!previewOpen) {
+      setImageZoom(1);
+    }
+  }, [previewOpen]);
 
   React.useEffect(() => {
     if (directUrl) {
@@ -272,14 +314,185 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
   if (!effectiveUrl) return <>{fallback}</>;
   if (message.type === "image" || message.type === "sticker") {
     const alt = message.fileName || "Imagem da conversa";
+    const downloadFileName = resolveMediaDownloadFilename(
+      message.fileName || message.mediaReference?.fileName,
+      message.mimeType || message.mediaReference?.mimeType
+    );
+    const captionText =
+      typeof caption === "string" && caption.trim() && !/^\[(?:imagem|figurinha)\]$/i.test(caption.trim())
+        ? caption.trim()
+        : typeof message.caption === "string" && message.caption.trim()
+          ? message.caption.trim()
+          : "";
+
+    const handleDownloadImage = async () => {
+      if (isDownloadingImage) return;
+      setIsDownloadingImage(true);
+      try {
+        if (effectiveUrl.startsWith("data:") || effectiveUrl.startsWith("blob:")) {
+          const link = document.createElement("a");
+          link.href = effectiveUrl;
+          link.download = downloadFileName;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          return;
+        }
+        const headers: Record<string, string> = {};
+        try {
+          const storedToken = localStorage.getItem("megadesk-session-token")?.trim();
+          if (storedToken && SESSION_TOKEN_REGEX.test(storedToken)) {
+            headers["Authorization"] = `Bearer ${storedToken}`;
+          }
+        } catch {}
+        const response = await fetch(effectiveUrl, {
+          credentials: "include",
+          headers,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = blobUrl;
+        link.download = downloadFileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      } catch {
+        const link = document.createElement("a");
+        link.href = effectiveUrl;
+        link.download = downloadFileName;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        setIsDownloadingImage(false);
+      }
+    };
+
+    const zoomPercent = Math.round(imageZoom * 100);
+
     return <>
       <button type="button" onClick={() => setPreviewOpen(true)} aria-label={`Abrir ${alt} em tamanho ampliado`} className="block cursor-zoom-in rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">
         <img src={effectiveUrl} alt={alt} className={message.type === "sticker" ? "h-40 w-40 object-contain" : "max-h-80 rounded-xl object-contain"} />
       </button>
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
-        <DialogContent aria-describedby={undefined} className="w-[min(96vw,72rem)] max-w-none border-slate-700 bg-slate-950 p-3 text-white sm:p-5 [&_[data-slot=dialog-close]]:text-white">
-          <DialogHeader className="sr-only"><DialogTitle>Visualização ampliada de {alt}</DialogTitle></DialogHeader>
-          <img src={effectiveUrl} alt={alt} className="max-h-[85vh] w-full object-contain" />
+        <DialogContent
+          aria-describedby={undefined}
+          showCloseButton={false}
+          overlayClassName="bg-black/80 backdrop-blur-md"
+          data-testid="conversation-image-lightbox"
+          className="flex h-[min(92vh,60rem)] w-[min(96vw,84rem)] max-w-none sm:max-w-none flex-col gap-0 overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950/95 p-0 text-white shadow-2xl"
+        >
+          <DialogHeader className="flex flex-row items-center justify-between gap-3 border-b border-white/10 bg-slate-900/90 px-4 py-3 text-left sm:px-5">
+            <div className="min-w-0">
+              <DialogTitle className="truncate text-sm font-semibold text-white">
+                {alt}
+              </DialogTitle>
+              <p className="text-[11px] text-slate-400">
+                Clique na imagem para alternar o zoom · Use + / - ou Esc para fechar
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+              <button
+                type="button"
+                data-testid="image-lightbox-zoom-out"
+                aria-label="Diminuir zoom"
+                title="Diminuir zoom (-)"
+                disabled={imageZoom <= IMAGE_ZOOM_MIN}
+                onClick={() => setImageZoom((z) => stepImageZoom(z, -IMAGE_ZOOM_STEP))}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+              >
+                <ZoomOut className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="image-lightbox-zoom-reset"
+                aria-label="Resetar zoom para 100%"
+                title="Resetar zoom (100%)"
+                onClick={() => setImageZoom(1)}
+                className="flex h-9 items-center gap-1.5 rounded-xl bg-white/5 px-2.5 text-xs font-semibold tabular-nums text-slate-100 transition hover:bg-white/15"
+              >
+                <span>{zoomPercent}%</span>
+                {imageZoom !== 1 && <RotateCcw className="h-3.5 w-3.5 opacity-80" />}
+              </button>
+              <button
+                type="button"
+                data-testid="image-lightbox-zoom-in"
+                aria-label="Aumentar zoom"
+                title="Aumentar zoom (+)"
+                disabled={imageZoom >= IMAGE_ZOOM_MAX}
+                onClick={() => setImageZoom((z) => stepImageZoom(z, IMAGE_ZOOM_STEP))}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
+              >
+                <ZoomIn className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="image-lightbox-download"
+                aria-label="Baixar imagem"
+                title="Baixar imagem"
+                disabled={isDownloadingImage}
+                onClick={() => void handleDownloadImage()}
+                className="ml-1 inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600/90 px-3 text-xs font-semibold text-white transition hover:bg-blue-500 disabled:opacity-60"
+              >
+                {isDownloadingImage ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                <span className="hidden sm:inline">Baixar</span>
+              </button>
+              <button
+                type="button"
+                data-testid="image-lightbox-close"
+                aria-label="Fechar visualizador"
+                title="Fechar (Esc)"
+                onClick={() => setPreviewOpen(false)}
+                className="ml-1 flex h-9 w-9 items-center justify-center rounded-xl text-slate-300 transition hover:bg-white/15 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </DialogHeader>
+
+          <div
+            className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/45 p-4 sm:p-6"
+            onWheel={(event) => {
+              if (event.ctrlKey || event.metaKey || imageZoom !== 1) {
+                event.preventDefault();
+                setImageZoom((z) =>
+                  stepImageZoom(z, event.deltaY < 0 ? IMAGE_ZOOM_STEP : -IMAGE_ZOOM_STEP)
+                );
+              }
+            }}
+          >
+            <img
+              src={effectiveUrl}
+              alt={alt}
+              onClick={() => setImageZoom((z) => (z === 1 ? 2 : 1))}
+              style={{
+                width: imageZoom > 1 ? `${Math.round(imageZoom * 100)}%` : undefined,
+                maxWidth: imageZoom > 1 ? "none" : "100%",
+                maxHeight: imageZoom > 1 ? "none" : "100%",
+                transform: imageZoom < 1 ? `scale(${imageZoom})` : undefined,
+              }}
+              className={
+                imageZoom > 1
+                  ? "cursor-zoom-out rounded-xl object-contain shadow-2xl transition-all duration-150 select-none"
+                  : "cursor-zoom-in rounded-xl object-contain shadow-2xl transition-all duration-150 select-none"
+              }
+            />
+          </div>
+
+          {captionText && (
+            <div className="border-t border-white/10 bg-slate-900/85 px-5 py-3 text-center text-sm text-slate-200">
+              {captionText}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </>;

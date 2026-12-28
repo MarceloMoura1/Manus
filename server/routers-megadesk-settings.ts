@@ -1572,4 +1572,205 @@ export const megadeskSettingsRouter = router({
         crmClients: Number((crmRows as any[])[0]?.total ?? 0),
       };
     }),
+
+  // ════════════════════════════════════════════════════════════════════════════
+  // ABA ATENDIMENTO — Resposta automática e Atalhos de Mensagens (/chave)
+  // Acessível a todos os usuários autenticados (isolado por client_id + user_id)
+  // ════════════════════════════════════════════════════════════════════════════
+
+  getAttendanceSettings: megadeskProcedure.query(async ({ ctx }) => {
+    const clientId = ctx.tenantId;
+    const userId = ctx.operationalUserId;
+    if (!clientId || !userId) {
+      throw new TRPCError({
+        code: "UNAUTHORIZED",
+        message: "Identidade operacional ausente.",
+      });
+    }
+    const pool = getPool();
+    const [[settingsRows], [shortcutRows]] = await Promise.all([
+      pool
+        .execute(
+          `SELECT auto_response_enabled AS autoResponseEnabled,
+                  auto_response_message AS autoResponseMessage
+           FROM megadesk_user_settings
+           WHERE client_id = ? AND user_id = ?
+           LIMIT 1`,
+          [clientId, userId]
+        )
+        .catch(() => [[]]) as Promise<[any[], unknown]>,
+      pool
+        .execute(
+          `SELECT id, shortcut_key AS shortcutKey, shortcut_message AS shortcutMessage
+           FROM megadesk_user_shortcuts
+           WHERE client_id = ? AND user_id = ?
+           ORDER BY shortcut_key ASC`,
+          [clientId, userId]
+        )
+        .catch(() => [[]]) as Promise<[any[], unknown]>,
+    ]);
+
+    const setting = (settingsRows as any[])?.[0];
+    return {
+      autoReplyEnabled: Boolean(Number(setting?.autoResponseEnabled ?? 0)),
+      autoReplyMessage: String(setting?.autoResponseMessage ?? ""),
+      shortcuts: (Array.isArray(shortcutRows) ? shortcutRows : []).map(
+        (row: any) => ({
+          id: String(row.id ?? ""),
+          key: String(row.shortcutKey ?? ""),
+          message: String(row.shortcutMessage ?? ""),
+        })
+      ),
+    };
+  }),
+
+  saveAttendanceAutoResponse: megadeskProcedure
+    .input(
+      z.object({
+        autoReplyEnabled: z.boolean(),
+        autoReplyMessage: z.string().max(4000).default(""),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const clientId = ctx.tenantId;
+      const userId = ctx.operationalUserId;
+      if (!clientId || !userId) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Identidade operacional ausente.",
+        });
+      }
+      const pool = getPool();
+      const [existing] = (await pool.execute(
+        `SELECT id FROM megadesk_user_settings WHERE client_id = ? AND user_id = ? LIMIT 1`,
+        [clientId, userId]
+      )) as any[];
+
+      if (Array.isArray(existing) && existing.length > 0) {
+        await pool.execute(
+          `UPDATE megadesk_user_settings
+           SET auto_response_enabled = ?, auto_response_message = ?
+           WHERE client_id = ? AND user_id = ?`,
+          [
+            input.autoReplyEnabled ? 1 : 0,
+            input.autoReplyMessage.trim() || null,
+            clientId,
+            userId,
+          ]
+        );
+      } else {
+        await pool.execute(
+          `INSERT INTO megadesk_user_settings
+             (id, client_id, user_id, auto_response_enabled, auto_response_message)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            randomUUID(),
+            clientId,
+            userId,
+            input.autoReplyEnabled ? 1 : 0,
+            input.autoReplyMessage.trim() || null,
+          ]
+        );
+      }
+      return { success: true };
+    }),
+
+  upsertUserShortcut: megadeskProcedure
+    .input(
+      z.object({
+        key: z.string().trim().min(1, "Informe a chave do atalho.").max(80),
+        message: z
+          .string()
+          .trim()
+          .min(1, "Informe a mensagem do atalho.")
+          .max(4000),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const clientId = ctx.tenantId;
+      const userId = ctx.operationalUserId;
+      if (!clientId || !userId) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Identidade operacional ausente.",
+        });
+      }
+      const normalizedKey = input.key
+        .replace(/^\/+/, "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/\s+/g, "_")
+        .replace(/[^a-z0-9_]/g, "")
+        .slice(0, 50);
+
+      if (!normalizedKey) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Use letras, números ou _ na chave do atalho (ex.: saudacao).",
+        });
+      }
+
+      const pool = getPool();
+      const [existing] = (await pool.execute(
+        `SELECT id FROM megadesk_user_shortcuts
+         WHERE client_id = ? AND user_id = ? AND shortcut_key = ?
+         LIMIT 1`,
+        [clientId, userId, normalizedKey]
+      )) as any[];
+
+      let id: string;
+      if (Array.isArray(existing) && existing.length > 0) {
+        id = String(existing[0].id);
+        await pool.execute(
+          `UPDATE megadesk_user_shortcuts
+           SET shortcut_message = ?
+           WHERE client_id = ? AND user_id = ? AND shortcut_key = ?`,
+          [input.message, clientId, userId, normalizedKey]
+        );
+      } else {
+        id = randomUUID();
+        await pool.execute(
+          `INSERT INTO megadesk_user_shortcuts
+             (id, client_id, user_id, shortcut_key, shortcut_message)
+           VALUES (?, ?, ?, ?, ?)`,
+          [id, clientId, userId, normalizedKey, input.message]
+        );
+      }
+
+      return { id, key: normalizedKey, message: input.message };
+    }),
+
+  deleteUserShortcut: megadeskProcedure
+    .input(
+      z.object({
+        key: z.string().trim().min(1).max(80),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      const clientId = ctx.tenantId;
+      const userId = ctx.operationalUserId;
+      if (!clientId || !userId) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Identidade operacional ausente.",
+        });
+      }
+      const normalizedKey = input.key
+        .replace(/^\/+/, "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/\s+/g, "_")
+        .replace(/[^a-z0-9_]/g, "")
+        .slice(0, 50);
+
+      const pool = getPool();
+      await pool.execute(
+        `DELETE FROM megadesk_user_shortcuts
+         WHERE client_id = ? AND user_id = ? AND shortcut_key = ?`,
+        [clientId, userId, normalizedKey]
+      );
+      return { success: true };
+    }),
 });

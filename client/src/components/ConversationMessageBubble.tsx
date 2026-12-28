@@ -105,6 +105,78 @@ export function conversationMessageBubbleStyle(
   };
 }
 
+export interface ConversationBubbleTextColors {
+  isLightSurface: boolean;
+  senderNameClass: string;
+  metadataClass: string;
+  editedBadgeClass: string;
+  quoteClass: string;
+  getReceiptTone: (
+    status: "pending" | "sent" | "delivered" | "read" | "played" | "failed"
+  ) => string;
+}
+
+/**
+ * Guarantees crisp readability of sender name, timestamp, edited badge, quoted preview
+ * and delivery ticks inside any message bubble — especially when the bubble uses a light
+ * custom colour (e.g. #FFFFFF, #DBEAFE, #DCFCE7, #FEF3C7) in light or dark theme.
+ */
+export function resolveConversationBubbleTextColors(
+  direction: ConversationBubbleDirection,
+  preference?: ConversationBackgroundPreference | null,
+  explicitStyle?: CSSProperties
+): ConversationBubbleTextColors {
+  const normalized = normalizeConversationBackgroundPreference(preference);
+  const customBg =
+    direction === "incoming"
+      ? normalized.incomingBubbleColor
+      : normalized.outgoingBubbleColor;
+
+  let isLightSurface: boolean;
+  if (explicitStyle?.color === "#0F172A") {
+    isLightSurface = true;
+  } else if (explicitStyle?.color === "#FFFFFF") {
+    isLightSurface = false;
+  } else if (customBg) {
+    isLightSurface = conversationBubbleForegroundColor(customBg) === "#0F172A";
+  } else if (normalized.bubbleStyle === "neon_border") {
+    isLightSurface = false;
+  } else {
+    // Legacy defaults: incoming is white (light), outgoing is blue-violet gradient (dark)
+    isLightSurface = direction === "incoming";
+  }
+
+  if (isLightSurface) {
+    return {
+      isLightSurface: true,
+      senderNameClass: "text-slate-900",
+      metadataClass: "text-slate-600",
+      editedBadgeClass: "text-slate-500",
+      quoteClass:
+        "border-slate-500/70 bg-slate-900/10 text-slate-800 hover:bg-slate-900/15 focus-visible:ring-slate-600",
+      getReceiptTone: (status) => {
+        if (status === "read" || status === "played") return "text-sky-600";
+        if (status === "failed") return "text-rose-600";
+        return "text-slate-600";
+      },
+    };
+  }
+
+  return {
+    isLightSurface: false,
+    senderNameClass: "text-white",
+    metadataClass: "text-white/85",
+    editedBadgeClass: "text-white/80",
+    quoteClass:
+      "border-white/50 bg-slate-950/35 text-slate-100 hover:bg-slate-950/45 focus-visible:ring-white",
+    getReceiptTone: (status) => {
+      if (status === "read" || status === "played") return "text-sky-200";
+      if (status === "failed") return "text-rose-200";
+      return "text-white/80";
+    },
+  };
+}
+
 /** Shared visual primitive for real and preview conversation messages. */
 export function ConversationMessageBubble({
   direction,

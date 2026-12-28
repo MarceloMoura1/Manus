@@ -22,6 +22,13 @@ import {
 import { toast } from 'sonner';
 import { UserPersonalizationTab } from '@/components/UserPersonalizationTab';
 import { NotificationSettingsTab } from '@/components/NotificationSettingsTab';
+import {
+  normalizeAttendanceShortcutsList,
+  normalizeShortcutKey,
+  readLocalAttendanceShortcuts,
+  writeLocalAttendanceShortcuts,
+  type AttendanceShortcut,
+} from '@/lib/attendance-shortcuts';
 import { BotConfigPage } from './BotConfigPage';
 import { TeamTab } from './settings/TeamTab';
 
@@ -1263,31 +1270,108 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
   const [confirmPassword, setConfirmPassword] = useState('');
 
   // ─── Aba: Atendimento ─────────────────────────────────────────────────────
-  const [attendanceSettings, setAttendanceSettings] = useState({
+  const settingsUtils = trpc.useUtils();
+  const attendanceSettingsQuery = trpc.megadeskSettings.getAttendanceSettings.useQuery(
+    undefined,
+    { enabled: Boolean(clientId), staleTime: 30_000, refetchOnWindowFocus: false }
+  );
+  const saveAutoResponseMut = trpc.megadeskSettings.saveAttendanceAutoResponse.useMutation();
+  const upsertShortcutMut = trpc.megadeskSettings.upsertUserShortcut.useMutation();
+  const deleteShortcutMut = trpc.megadeskSettings.deleteUserShortcut.useMutation();
+
+  const [attendanceSettings, setAttendanceSettings] = useState<{
+    autoReplyEnabled: boolean;
+    autoReplyMessage: string;
+    shortcuts: AttendanceShortcut[];
+  }>(() => ({
     autoReplyEnabled: false,
     autoReplyMessage: '',
-    shortcuts: [] as Array<{ key: string; message: string }>,
-  });
+    shortcuts: readLocalAttendanceShortcuts(),
+  }));
   const [newShortcutKey, setNewShortcutKey] = useState('');
   const [newShortcutMessage, setNewShortcutMessage] = useState('');
 
-  const addShortcut = () => {
-    if (newShortcutKey && newShortcutMessage) {
-      setAttendanceSettings(prev => ({
-        ...prev,
-        shortcuts: [...prev.shortcuts, { key: newShortcutKey, message: newShortcutMessage }],
-      }));
-      setNewShortcutKey('');
-      setNewShortcutMessage('');
-      toast.success('Atalho adicionado!');
+  useEffect(() => {
+    if (!attendanceSettingsQuery.data) return;
+    const normalizedShortcuts = normalizeAttendanceShortcutsList(
+      attendanceSettingsQuery.data.shortcuts
+    );
+    writeLocalAttendanceShortcuts(normalizedShortcuts);
+    setAttendanceSettings({
+      autoReplyEnabled: Boolean(attendanceSettingsQuery.data.autoReplyEnabled),
+      autoReplyMessage: attendanceSettingsQuery.data.autoReplyMessage ?? '',
+      shortcuts: normalizedShortcuts,
+    });
+  }, [attendanceSettingsQuery.data]);
+
+  const saveAutoReply = async (nextEnabled: boolean, nextMessage: string) => {
+    setAttendanceSettings(prev => ({
+      ...prev,
+      autoReplyEnabled: nextEnabled,
+      autoReplyMessage: nextMessage,
+    }));
+    try {
+      await saveAutoResponseMut.mutateAsync({
+        autoReplyEnabled: nextEnabled,
+        autoReplyMessage: nextMessage,
+      });
+      await settingsUtils.megadeskSettings.getAttendanceSettings.invalidate();
+      toast.success('Configuração de resposta automática salva!');
+    } catch (error: any) {
+      toast.error(error?.message || 'Não foi possível salvar a resposta automática.');
     }
   };
 
-  const removeShortcut = (index: number) => {
-    setAttendanceSettings(prev => ({
-      ...prev,
-      shortcuts: prev.shortcuts.filter((_, i) => i !== index),
-    }));
+  const addShortcut = async () => {
+    const normalizedKey = normalizeShortcutKey(newShortcutKey);
+    const trimmedMessage = newShortcutMessage.trim();
+    if (!normalizedKey) {
+      toast.error('Informe uma chave válida para o atalho (ex: saudacao).');
+      return;
+    }
+    if (!trimmedMessage) {
+      toast.error('Digite a mensagem do atalho.');
+      return;
+    }
+
+    const optimisticList = normalizeAttendanceShortcutsList([
+      ...attendanceSettings.shortcuts.filter(s => s.key !== normalizedKey),
+      { key: normalizedKey, message: trimmedMessage },
+    ]);
+    setAttendanceSettings(prev => ({ ...prev, shortcuts: optimisticList }));
+    writeLocalAttendanceShortcuts(optimisticList);
+    setNewShortcutKey('');
+    setNewShortcutMessage('');
+
+    try {
+      await upsertShortcutMut.mutateAsync({
+        key: normalizedKey,
+        message: trimmedMessage,
+      });
+      await settingsUtils.megadeskSettings.getAttendanceSettings.invalidate();
+      toast.success(`Atalho /${normalizedKey} salvo! Use /${normalizedKey} em Conversas.`);
+    } catch (error: any) {
+      toast.warning(
+        error?.message
+          ? `Salvo localmente (erro ao sincronizar: ${error.message})`
+          : `Atalho /${normalizedKey} salvo localmente.`
+      );
+    }
+  };
+
+  const removeShortcut = async (shortcutKey: string) => {
+    const normalizedKey = normalizeShortcutKey(shortcutKey);
+    const nextList = attendanceSettings.shortcuts.filter(s => s.key !== normalizedKey);
+    setAttendanceSettings(prev => ({ ...prev, shortcuts: nextList }));
+    writeLocalAttendanceShortcuts(nextList);
+
+    try {
+      await deleteShortcutMut.mutateAsync({ key: normalizedKey });
+      await settingsUtils.megadeskSettings.getAttendanceSettings.invalidate();
+      toast.success(`Atalho /${normalizedKey} removido.`);
+    } catch {
+      toast.info(`Atalho /${normalizedKey} removido localmente.`);
+    }
   };
 
   // ─── Helper: Status card ──────────────────────────────────────────────────
@@ -1660,7 +1744,11 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                     <p className="font-medium text-slate-900 dark:text-slate-100">Resposta Automática</p>
                     <p className="text-sm text-slate-500 dark:text-slate-400">Enviar resposta automática quando offline</p>
                   </div>
-                  <Switch checked={attendanceSettings.autoReplyEnabled} onCheckedChange={(v) => setAttendanceSettings(p => ({ ...p, autoReplyEnabled: v }))} />
+                  <Switch
+                    checked={attendanceSettings.autoReplyEnabled}
+                    disabled={saveAutoResponseMut.isPending}
+                    onCheckedChange={(v) => void saveAutoReply(v, attendanceSettings.autoReplyMessage)}
+                  />
                 </div>
                 {attendanceSettings.autoReplyEnabled && (
                   <div className="space-y-2">
@@ -1672,43 +1760,96 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                       className="w-full p-2.5 bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-lg text-sm outline-none focus:border-blue-500"
                       rows={3}
                     />
+                    <div className="flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={saveAutoResponseMut.isPending}
+                        onClick={() => void saveAutoReply(attendanceSettings.autoReplyEnabled, attendanceSettings.autoReplyMessage)}
+                        className="bg-blue-600 hover:bg-blue-700 text-white"
+                      >
+                        <Save className="w-3.5 h-3.5 mr-1.5" />
+                        {saveAutoResponseMut.isPending ? 'Salvando...' : 'Salvar mensagem'}
+                      </Button>
+                    </div>
                   </div>
                 )}
                 <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-4">
-                  <p className="font-medium text-slate-900 dark:text-slate-100">Atalhos de Mensagens</p>
-                  <p className="text-sm text-slate-500 dark:text-slate-400">Digite / seguido da chave para usar o atalho</p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-medium text-slate-900 dark:text-slate-100">Atalhos de Mensagens</p>
+                      <p className="text-sm text-slate-500 dark:text-slate-400">Digite <code className="rounded bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-xs font-semibold">/chave</code> na caixa de mensagem em <strong>Atendimento &gt; Conversas</strong> para inserir rapidamente.</p>
+                    </div>
+                    {attendanceSettings.shortcuts.length > 0 && (
+                      <Badge variant="secondary" className="shrink-0">
+                        {attendanceSettings.shortcuts.length} {attendanceSettings.shortcuts.length === 1 ? 'atalho' : 'atalhos'}
+                      </Badge>
+                    )}
+                  </div>
                   <div className="space-y-2">
-                    <Input
-                      className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
-                      placeholder="Chave do atalho (ex: saudacao)"
-                      value={newShortcutKey}
-                      onChange={(e) => setNewShortcutKey(e.target.value)}
-                    />
+                    <div className="relative">
+                      <Input
+                        data-testid="attendance-shortcut-key-input"
+                        className="bg-slate-50 dark:bg-slate-900/90 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                        placeholder="Chave do atalho (ex: saudacao, pix, endereco)"
+                        value={newShortcutKey}
+                        onChange={(e) => setNewShortcutKey(e.target.value)}
+                      />
+                      {normalizeShortcutKey(newShortcutKey) && (
+                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded bg-blue-100 dark:bg-blue-950/70 px-2 py-0.5 text-xs font-mono font-semibold text-blue-700 dark:text-blue-300">
+                          /{normalizeShortcutKey(newShortcutKey)}
+                        </span>
+                      )}
+                    </div>
                     <textarea
-                      placeholder="Mensagem do atalho..."
+                      data-testid="attendance-shortcut-message-input"
+                      placeholder="Mensagem completa que será inserida ao digitar o atalho..."
                       value={newShortcutMessage}
                       onChange={(e) => setNewShortcutMessage(e.target.value)}
                       className="w-full p-2.5 bg-slate-50 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded-lg text-sm outline-none focus:border-blue-500"
-                      rows={2}
+                      rows={3}
                     />
-                    <Button onClick={addShortcut} className="w-full bg-blue-600 hover:bg-blue-700 text-white">
-                      <Plus className="w-4 h-4 mr-2" /> Adicionar Atalho
+                    <Button
+                      type="button"
+                      data-testid="attendance-shortcut-add-button"
+                      disabled={upsertShortcutMut.isPending}
+                      onClick={() => void addShortcut()}
+                      className="w-full bg-blue-600 hover:bg-blue-700 text-white"
+                    >
+                      {upsertShortcutMut.isPending ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <Plus className="w-4 h-4 mr-2" />
+                      )}
+                      Adicionar Atalho
                     </Button>
                   </div>
-                  {attendanceSettings.shortcuts.length > 0 && (
-                    <div className="space-y-2">
-                      {attendanceSettings.shortcuts.map((shortcut, index) => (
-                        <div key={index} className="flex items-center justify-between p-3 bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
-                          <div>
-                            <p className="font-medium text-sm text-slate-900 dark:text-slate-100">/{shortcut.key}</p>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">{shortcut.message}</p>
+                  {attendanceSettings.shortcuts.length > 0 ? (
+                    <div className="space-y-2" data-testid="attendance-shortcuts-list">
+                      {attendanceSettings.shortcuts.map((shortcut) => (
+                        <div key={shortcut.key} className="flex items-start justify-between gap-3 p-3 bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-mono font-semibold text-sm text-blue-700 dark:text-blue-300">/{shortcut.key}</p>
+                            <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-slate-600 dark:text-slate-300">{shortcut.message}</p>
                           </div>
-                          <Button onClick={() => removeShortcut(index)} variant="ghost" size="sm" className="text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60">
+                          <Button
+                            type="button"
+                            onClick={() => void removeShortcut(shortcut.key)}
+                            disabled={deleteShortcutMut.isPending}
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Remover atalho /${shortcut.key}`}
+                            className="shrink-0 text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60"
+                          >
                             <Trash2 className="w-4 h-4" />
                           </Button>
                         </div>
                       ))}
                     </div>
+                  ) : (
+                    <p className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                      Nenhum atalho cadastrado ainda. Cadastre acima (ex.: <code className="font-mono">/saudacao</code>) e ele ficará disponível imediatamente no campo de mensagem em Conversas.
+                    </p>
                   )}
                 </div>
               </CardContent>

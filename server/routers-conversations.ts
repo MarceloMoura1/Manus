@@ -15,6 +15,10 @@ import {
   sanitizeContactAvatarUrl,
   scheduleMissingContactAvatarsHydration,
 } from "./contact-avatar";
+import {
+  createConversationInternalNote,
+  listConversationInternalNotes,
+} from "./conversation-internal-notes";
 
 const id = z.string().min(1).max(80);
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inv\u00e1lida.");
@@ -766,5 +770,53 @@ export const conversationsRouter = router({
           },
         }
       );
+    }),
+
+  listInternalNotes: megadeskProcedure
+    .input(
+      z.object({
+        conversationId: id,
+        limit: z.number().int().min(1).max(200).default(100),
+      })
+    )
+    .query(async ({ input, ctx }) => {
+      requireConversationAccess(ctx);
+      return listConversationInternalNotes(getPool(), {
+        clientId: ctx.tenantId,
+        conversationId: input.conversationId,
+        limit: input.limit,
+      });
+    }),
+
+  addInternalNote: megadeskProcedure
+    .input(
+      z.object({
+        conversationId: id,
+        content: z
+          .string()
+          .trim()
+          .min(1, "A nota interna não pode ficar vazia.")
+          .max(4000, "A nota interna deve ter no máximo 4.000 caracteres."),
+      })
+    )
+    .mutation(async ({ input, ctx }) => {
+      requireConversationAccess(ctx);
+      const note = await createConversationInternalNote(getPool(), {
+        clientId: ctx.tenantId,
+        conversationId: input.conversationId,
+        authorUserId: ctx.operationalUserId ?? null,
+        authorFallbackName: ctx.user?.name ?? ctx.userEmail ?? "Equipe",
+        content: input.content,
+      });
+      await emitOperationalTenantEventAsync(
+        ctx.tenantId,
+        "conversation:internal_note",
+        {
+          clientId: ctx.tenantId,
+          conversationId: input.conversationId,
+          note,
+        }
+      ).catch(() => undefined);
+      return note;
     }),
 });

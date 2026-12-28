@@ -41,13 +41,16 @@ import type { CrmWhatsAppIntent } from "../../../shared/crm";
 import { normalizeContactPhone } from "../../../shared/contact-phone";
 import { ConversationMedia } from "@/components/ConversationMedia";
 import { ConversationBackground } from "@/components/ConversationBackground";
-import { conversationMessageBubbleStyle } from "@/components/ConversationMessageBubble";
+import {
+  conversationMessageBubbleStyle,
+  resolveConversationBubbleTextColors,
+} from "@/components/ConversationMessageBubble";
 import { ConversationDetailsPanel } from "@/components/ConversationDetailsPanel";
 import { ConversationListItem } from "@/components/ConversationListItem";
 import { ContactAvatar } from "@/components/ContactAvatar";
 import { applyLocallyReadConversations, clearConversationUnreadInList } from "@/lib/conversation-unread";
 import { ConversationActivityEvent } from "@/components/ConversationActivityEvent";
-import { formatConversationTime, formatDate, formatTime } from "@/lib/conversationDateTime";
+import { formatConversationTime, formatDate, formatDateTime, formatTime } from "@/lib/conversationDateTime";
 import {
   appendSocketMessageToTimelineCache,
   buildConversationPreviewFingerprint,
@@ -63,6 +66,16 @@ import {
   queueAttendanceLaunchIntent,
 } from "@/lib/attendance-launch-intent";
 import { useUserPersonalization } from "@/hooks/useUserPersonalization";
+import {
+  ATTENDANCE_SHORTCUTS_EVENT,
+  applyAttendanceShortcut,
+  detectActiveSlashShortcutQuery,
+  filterAttendanceShortcuts,
+  normalizeAttendanceShortcutsList,
+  readLocalAttendanceShortcuts,
+  writeLocalAttendanceShortcuts,
+  type AttendanceShortcut,
+} from "@/lib/attendance-shortcuts";
 import { useRealtimeNotificationsMonitor } from "@/hooks/useRealtimeNotificationsMonitor";
 import {
   NOTIFICATION_CONVERSATION_INTENT_KEY,
@@ -1947,21 +1960,61 @@ function ConversationMessageItem({
 }: ConversationMessageItemProps) {
   const [hovered, setHovered] = React.useState(false);
 
-  const isAgent = isAgentProp ?? (msg.sender === 'agent' || msg.from === 'agent' || msg.direction === 'outbound' || msg.sender === 'operator' || msg.from === 'operator');
+  const isInternalNote =
+    msg.isInternalNote === true ||
+    msg.type === 'internal_note' ||
+    msg.sender === 'internal_note';
+  const isAgent = !isInternalNote && (isAgentProp ?? (msg.sender === 'agent' || msg.from === 'agent' || msg.direction === 'outbound' || msg.sender === 'operator' || msg.from === 'operator'));
   const msgText = msg.text || msg.message || '';
   const msgTime = formatConversationTime(msg.timestamp);
   const msgType = msg.type || 'text';
   const receipt = isAgent ? outboundReceipt(msg.status, msg.pending === true) : null;
   const isShortText = msgType === 'text' && msgText.trim().length <= 72;
   const messageId = typeof msg.id === 'string' ? msg.id : '';
-  const canReply = Boolean(messageId) && !msg.pending;
-  const canEdit = Boolean(selectEditTarget) && canEditConversationMessage(msg, isAgent);
+  const canReply = !isInternalNote && Boolean(messageId) && !msg.pending;
+  const canEdit = !isInternalNote && Boolean(selectEditTarget) && canEditConversationMessage(msg, isAgent);
+  const resolvedBubbleStyle =
+    style || conversationMessageBubbleStyle(isAgent ? "outgoing" : "incoming", conversationBackground);
+  const bubbleTextColors = resolveConversationBubbleTextColors(
+    isAgent ? "outgoing" : "incoming",
+    conversationBackground,
+    resolvedBubbleStyle
+  );
+
+  if (isInternalNote) {
+    return (
+      <div
+        key={msg.id ?? `internal-note-${idx}`}
+        data-message-id={messageId || undefined}
+        data-testid="conversation-internal-note"
+        className="flex justify-center"
+      >
+        <div className="min-w-0 w-full max-w-[92%] md:max-w-lg rounded-2xl border border-amber-300/90 border-l-4 border-l-amber-500 bg-amber-50/95 px-4 py-3 text-amber-950 shadow-sm dark:border-amber-600/60 dark:border-l-amber-400 dark:bg-amber-950/60 dark:text-amber-50 group-data-[theme=dark]:border-amber-600/60 group-data-[theme=dark]:border-l-amber-400 group-data-[theme=dark]:bg-amber-950/60 group-data-[theme=dark]:text-amber-50">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200 group-data-[theme=dark]:text-amber-200">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300 group-data-[theme=dark]:text-amber-300" aria-hidden="true" />
+              <span>{operatorDisplayName(msg)}</span>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200 group-data-[theme=dark]:bg-amber-500/20 group-data-[theme=dark]:text-amber-200">
+              Nota interna · Visível só para a equipe
+            </span>
+          </div>
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed">
+            {msgText}
+          </p>
+          <div className="mt-2 flex items-center justify-end text-[11px] font-medium text-amber-800/80 dark:text-amber-200/75 group-data-[theme=dark]:text-amber-200/75">
+            <time>{formatDateTime(msg.timestamp) || msgTime}</time>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const renderContent = () => {
     if (msgType === 'image') {
       return (
         <div className="space-y-2">
-          <ConversationMedia conversationId={selectedConvId} message={msg} fallback={<Image className="w-5 h-5" />} />
+          <ConversationMedia conversationId={selectedConvId} message={msg} caption={msgText} fallback={<Image className="w-5 h-5" />} />
           {msgText && !/^\[imagem\]$/i.test(msgText) && <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{msgText}</p>}
         </div>
       );
@@ -2038,7 +2091,8 @@ function ConversationMessageItem({
       >
         <div
           data-testid="conversation-message-bubble"
-          style={style || conversationMessageBubbleStyle(isAgent ? "outgoing" : "incoming", conversationBackground)}
+          data-bubble-surface={bubbleTextColors.isLightSurface ? "light" : "dark"}
+          style={resolvedBubbleStyle}
           className={`max-w-full overflow-hidden break-words [overflow-wrap:anywhere] rounded-2xl px-4 transition-shadow ${isAgent ? 'py-2.5' : 'py-3'} ${highlightedMessageId === messageId ? 'ring-2 ring-inset ring-violet-400' : ''} ${isAgent
             ? 'rounded-tr-sm bg-gradient-to-br from-blue-500 to-violet-600 text-white shadow-[0_1px_2px_rgba(15,23,42,0.14)]'
             : 'rounded-tl-sm border border-slate-100 bg-white text-slate-800 shadow-sm'
@@ -2054,22 +2108,30 @@ function ConversationMessageItem({
               }}
               className={cn(
                 'mb-2 block w-full rounded-lg border-l-2 px-2.5 py-2 text-left text-xs transition focus-visible:outline-none focus-visible:ring-2 disabled:cursor-default disabled:opacity-70',
-                isAgent
-                  ? 'border-white/50 bg-slate-900/35 text-slate-100 hover:bg-slate-900/45 focus-visible:ring-white'
-                  : 'border-violet-400 bg-slate-50 text-slate-600 hover:bg-violet-50 focus-visible:ring-violet-500 dark:bg-slate-900/40 dark:text-slate-200 dark:hover:bg-slate-900/55 group-data-[theme=dark]:bg-slate-900/40 group-data-[theme=dark]:text-slate-200 group-data-[theme=dark]:hover:bg-slate-900/55'
+                bubbleTextColors.quoteClass
               )}
             >
               <span className="block truncate font-bold">{replyAuthor(msg.replyTo)}</span>
               <span className="block truncate opacity-90">{replyPreview(msg.replyTo)}</span>
             </button>
           )}
-          {isAgent && <p className="mb-1.5 text-xs font-bold text-white">{operatorDisplayName(msg)}</p>}
+          {isAgent && (
+            <p
+              data-testid="conversation-message-sender"
+              className={cn("mb-1.5 text-xs font-bold", bubbleTextColors.senderNameClass)}
+            >
+              {operatorDisplayName(msg)}
+            </p>
+          )}
           {renderContent()}
-          <div data-testid="conversation-message-metadata" className={`mt-2 flex items-center justify-end gap-1.5 text-xs ${isAgent ? 'text-blue-100' : 'text-slate-400'}`}>
+          <div
+            data-testid="conversation-message-metadata"
+            className={cn("mt-2 flex items-center justify-end gap-1.5 text-xs", bubbleTextColors.metadataClass)}
+          >
             {msg.editedAt && (
               <span
                 data-testid="conversation-message-edited-badge"
-                className={cn("italic text-[11px] opacity-85", isAgent ? "text-blue-100/90" : "text-slate-400 dark:text-slate-500")}
+                className={cn("italic text-[11px] opacity-90", bubbleTextColors.editedBadgeClass)}
                 title={`Editada às ${formatConversationTime(msg.editedAt)}`}
               >
                 Editada
@@ -2083,7 +2145,7 @@ function ConversationMessageItem({
                 data-icon={receipt.icon}
                 aria-label={receipt.label}
                 title={receipt.label}
-                className={cn("inline-flex items-center", receipt.tone)}
+                className={cn("inline-flex items-center", bubbleTextColors.getReceiptTone(receipt.status))}
               >
                 {receipt.icon === 'clock' && <Clock className="h-3.5 w-3.5" aria-hidden="true" />}
                 {receipt.icon === 'check' && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -2236,10 +2298,89 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     previewText: string;
   } | null>(null);
   const [isSavingEdit, setIsSavingEdit] = React.useState(false);
+  const [composerMode, setComposerMode] = React.useState<'message' | 'internal_note'>('message');
+  const [isSavingInternalNote, setIsSavingInternalNote] = React.useState(false);
+  const [attendanceShortcuts, setAttendanceShortcuts] = React.useState<AttendanceShortcut[]>(() =>
+    readLocalAttendanceShortcuts()
+  );
+  const [shortcutHighlightIndex, setShortcutHighlightIndex] = React.useState(0);
+  const [dismissedShortcutToken, setDismissedShortcutToken] = React.useState<string | null>(null);
   const messageInputRef = React.useRef<HTMLInputElement>(null);
 
+  const attendanceSettingsQuery = trpc.megadeskSettings?.getAttendanceSettings?.useQuery?.(
+    undefined,
+    { enabled: Boolean(clientId), staleTime: 30_000, refetchOnWindowFocus: false }
+  );
+
+  React.useEffect(() => {
+    if (!attendanceSettingsQuery?.data?.shortcuts) return;
+    const normalized = normalizeAttendanceShortcutsList(attendanceSettingsQuery.data.shortcuts);
+    writeLocalAttendanceShortcuts(normalized);
+    setAttendanceShortcuts(normalized);
+  }, [attendanceSettingsQuery?.data?.shortcuts]);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncLocalShortcuts = () => setAttendanceShortcuts(readLocalAttendanceShortcuts());
+    window.addEventListener(ATTENDANCE_SHORTCUTS_EVENT, syncLocalShortcuts);
+    window.addEventListener('storage', syncLocalShortcuts);
+    return () => {
+      window.removeEventListener(ATTENDANCE_SHORTCUTS_EVENT, syncLocalShortcuts);
+      window.removeEventListener('storage', syncLocalShortcuts);
+    };
+  }, []);
+
+  const activeSlashMatch = React.useMemo(
+    () => (editTarget ? null : detectActiveSlashShortcutQuery(messageInput)),
+    [editTarget, messageInput]
+  );
+  const matchingShortcuts = React.useMemo(
+    () => (activeSlashMatch ? filterAttendanceShortcuts(attendanceShortcuts, activeSlashMatch.query) : []),
+    [activeSlashMatch, attendanceShortcuts]
+  );
+  const activeSlashToken = activeSlashMatch ? `${activeSlashMatch.startIndex}:${activeSlashMatch.query}` : null;
+  const shortcutsPopoverOpen = Boolean(
+    activeSlashMatch &&
+    attendanceShortcuts.length > 0 &&
+    activeSlashToken !== dismissedShortcutToken
+  );
+
+  React.useEffect(() => {
+    setShortcutHighlightIndex(0);
+    if (!activeSlashToken) setDismissedShortcutToken(null);
+  }, [activeSlashToken]);
+
+  const insertSelectedShortcut = React.useCallback((shortcut: AttendanceShortcut) => {
+    if (!activeSlashMatch) return;
+    const { nextText, nextCursorPosition } = applyAttendanceShortcut(
+      messageInput,
+      activeSlashMatch,
+      shortcut
+    );
+    setMessageInput(nextText);
+    setDismissedShortcutToken(null);
+    window.setTimeout(() => {
+      const input = messageInputRef.current;
+      if (input) {
+        input.focus();
+        input.setSelectionRange?.(nextCursorPosition, nextCursorPosition);
+      }
+    }, 0);
+  }, [activeSlashMatch, messageInput, setMessageInput]);
+
   React.useEffect(() => { replyTargetRef.current = replyTarget; }, [replyTarget]);
-  React.useEffect(() => { setReplyTarget(null); setEditTarget(null); setAttachment(null); }, [selectedConversation]);
+  React.useEffect(() => { setReplyTarget(null); setEditTarget(null); setAttachment(null); setComposerMode('message'); }, [selectedConversation]);
+
+  // Query para notas internas (exclusivo para equipe interna; nunca enviado ao WhatsApp)
+  const internalNotesQuery = trpc.conversations.listInternalNotes?.useQuery?.(
+    { conversationId: selectedConversation ?? '', limit: 200 },
+    {
+      enabled: !!selectedConversation && !!clientId,
+      refetchInterval: 15_000,
+      staleTime: 0,
+    }
+  );
+  const internalNotes = Array.isArray(internalNotesQuery?.data) ? internalNotesQuery.data : [];
 
   React.useEffect(() => {
     if (!attendanceLaunch || attendanceLaunch === handledAttendanceLaunch.current) return;
@@ -2263,11 +2404,12 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const conversationEvents = conversationMessageResult?.events ?? [];
   const conversationTimeline = React.useMemo(() => {
     const persisted = Array.isArray(conversationMessages) ? conversationMessages : [];
+    const reconciled = reconcileConversationMessages(persisted, optimisticMessages);
     return composeConversationTimeline(
-      reconcileConversationMessages(persisted, optimisticMessages),
+      [...reconciled, ...(internalNotes as any[])],
       Array.isArray(conversationEvents) ? conversationEvents : [],
     );
-  }, [conversationEvents, conversationMessages, optimisticMessages]);
+  }, [conversationEvents, conversationMessages, internalNotes, optimisticMessages]);
   const timelineMessages = conversationTimeline.timeline;
   const serverIndeterminateHistory = conversationMessageResult?.indeterminateHistory ?? [];
   const indeterminateConversationHistory = [
@@ -2283,6 +2425,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   const sendMessageMutation = trpc.megadesk.sendMessage.useMutation();
   const sendAttachmentMutation = trpc.megadesk.sendAttachment.useMutation();
   const editMessageMutation = trpc.conversations.editMessage.useMutation();
+  const addInternalNoteMutation = trpc.conversations.addInternalNote?.useMutation?.();
   const markAsReadMutation = trpc.conversations.markAsRead.useMutation();
   const markAsReadMutateRef = React.useRef(markAsReadMutation.mutate);
   markAsReadMutateRef.current = markAsReadMutation.mutate;
@@ -2771,6 +2914,22 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       const targetConvId = data?.conversationId || data?.conversation?.id;
       applyIncomingSocketMessage(targetConvId, data?.message);
     });
+    socket.on('conversation:internal_note', (data?: { clientId?: string; conversationId?: string; note?: any }) => {
+      if (data?.clientId && data.clientId !== clientId) return;
+      const targetConvId = data?.conversationId;
+      if (!targetConvId) return;
+      if (data?.note && utils.conversations.listInternalNotes?.setData) {
+        utils.conversations.listInternalNotes.setData(
+          { conversationId: targetConvId, limit: 200 },
+          (old: any) => {
+            const list = Array.isArray(old) ? old : [];
+            if (list.some((item: any) => item.id === data.note.id)) return list;
+            return [...list, data.note];
+          }
+        );
+      }
+      void utils.conversations.listInternalNotes?.invalidate?.({ conversationId: targetConvId, limit: 200 });
+    });
     socket.on('conversation:message_edited', (data: { clientId?: string; conversationId?: string; messageId?: string; externalMessageId?: string; text?: string; message?: string; editedAt?: string }) => {
       if (data?.clientId && data.clientId !== clientId) return;
       const targetConvId = data?.conversationId || selectedConversationRef.current || '';
@@ -3061,6 +3220,36 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       throw error;
     }
   };
+
+  const saveInternalNote = React.useCallback(async () => {
+    if (!selectedConv || !messageInput.trim() || isSavingInternalNote || !addInternalNoteMutation) return;
+    const targetConversationId = selectedConv.id;
+    const contentToSave = messageInput.trim();
+    setIsSavingInternalNote(true);
+    try {
+      const created = await addInternalNoteMutation.mutateAsync({
+        conversationId: targetConversationId,
+        content: contentToSave,
+      });
+      setMessageInputForConversation(targetConversationId, '');
+      if (utils.conversations.listInternalNotes?.setData) {
+        utils.conversations.listInternalNotes.setData(
+          { conversationId: targetConversationId, limit: 200 },
+          (old: any) => {
+            const list = Array.isArray(old) ? old : [];
+            if (list.some((item: any) => item.id === created.id)) return list;
+            return [...list, created];
+          }
+        );
+      }
+      void utils.conversations.listInternalNotes?.invalidate?.({ conversationId: targetConversationId, limit: 200 });
+      showToast('Nota interna registrada (visível apenas para a equipe).', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Não foi possível salvar a nota interna.', 'error');
+    } finally {
+      setIsSavingInternalNote(false);
+    }
+  }, [addInternalNoteMutation, isSavingInternalNote, messageInput, selectedConv, setMessageInputForConversation, utils.conversations.listInternalNotes]);
 
   const sendCurrentMessage = React.useCallback(async () => {
     if (!selectedConv || (!messageInput.trim() && !attachment) || isSendingMessage) return;
@@ -3563,6 +3752,9 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                 <ContactAvatar
                   avatarUrl={selectedConv.avatarUrl}
                   showAvatar={showContactAvatars}
+                  clickable
+                  contactName={selectedConv.name}
+                  contactSubtitle={selectedConv.company ? `${selectedConv.phone} • ${selectedConv.company}` : selectedConv.phone}
                   initials={getInitials(selectedConv.name)}
                   avatarColor={getAvatarColor(selectedConv.id)}
                   alt={selectedConv.name}
@@ -3707,9 +3899,71 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
             </ConversationBackground>
 
             {/* Input de Mensagem */}
-            <div data-testid="conversation-composer" className="max-w-full flex-shrink-0 border-t border-slate-100 bg-white px-3 pt-3 group-data-[theme=dark]:border-slate-800 group-data-[theme=dark]:bg-slate-900 md:px-6 md:pt-4" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+            <div data-testid="conversation-composer" className="max-w-full flex-shrink-0 border-t border-slate-100 bg-white px-3 pt-3 group-data-[theme=dark]:border-slate-800 group-data-[theme=dark]:bg-slate-900 md:px-6 md:pt-3.5" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+              {/* Alternador: Mensagem ao cliente vs Nota interna */}
+              {!editTarget && (
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Modo de envio no chat"
+                    className="inline-flex rounded-xl border border-slate-200 bg-slate-100/90 p-0.5 dark:border-slate-700 dark:bg-slate-800/80 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:bg-slate-800/80"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={composerMode === 'message'}
+                      data-testid="composer-mode-message"
+                      onClick={() => setComposerMode('message')}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                        composerMode === 'message'
+                          ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-900 dark:text-blue-300 group-data-[theme=dark]:bg-slate-900 group-data-[theme=dark]:text-blue-300'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:text-slate-200'
+                      )}
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>Responder cliente</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={composerMode === 'internal_note'}
+                      data-testid="composer-mode-internal-note"
+                      onClick={() => {
+                        setComposerMode('internal_note');
+                        setReplyTarget(null);
+                        setAttachment(null);
+                        window.setTimeout(() => messageInputRef.current?.focus(), 0);
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                        composerMode === 'internal_note'
+                          ? 'bg-amber-500 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-amber-700 dark:text-slate-400 dark:hover:text-amber-300 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:text-amber-300'
+                      )}
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      <span>Nota interna</span>
+                    </button>
+                  </div>
+                  {attendanceShortcuts.length > 0 && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-slate-400 group-data-[theme=dark]:text-slate-500">
+                      Digite <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] font-semibold text-slate-600 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-300">/</code> para {attendanceShortcuts.length} {attendanceShortcuts.length === 1 ? 'atalho' : 'atalhos'}
+                    </span>
+                  )}
+                </div>
+              )}
+              {composerMode === 'internal_note' && !editTarget && (
+                <div
+                  data-testid="internal-note-mode-banner"
+                  className="mb-2.5 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-600/50 dark:bg-amber-950/50 dark:text-amber-200 group-data-[theme=dark]:border-amber-600/50 group-data-[theme=dark]:bg-amber-950/50 group-data-[theme=dark]:text-amber-200"
+                >
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300 group-data-[theme=dark]:text-amber-300" />
+                  <span><strong>Nota interna:</strong> visível apenas para usuários da equipe. Nunca enviada ao WhatsApp do cliente.</span>
+                </div>
+              )}
               {/* Indicador de status do WhatsApp */}
-              {waConnected === false && (
+              {waConnected === false && composerMode !== 'internal_note' && (
                 <div className="mb-3 px-3 py-2 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-700">
                   <span className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0"></span>
                   <span>WhatsApp desconectado. Vá em <strong>Configurações → WhatsApp</strong> para reconectar.</span>
@@ -3754,32 +4008,116 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
-                <input ref={attachmentInputRef} type="file" className="hidden" accept={outboundAttachmentAccept} onChange={(e) => { const file = e.target.files?.[0]; if (file) prepareAttachment(file); e.currentTarget.value = ''; }} />
-                <button type="button" title="Adicionar anexo" disabled={waConnected === false || isSendingMessage || isSavingEdit || Boolean(editTarget) || isAudioBusy || isRecordingAudio} onClick={() => attachmentInputRef.current?.click()} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Paperclip className="h-5 w-5" /></button>
-                {isRecordingAudio ? (
-                  <div className="order-first flex w-full items-center gap-2 sm:order-none sm:w-auto" role="group" aria-label="Controles da gravação de áudio">
-                    <button type="button" title="Cancelar gravação" aria-label="Cancelar gravação" onClick={() => finishAudioRecording('cancel')} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-red-200 bg-red-50 text-red-600 transition hover:border-red-300 hover:bg-red-100"><X className="h-5 w-5" /></button>
-                    <div className="flex h-11 min-w-20 items-center justify-center gap-2 rounded-2xl border border-red-300 bg-red-50 px-3 text-red-600" role="status" aria-label={`Gravando áudio há ${recordingSeconds} segundos`}><Mic className="h-5 w-5 animate-pulse" /><span className="text-xs font-semibold">{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}</span></div>
-                    <button type="button" title="Enviar áudio" aria-label="Enviar áudio" onClick={() => finishAudioRecording('send')} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white transition hover:bg-blue-700 disabled:opacity-50"><Send className="h-5 w-5" /></button>
-                  </div>
-                ) : isAudioBusy ? (
-                  <div className="order-first flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-700 sm:order-none sm:w-auto" role="status">
-                    <Mic className="h-5 w-5" />
-                    {audioRecordingPhase === 'requesting_permission' ? 'Aguardando microfone…' : audioRecordingPhase === 'sending' ? 'Enviando áudio…' : 'Finalizando áudio…'}
-                  </div>
-                ) : (
-                  <button type="button" title="Gravar áudio" aria-label="Gravar áudio" disabled={waConnected === false || isSendingMessage || isSavingEdit || Boolean(editTarget) || !selectedConversation} onClick={startAudioRecording} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Mic className="h-5 w-5" /></button>
+                {composerMode !== 'internal_note' && (
+                  <>
+                    <input ref={attachmentInputRef} type="file" className="hidden" accept={outboundAttachmentAccept} onChange={(e) => { const file = e.target.files?.[0]; if (file) prepareAttachment(file); e.currentTarget.value = ''; }} />
+                    <button type="button" title="Adicionar anexo" disabled={waConnected === false || isSendingMessage || isSavingEdit || Boolean(editTarget) || isAudioBusy || isRecordingAudio} onClick={() => attachmentInputRef.current?.click()} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Paperclip className="h-5 w-5" /></button>
+                    {isRecordingAudio ? (
+                      <div className="order-first flex w-full items-center gap-2 sm:order-none sm:w-auto" role="group" aria-label="Controles da gravação de áudio">
+                        <button type="button" title="Cancelar gravação" aria-label="Cancelar gravação" onClick={() => finishAudioRecording('cancel')} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-red-200 bg-red-50 text-red-600 transition hover:border-red-300 hover:bg-red-100"><X className="h-5 w-5" /></button>
+                        <div className="flex h-11 min-w-20 items-center justify-center gap-2 rounded-2xl border border-red-300 bg-red-50 px-3 text-red-600" role="status" aria-label={`Gravando áudio há ${recordingSeconds} segundos`}><Mic className="h-5 w-5 animate-pulse" /><span className="text-xs font-semibold">{Math.floor(recordingSeconds / 60)}:{String(recordingSeconds % 60).padStart(2, '0')}</span></div>
+                        <button type="button" title="Enviar áudio" aria-label="Enviar áudio" onClick={() => finishAudioRecording('send')} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white transition hover:bg-blue-700 disabled:opacity-50"><Send className="h-5 w-5" /></button>
+                      </div>
+                    ) : isAudioBusy ? (
+                      <div className="order-first flex h-11 w-full items-center justify-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-700 sm:order-none sm:w-auto" role="status">
+                        <Mic className="h-5 w-5" />
+                        {audioRecordingPhase === 'requesting_permission' ? 'Aguardando microfone…' : audioRecordingPhase === 'sending' ? 'Enviando áudio…' : 'Finalizando áudio…'}
+                      </div>
+                    ) : (
+                      <button type="button" title="Gravar áudio" aria-label="Gravar áudio" disabled={waConnected === false || isSendingMessage || isSavingEdit || Boolean(editTarget) || !selectedConversation} onClick={startAudioRecording} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Mic className="h-5 w-5" /></button>
+                    )}
+                  </>
                 )}
                 <div className="relative min-w-0 flex-[1_1_10rem]">
+                  {shortcutsPopoverOpen && (
+                    <div
+                      data-testid="conversation-shortcuts-popover"
+                      role="listbox"
+                      aria-label="Atalhos de mensagem"
+                      className="absolute bottom-full left-0 right-0 z-30 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:bg-slate-900"
+                    >
+                      <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold text-slate-500 group-data-[theme=dark]:text-slate-400">
+                        <span>Atalhos de mensagem</span>
+                        <span>Enter ou Tab para inserir</span>
+                      </div>
+                      {matchingShortcuts.length > 0 ? (
+                        matchingShortcuts.map((shortcut, index) => {
+                          const isHighlighted = index === shortcutHighlightIndex;
+                          return (
+                            <button
+                              key={shortcut.key}
+                              type="button"
+                              role="option"
+                              aria-selected={isHighlighted}
+                              data-testid={`shortcut-option-${shortcut.key}`}
+                              onMouseDown={(event) => {
+                                event.preventDefault();
+                                insertSelectedShortcut(shortcut);
+                              }}
+                              onMouseEnter={() => setShortcutHighlightIndex(index)}
+                              className={cn(
+                                'flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors',
+                                isHighlighted
+                                  ? 'bg-blue-50 text-blue-900 dark:bg-blue-950/70 dark:text-blue-100 group-data-[theme=dark]:bg-blue-950/70 group-data-[theme=dark]:text-blue-100'
+                                  : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800 group-data-[theme=dark]:text-slate-200 group-data-[theme=dark]:hover:bg-slate-800'
+                              )}
+                            >
+                              <span className="shrink-0 rounded-md bg-blue-100 px-2 py-0.5 font-mono text-xs font-bold text-blue-700 dark:bg-blue-500/20 dark:text-blue-300 group-data-[theme=dark]:bg-blue-500/20 group-data-[theme=dark]:text-blue-300">
+                                /{shortcut.key}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-xs text-slate-600 dark:text-slate-300 group-data-[theme=dark]:text-slate-300">
+                                {shortcut.message}
+                              </span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <p className="px-3 py-2 text-xs text-slate-500 group-data-[theme=dark]:text-slate-400">
+                          Nenhum atalho encontrado para <code className="font-mono font-semibold">/{activeSlashMatch?.query}</code>.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <input
                     ref={messageInputRef}
                     type="text"
-                    placeholder={waConnected === false ? 'WhatsApp desconectado...' : editTarget ? 'Edite sua mensagem e pressione Enter para salvar...' : 'Digite sua mensagem...'}
+                    placeholder={
+                      composerMode === 'internal_note'
+                        ? 'Escreva uma nota interna para a equipe (não enviada ao cliente)...'
+                        : waConnected === false
+                          ? 'WhatsApp desconectado...'
+                          : editTarget
+                            ? 'Edite sua mensagem e pressione Enter para salvar...'
+                            : 'Digite sua mensagem ou / para atalhos...'
+                    }
                     value={messageInput}
-                    disabled={waConnected === false || isAudioBusy || isRecordingAudio || isSavingEdit}
+                    disabled={(composerMode !== 'internal_note' && waConnected === false) || isAudioBusy || isRecordingAudio || isSavingEdit || isSavingInternalNote}
                     onChange={(e) => setMessageInput(e.target.value)}
-                    onPaste={(e) => { if (editTarget) return; const file = Array.from(e.clipboardData.files).find(item => item.type.startsWith('image/')); if (file) { e.preventDefault(); prepareAttachment(file); } }}
+                    onPaste={(e) => { if (editTarget || composerMode === 'internal_note') return; const file = Array.from(e.clipboardData.files).find(item => item.type.startsWith('image/')); if (file) { e.preventDefault(); prepareAttachment(file); } }}
                     onKeyDown={async (e) => {
+                      if (shortcutsPopoverOpen && matchingShortcuts.length > 0) {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setShortcutHighlightIndex((prev) => (prev + 1) % matchingShortcuts.length);
+                          return;
+                        }
+                        if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setShortcutHighlightIndex((prev) => (prev - 1 + matchingShortcuts.length) % matchingShortcuts.length);
+                          return;
+                        }
+                        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                          e.preventDefault();
+                          const chosen = matchingShortcuts[shortcutHighlightIndex] ?? matchingShortcuts[0];
+                          if (chosen) insertSelectedShortcut(chosen);
+                          return;
+                        }
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setDismissedShortcutToken(activeSlashToken);
+                          return;
+                        }
+                      }
                       if (e.key === 'Escape' && editTarget) {
                         e.preventDefault();
                         cancelEditTarget();
@@ -3789,36 +4127,62 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                         e.preventDefault();
                         if (editTarget) {
                           await submitEditedMessage();
+                        } else if (composerMode === 'internal_note') {
+                          await saveInternalNote();
                         } else {
                           await sendCurrentMessage();
                         }
                       }
                     }}
                     className={cn(
-                      'w-full rounded-2xl border bg-slate-50 px-4 py-3 pr-12 text-sm transition-all placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:placeholder:text-slate-500 group-data-[theme=dark]:focus:bg-slate-800',
-                      waConnected === false ? 'border-red-200 bg-red-50 cursor-not-allowed opacity-60 group-data-[theme=dark]:border-red-500/40 group-data-[theme=dark]:bg-red-500/15' : editTarget ? 'border-blue-400 ring-1 ring-blue-300 group-data-[theme=dark]:border-blue-500 group-data-[theme=dark]:ring-blue-500/40' : 'border-slate-200 group-data-[theme=dark]:border-slate-700'
+                      'w-full rounded-2xl border bg-slate-50 px-4 py-3 pr-12 text-sm transition-all placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:placeholder:text-slate-500 group-data-[theme=dark]:focus:bg-slate-800',
+                      composerMode === 'internal_note'
+                        ? 'border-amber-300 bg-amber-50/70 focus:bg-amber-50 focus:ring-amber-500 group-data-[theme=dark]:border-amber-500/50 group-data-[theme=dark]:bg-amber-950/35 group-data-[theme=dark]:focus:bg-amber-950/50'
+                        : waConnected === false
+                          ? 'border-red-200 bg-red-50 cursor-not-allowed opacity-60 focus:ring-blue-500 group-data-[theme=dark]:border-red-500/40 group-data-[theme=dark]:bg-red-500/15'
+                          : editTarget
+                            ? 'border-blue-400 ring-1 ring-blue-300 focus:ring-blue-500 group-data-[theme=dark]:border-blue-500 group-data-[theme=dark]:ring-blue-500/40'
+                            : 'border-slate-200 focus:ring-blue-500 group-data-[theme=dark]:border-slate-700'
                     )}
                   />
                 </div>
                 <button
-                  disabled={waConnected === false || isSendingMessage || isSavingEdit || isAudioBusy || isRecordingAudio || (!messageInput.trim() && !attachment)}
-                  onClick={() => { if (editTarget) { void submitEditedMessage(); } else { void sendCurrentMessage(); } }}
-                  aria-label={editTarget ? "Salvar edição" : "Enviar mensagem"}
-                  title={editTarget ? "Salvar edição" : "Enviar mensagem"}
+                  data-testid={composerMode === 'internal_note' ? 'save-internal-note-button' : 'send-message-button'}
+                  disabled={
+                    composerMode === 'internal_note'
+                      ? isSavingInternalNote || !messageInput.trim()
+                      : waConnected === false || isSendingMessage || isSavingEdit || isAudioBusy || isRecordingAudio || (!messageInput.trim() && !attachment)
+                  }
+                  onClick={() => {
+                    if (editTarget) {
+                      void submitEditedMessage();
+                    } else if (composerMode === 'internal_note') {
+                      void saveInternalNote();
+                    } else {
+                      void sendCurrentMessage();
+                    }
+                  }}
+                  aria-label={editTarget ? "Salvar edição" : composerMode === 'internal_note' ? "Salvar nota interna" : "Enviar mensagem"}
+                  title={editTarget ? "Salvar edição" : composerMode === 'internal_note' ? "Salvar nota interna (somente equipe)" : "Enviar mensagem"}
                   className={cn(
-                    'w-11 h-11 text-white rounded-2xl flex items-center justify-center transition-all duration-200 flex-shrink-0',
-                    waConnected === false
-                      ? 'bg-slate-300 cursor-not-allowed'
-                      : editTarget
-                        ? 'bg-gradient-to-br from-emerald-500 to-teal-600 hover:shadow-lg hover:scale-105'
-                        : 'bg-gradient-to-br from-blue-500 to-violet-600 hover:shadow-lg hover:scale-105'
+                    'w-11 h-11 text-white rounded-2xl flex items-center justify-center transition-all duration-200 flex-shrink-0 disabled:opacity-50',
+                    composerMode === 'internal_note'
+                      ? 'bg-gradient-to-br from-amber-500 to-orange-600 hover:shadow-lg hover:scale-105'
+                      : waConnected === false
+                        ? 'bg-slate-300 cursor-not-allowed'
+                        : editTarget
+                          ? 'bg-gradient-to-br from-emerald-500 to-teal-600 hover:shadow-lg hover:scale-105'
+                          : 'bg-gradient-to-br from-blue-500 to-violet-600 hover:shadow-lg hover:scale-105'
                   )}
                 >
-                  {isSavingEdit ? <Loader2 className="w-4 h-4 animate-spin" /> : editTarget ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                  {isSavingEdit || isSavingInternalNote ? <Loader2 className="w-4 h-4 animate-spin" /> : editTarget ? <Check className="w-4 h-4" /> : composerMode === 'internal_note' ? <Lock className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                 </button>
               </div>
               <div className="flex items-center justify-between mt-2 ml-1">
-                <p className="text-xs text-slate-400 group-data-[theme=dark]:text-slate-500">Enviando como <span className="font-medium text-slate-600 group-data-[theme=dark]:text-slate-300">{userName}</span></p>
+                <p className="text-xs text-slate-400 group-data-[theme=dark]:text-slate-500">
+                  {composerMode === 'internal_note' ? 'Registrando nota interna como ' : 'Enviando como '}
+                  <span className="font-medium text-slate-600 group-data-[theme=dark]:text-slate-300">{userName}</span>
+                </p>
                 <div className="flex items-center gap-1.5">
                   <span className={cn('w-2 h-2 rounded-full', waConnected === null ? 'bg-yellow-400' : waConnected ? 'bg-green-400' : 'bg-red-500')}></span>
                   <span className="text-xs text-slate-400 group-data-[theme=dark]:text-slate-500">{waConnected === null ? 'Verificando...' : waConnected ? 'WhatsApp conectado' : 'WhatsApp desconectado'}</span>
@@ -3843,6 +4207,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
         conversation={selectedConv}
         open={conversationDetailsOpen}
         canManageClients={!!sessionData && canAccessErpClients(sessionData)}
+        showContactAvatars={showContactAvatars}
         onClose={() => setConversationDetailsOpen(false)}
         onContactUpdated={({ displayName, companyText }) => setConversations(current => current.map(item => item.contactId === selectedConv.contactId ? { ...item, name: displayName, companyText } : item))}
         onCrmLinked={({ crmClientId, companyName, crmClientStatus }) => setConversations(current => current.map(item => item.contactId === selectedConv.contactId ? { ...item, crmClientId, companyName: companyName ?? null, ...(crmClientStatus !== undefined ? { crmClientStatus } : {}) } : item))}
