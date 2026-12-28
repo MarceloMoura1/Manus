@@ -5,6 +5,7 @@ import { INTEGRATION_PLATFORM_IDS } from "../../../shared/integrations-catalog";
 import {
   clearTenantIntegration,
   enqueueIntegrationSync,
+  listClientWebsiteCatalogPreview,
   listIntegrationSyncHistory,
   listTenantIntegrations,
   recheckAllTenantIntegrations,
@@ -15,6 +16,14 @@ import {
 
 const providerSchema = z.enum(INTEGRATION_PLATFORM_IDS);
 const syncActionSchema = z.enum(["health_check", "manual_sync", "scheduled_sync"]);
+const websiteConfigSchema = z
+  .object({
+    syncEndpointUrl: z.string().max(500).default(""),
+    syncScope: z.enum(["all_active", "selected"]).default("all_active"),
+    selectedProductIds: z.array(z.string().max(80)).max(200).default([]),
+    includeInactive: z.boolean().default(false),
+  })
+  .optional();
 
 function requireTenantId(ctx: { tenantId?: string }): string {
   const tenantId = typeof ctx.tenantId === "string" ? ctx.tenantId.trim() : "";
@@ -57,6 +66,7 @@ export const integrationsRouter = router({
         identifier: z.string().max(255).default(""),
         credential: z.string().max(2048).optional(),
         notes: z.string().max(1000).optional(),
+        websiteConfig: websiteConfigSchema,
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -67,6 +77,7 @@ export const integrationsRouter = router({
         identifier: input.identifier,
         credential: input.credential,
         notes: input.notes,
+        websiteConfig: input.websiteConfig,
         actor: resolveActorLabel(ctx),
       });
     }),
@@ -104,6 +115,7 @@ export const integrationsRouter = router({
         identifier: z.string().max(255).optional(),
         credential: z.string().max(2048).optional(),
         enabled: z.boolean().optional(),
+        websiteConfig: websiteConfigSchema,
         persistCheck: z.boolean().optional(),
       })
     )
@@ -114,10 +126,15 @@ export const integrationsRouter = router({
         identifier: input.identifier,
         credential: input.credential,
         enabled: input.enabled,
+        websiteConfig: input.websiteConfig,
         persistCheck: input.persistCheck,
         actor: resolveActorLabel(ctx),
       });
     }),
+
+  listWebsiteCatalogPreview: megadeskAdminProcedure.query(async ({ ctx }) => {
+    return listClientWebsiteCatalogPreview(requireTenantId(ctx));
+  }),
 
   recheckAll: megadeskAdminProcedure.mutation(async ({ ctx }) => {
     return recheckAllTenantIntegrations({
@@ -182,6 +199,7 @@ export const adminIntegrationsRouter = router({
         identifier: z.string().max(255).default(""),
         credential: z.string().max(2048).optional(),
         notes: z.string().max(1000).optional(),
+        websiteConfig: websiteConfigSchema,
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -192,6 +210,7 @@ export const adminIntegrationsRouter = router({
         identifier: input.identifier,
         credential: input.credential,
         notes: input.notes,
+        websiteConfig: input.websiteConfig,
         actor: resolveActorLabel(ctx),
       });
     }),
@@ -236,6 +255,7 @@ export const adminIntegrationsRouter = router({
         identifier: z.string().max(255).optional(),
         credential: z.string().max(2048).optional(),
         enabled: z.boolean().optional(),
+        websiteConfig: websiteConfigSchema,
         persistCheck: z.boolean().optional(),
       })
     )
@@ -246,9 +266,16 @@ export const adminIntegrationsRouter = router({
         identifier: input.identifier,
         credential: input.credential,
         enabled: input.enabled,
+        websiteConfig: input.websiteConfig,
         persistCheck: input.persistCheck,
         actor: resolveActorLabel(ctx),
       });
+    }),
+
+  listWebsiteCatalogPreview: adminProcedure
+    .input(z.object({ clientId: z.string().min(1).max(80) }))
+    .query(async ({ input }) => {
+      return listClientWebsiteCatalogPreview(input.clientId);
     }),
 
   recheckAll: adminProcedure

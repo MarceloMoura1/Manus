@@ -11,6 +11,9 @@ import {
   deriveIntegrationStatus,
   isIntegrationPlatformId,
   maskCredentialPreview,
+  normalizeClientWebsiteSyncConfig,
+  type ClientWebsiteCatalogItem,
+  type ClientWebsiteSyncConfig,
   type IntegrationCategoryId,
   type IntegrationConnectionStatus,
   type IntegrationPlatformDefinition,
@@ -31,6 +34,9 @@ export {
   deriveIntegrationStatus,
   isIntegrationPlatformId,
   maskCredentialPreview,
+  normalizeClientWebsiteSyncConfig,
+  type ClientWebsiteCatalogItem,
+  type ClientWebsiteSyncConfig,
   type IntegrationCategoryId,
   type IntegrationConnectionStatus,
   type IntegrationPlatformDefinition,
@@ -48,6 +54,7 @@ export interface IntegrationConfigDraft {
   identifier: string;
   credential: string;
   notes: string;
+  websiteConfig: ClientWebsiteSyncConfig;
 }
 
 const STORAGE_PREFIX = "megadesk_admin_integrations_v1::";
@@ -150,7 +157,9 @@ export function writeTenantIntegrations(
 
 export function applyIntegrationConfigUpdate(
   current: TenantIntegrationRecord,
-  draft: IntegrationConfigDraft,
+  draft: Omit<IntegrationConfigDraft, "websiteConfig"> & {
+    websiteConfig?: Partial<ClientWebsiteSyncConfig> | null;
+  },
   nowIso: string = new Date().toISOString()
 ): TenantIntegrationRecord {
   const identifier = draft.identifier.trim();
@@ -160,12 +169,17 @@ export function applyIntegrationConfigUpdate(
     newCredential.length > 0
       ? maskCredentialPreview(newCredential)
       : current.credentialPreview;
+  const websiteConfig =
+    current.platformId === "client_website"
+      ? normalizeClientWebsiteSyncConfig(draft.websiteConfig ?? current.websiteConfig)
+      : null;
 
   const derived = deriveIntegrationStatus({
     provider: current.platformId,
     enabled: draft.enabled,
     identifier,
     credentialConfigured,
+    websiteConfig,
   });
 
   return {
@@ -175,6 +189,7 @@ export function applyIntegrationConfigUpdate(
     credentialConfigured,
     credentialPreview,
     notes: draft.notes.trim(),
+    websiteConfig,
     status: derived.status,
     statusMessage: derived.statusMessage,
     lastCheckedAt: nowIso,

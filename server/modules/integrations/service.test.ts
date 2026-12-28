@@ -25,10 +25,12 @@ function createInMemoryIntegrationsPool(): {
   integrations: Map<string, any>;
   queue: any[];
   history: any[];
+  products: any[];
 } {
   const integrations = new Map<string, any>();
   const queue: any[] = [];
   const history: any[] = [];
+  const products: any[] = [];
   let seq = 1;
 
   const pool: QueryExecutor = {
@@ -331,11 +333,20 @@ function createInMemoryIntegrationsPool(): {
         return [rows, []] as any;
       }
 
+      // ERP Products lookup isolated by client_id (for client_website sync)
+      if (normalized.includes("FROM erp_products p")) {
+        const [clientId] = params;
+        const rows = products
+          .filter((p) => p.client_id === clientId)
+          .map((p) => ({ ...p }));
+        return [rows, []] as any;
+      }
+
       throw new Error(`Unhandled SQL in test mock: ${normalized}`);
     },
   };
 
-  return { pool, integrations, queue, history };
+  return { pool, integrations, queue, history, products };
 }
 
 describe("Integrations backend service — isolamento por client_id, teste, fila e histórico", () => {
@@ -455,15 +466,28 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
     expect(invalidSiteTest.status).toBe("attention");
     expect(invalidSiteTest.resultStatus).toBe("warning");
 
-    // URL válida -> success / active
+    // URL válida + endpoint ativo -> success / active
+    const mockFetch = async (url: string | URL | Request) =>
+      new Response(
+        String(url).includes("/api/sync") ? JSON.stringify({ ok: true }) : "<html>OK</html>",
+        {
+          status: 200,
+          headers: {
+            "content-type": String(url).includes("/api/sync") ? "application/json" : "text/html",
+          },
+        }
+      );
+
     const validSiteTest = await testTenantIntegrationConnection(
       {
         clientId: "tenant-site",
         provider: "client_website",
         identifier: "https://empresa.com.br",
+        websiteConfig: { syncEndpointUrl: "https://empresa.com.br/api/sync" },
         credential: "widget-key-1234",
         enabled: true,
         actor: "admin@site.com",
+        fetchImpl: mockFetch as any,
       },
       pool
     );
@@ -561,6 +585,83 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
     const listQ = await listTenantIntegrations("tenant-q", pool);
     expect(listQ.items.mercado_livre.lastSyncedAt).not.toBeNull();
     expect(listQ.items.amazon.lastSyncedAt).toBeNull();
+  });
+
+  it("sincroniza produtos do ERP no conector client_website respeitando isolamento estrito por client_id", async () => {
+    const { pool, products } = createInMemoryIntegrationsPool();
+
+    products.push(
+      {
+        client_id: "tenant-a",
+        public_id: "prod-a1",
+        sku: "SKU-A1",
+        name: "Projeto 3D Palco Principal",
+        description: "Render e estrutura completa",
+        category_name: "Projetos 3D",
+        sale_price_cents: 150000,
+        active: 1,
+        primary_media_id: 10,
+        updated_at: "2026-12-28T11:00:00.000Z",
+      },
+      {
+        client_id: "tenant-b",
+        public_id: "prod-b1",
+        sku: "SKU-B1",
+        name: "Produto Confidencial Tenant B",
+        description: "Não pode vazar para tenant-a",
+        category_name: "Outro",
+        sale_price_cents: 99900,
+        active: 1,
+        primary_media_id: null,
+        updated_at: "2026-12-28T11:00:00.000Z",
+      }
+    );
+
+    await saveTenantIntegration(
+      {
+        clientId: "tenant-a",
+        provider: "client_website",
+        enabled: true,
+        identifier: "https://site-tenant-a.com.br",
+        credential: "secret-tenant-a",
+        websiteConfig: {
+          syncEndpointUrl: "https://site-tenant-a.com.br/api/megadesk-sync",
+          syncScope: "all_active",
+          selectedProductIds: [],
+          includeInactive: false,
+        },
+        actor: "admin@a.com",
+      },
+      pool
+    );
+
+    let sentPayload: any = null;
+    const fakeFetch = async (_url: any, init?: RequestInit) => {
+      sentPayload = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const syncRes = await enqueueIntegrationSync(
+      {
+        clientId: "tenant-a",
+        provider: "client_website",
+        action: "manual_sync",
+        executeImmediately: true,
+        actor: "admin@a.com",
+        fetchImpl: fakeFetch as any,
+      },
+      pool
+    );
+
+    expect(syncRes.job.status).toBe("completed");
+    expect(syncRes.job.resultStatus).toBe("success");
+    expect(sentPayload.clientId).toBe("tenant-a");
+    expect(sentPayload.items).toHaveLength(1);
+    expect(sentPayload.items[0].externalId).toBe("prod-a1");
+    expect(JSON.stringify(sentPayload)).not.toContain("Tenant B");
   });
 });
 

@@ -25,6 +25,7 @@ vi.mock("@/lib/trpc", () => {
     recheckAll: { useMutation: emptyMutation },
     enqueueSync: { useMutation: emptyMutation },
     history: { useQuery: emptyQuery },
+    listWebsiteCatalogPreview: { useQuery: emptyQuery },
   };
   return {
     trpc: {
@@ -298,6 +299,9 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(tabSource).toContain("trpc.integrations?.testConnection?.useMutation");
     expect(tabSource).toContain("trpc.integrations?.enqueueSync?.useMutation");
     expect(tabSource).toContain("trpc.integrations?.recheckAll?.useMutation");
+    expect(tabSource).toContain("trpc.integrations?.listWebsiteCatalogPreview?.useQuery");
+    expect(tabSource).toContain('data-testid="integration-modal-website-endpoint"');
+    expect(tabSource).toContain('data-testid="integration-modal-sync-btn"');
 
     const hubSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/AdminUnifiedHub.tsx"),

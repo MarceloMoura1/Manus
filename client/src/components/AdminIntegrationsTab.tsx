@@ -59,7 +59,9 @@ import {
   formatIntegrationDateTime,
   formatIntegrationJobStatusLabel,
   formatIntegrationSyncActionLabel,
+  normalizeClientWebsiteSyncConfig,
   summarizeTenantIntegrations,
+  type ClientWebsiteCatalogItem,
   type IntegrationCategoryId,
   type IntegrationConfigDraft,
   type IntegrationConnectionStatus,
@@ -272,12 +274,36 @@ export function AdminIntegrationsTab({
     identifier: "",
     credential: "",
     notes: "",
+    websiteConfig: normalizeClientWebsiteSyncConfig(null),
   });
   const [showCredential, setShowCredential] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{
     status: IntegrationSyncResultStatus;
     message: string;
   } | null>(null);
+
+  const isWebsiteModalOpen = editingPlatform?.id === "client_website";
+  const tenantCatalogPreviewQuery = trpc.integrations?.listWebsiteCatalogPreview?.useQuery?.(
+    undefined,
+    {
+      enabled: !isMegaAdmin && isWebsiteModalOpen && Boolean(activeClientId) && !initialSnapshot,
+      staleTime: 30_000,
+    }
+  );
+  const adminCatalogPreviewQuery = trpc.admin?.integrations?.listWebsiteCatalogPreview?.useQuery?.(
+    { clientId: activeClientId },
+    {
+      enabled: isMegaAdmin && isWebsiteModalOpen && Boolean(activeClientId) && !initialSnapshot,
+      staleTime: 30_000,
+    }
+  );
+  const websiteCatalogItems: ClientWebsiteCatalogItem[] = useMemo(() => {
+    const query = isMegaAdmin ? adminCatalogPreviewQuery : tenantCatalogPreviewQuery;
+    return Array.isArray(query?.data) ? query.data : [];
+  }, [isMegaAdmin, adminCatalogPreviewQuery?.data, tenantCatalogPreviewQuery?.data]);
+  const isLoadingWebsiteCatalog = Boolean(
+    isMegaAdmin ? adminCatalogPreviewQuery?.isLoading : tenantCatalogPreviewQuery?.isLoading
+  );
 
   useEffect(() => {
     setEditingPlatform(null);
@@ -459,6 +485,7 @@ export function AdminIntegrationsTab({
       identifier: current.identifier,
       credential: "",
       notes: current.notes,
+      websiteConfig: normalizeClientWebsiteSyncConfig(current.websiteConfig),
     });
     setShowCredential(false);
     setTestFeedback(null);
@@ -472,6 +499,9 @@ export function AdminIntegrationsTab({
         identifier: draft.identifier,
         credential: draft.credential || undefined,
         enabled: true,
+        ...(editingPlatform.id === "client_website"
+          ? { websiteConfig: normalizeClientWebsiteSyncConfig(draft.websiteConfig) }
+          : {}),
         persistCheck: false,
       };
       const result = isMegaAdmin
@@ -506,6 +536,9 @@ export function AdminIntegrationsTab({
         identifier: draft.identifier,
         credential: draft.credential || undefined,
         notes: draft.notes,
+        ...(editingPlatform.id === "client_website"
+          ? { websiteConfig: normalizeClientWebsiteSyncConfig(draft.websiteConfig) }
+          : {}),
       };
       const result = isMegaAdmin
         ? await adminSaveMut.mutateAsync({ clientId: activeClientId, ...payload })
@@ -542,7 +575,13 @@ export function AdminIntegrationsTab({
         await tenantClearMut.mutateAsync({ provider: editingPlatform.id });
       }
       await refetchCurrentTenant();
-      setDraft({ enabled: false, identifier: "", credential: "", notes: "" });
+      setDraft({
+        enabled: false,
+        identifier: "",
+        credential: "",
+        notes: "",
+        websiteConfig: normalizeClientWebsiteSyncConfig(null),
+      });
       setTestFeedback(null);
       toast.info(`Credenciais e vínculo de ${editingPlatform.name} removidos.`);
     } catch (error: any) {
@@ -879,7 +918,7 @@ export function AdminIntegrationsTab({
                     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
                       <span className="truncate font-mono">
                         {record.identifier
-                          ? `Conta: ${record.identifier}`
+                          ? `${definition.id === "client_website" ? "Site" : "Conta"}: ${record.identifier}`
                           : "Sem identificador salvo"}
                       </span>
                       {record.credentialConfigured && (
@@ -888,6 +927,13 @@ export function AdminIntegrationsTab({
                         </span>
                       )}
                     </div>
+                    {definition.id === "client_website" && (
+                      <div className="text-[10px] text-muted-foreground truncate font-mono">
+                        {record.websiteConfig?.syncEndpointUrl
+                          ? `Endpoint: ${record.websiteConfig.syncEndpointUrl}`
+                          : "Endpoint de sincronização: não configurado"}
+                      </div>
+                    )}
                     {(checkedLabel || syncedLabel) && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground pt-0.5 border-t border-border/50">
                         {checkedLabel && (
@@ -1228,6 +1274,142 @@ export function AdminIntegrationsTab({
                 />
               </div>
 
+              {/* Campos específicos do Conector Piloto: Site do Cliente */}
+              {editingPlatform.id === "client_website" && (
+                <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3.5">
+                  <div className="space-y-1.5">
+                    <Label
+                      htmlFor="integration-website-endpoint"
+                      className="text-xs font-semibold text-foreground"
+                    >
+                      Endpoint / Webhook de Sincronização (opcional)
+                    </Label>
+                    <Input
+                      id="integration-website-endpoint"
+                      data-testid="integration-modal-website-endpoint"
+                      value={draft.websiteConfig.syncEndpointUrl}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          websiteConfig: {
+                            ...prev.websiteConfig,
+                            syncEndpointUrl: e.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="Ex.: https://suaempresa.com.br/api/catalog/sync"
+                      className="text-xs rounded-xl bg-background border-border font-mono"
+                    />
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      Se o site ainda for estático/SPA sem API própria, deixe em branco para validar apenas a disponibilidade do site. Quando houver endpoint POST JSON, o MegaDesk enviará o catálogo com chave de idempotência.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2 pt-1 border-t border-border/70">
+                    <Label className="text-xs font-semibold text-foreground">
+                      Itens do catálogo/portfólio para sincronizar
+                    </Label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="integration-website-scope-all"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            websiteConfig: { ...prev.websiteConfig, syncScope: "all_active" },
+                          }))
+                        }
+                        className={cn(
+                          "px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer",
+                          draft.websiteConfig.syncScope === "all_active"
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-background text-muted-foreground border-border hover:text-foreground"
+                        )}
+                      >
+                        Todos os produtos ativos
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="integration-website-scope-selected"
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            websiteConfig: { ...prev.websiteConfig, syncScope: "selected" },
+                          }))
+                        }
+                        className={cn(
+                          "px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer",
+                          draft.websiteConfig.syncScope === "selected"
+                            ? "bg-blue-600 text-white border-blue-600"
+                            : "bg-background text-muted-foreground border-border hover:text-foreground"
+                        )}
+                      >
+                        Selecionar itens ({draft.websiteConfig.selectedProductIds.length})
+                      </button>
+                    </div>
+
+                    {draft.websiteConfig.syncScope === "selected" && (
+                      <div className="max-h-40 overflow-y-auto rounded-lg border border-border bg-background divide-y divide-border">
+                        {isLoadingWebsiteCatalog ? (
+                          <div className="p-3 text-center text-[11px] text-muted-foreground">
+                            Carregando catálogo do ERP...
+                          </div>
+                        ) : websiteCatalogItems.length === 0 ? (
+                          <div className="p-3 text-center text-[11px] text-muted-foreground">
+                            Nenhum produto cadastrado no ERP desta empresa.
+                          </div>
+                        ) : (
+                          websiteCatalogItems.map((item) => {
+                            const checked = draft.websiteConfig.selectedProductIds.includes(
+                              item.externalId
+                            );
+                            return (
+                              <label
+                                key={item.externalId}
+                                className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] hover:bg-muted/40 cursor-pointer"
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const nextIds = e.target.checked
+                                        ? [...draft.websiteConfig.selectedProductIds, item.externalId]
+                                        : draft.websiteConfig.selectedProductIds.filter(
+                                            (id) => id !== item.externalId
+                                          );
+                                      setDraft((prev) => ({
+                                        ...prev,
+                                        websiteConfig: {
+                                          ...prev.websiteConfig,
+                                          selectedProductIds: nextIds,
+                                        },
+                                      }));
+                                    }}
+                                    className="rounded border-border"
+                                  />
+                                  <span className="truncate font-medium text-foreground">
+                                    {item.title}
+                                  </span>
+                                  {item.sku && (
+                                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                                      {item.sku}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
+                                  {item.priceFormatted}
+                                </span>
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Credencial / Token */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1329,7 +1511,7 @@ export function AdminIntegrationsTab({
               )}
 
               <DialogFooter className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-border">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -1345,6 +1527,23 @@ export function AdminIntegrationsTab({
                       <Zap className="h-3.5 w-3.5 text-blue-500" />
                     )}
                     <span>{isTestingConnection ? "Testando..." : "Testar conexão"}</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="integration-modal-sync-btn"
+                    onClick={() => void handleEnqueueSync(editingPlatform, "manual_sync")}
+                    disabled={syncingProviderId === editingPlatform.id || !activeClientId}
+                    className="text-xs rounded-xl gap-1.5 cursor-pointer"
+                  >
+                    {syncingProviderId === editingPlatform.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3 w-3 text-emerald-500" />
+                    )}
+                    <span>Sincronizar agora</span>
                   </Button>
 
                   {(records[editingPlatform.id]?.identifier ||

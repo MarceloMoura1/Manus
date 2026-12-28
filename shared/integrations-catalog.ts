@@ -56,6 +56,26 @@ export interface IntegrationPlatformDefinition {
   nextStepHint: string;
 }
 
+export interface ClientWebsiteSyncConfig {
+  syncEndpointUrl: string;
+  syncScope: "all_active" | "selected";
+  selectedProductIds: string[];
+  includeInactive: boolean;
+}
+
+export interface ClientWebsiteCatalogItem {
+  externalId: string;
+  sku: string;
+  title: string;
+  description: string;
+  category: string | null;
+  priceCents: number;
+  priceFormatted: string;
+  active: boolean;
+  imageUrl: string | null;
+  updatedAt: string | null;
+}
+
 export interface TenantIntegrationRecord {
   platformId: IntegrationPlatformId;
   enabled: boolean;
@@ -63,6 +83,7 @@ export interface TenantIntegrationRecord {
   credentialConfigured: boolean;
   credentialPreview: string;
   notes: string;
+  websiteConfig?: ClientWebsiteSyncConfig | null;
   status: IntegrationConnectionStatus;
   statusMessage: string;
   lastCheckedAt: string | null;
@@ -224,14 +245,14 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     category: "web_messaging",
     categoryLabel: "Web & Mensagens",
     description:
-      "Receba formulários, leads, pedidos do site institucional ou loja própria diretamente no painel.",
+      "Conecte seu site para verificar disponibilidade e enviar itens do catálogo/portfólio via endpoint HTTP/JSON.",
     identifierLabel: "URL do Site",
     identifierPlaceholder: "Ex.: https://suaempresa.com.br",
-    credentialLabel: "Chave do Webhook / Widget",
-    credentialPlaceholder: "Informe ou defina o token de verificação do site",
+    credentialLabel: "Token / Chave de Autenticação (opcional)",
+    credentialPlaceholder: "Token enviado em Authorization: Bearer e assinatura HMAC",
     accentClass:
       "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800/70",
-    nextStepHint: "Recepção automática de eventos e leads do site entrará no Passo 3.",
+    nextStepHint: "Conector piloto ativo: teste HTTPS real e envio de catálogo/portfólio via webhook.",
   },
   {
     id: "meta_social",
@@ -275,11 +296,37 @@ export function maskCredentialPreview(raw: string): string {
   return `••••${cleaned.slice(-4)}`;
 }
 
+export function normalizeClientWebsiteSyncConfig(
+  raw?: Partial<ClientWebsiteSyncConfig> | null
+): ClientWebsiteSyncConfig {
+  const syncEndpointUrl =
+    typeof raw?.syncEndpointUrl === "string" ? raw.syncEndpointUrl.trim().slice(0, 500) : "";
+  const syncScope = raw?.syncScope === "selected" ? "selected" : "all_active";
+  const selectedProductIds = Array.isArray(raw?.selectedProductIds)
+    ? Array.from(
+        new Set(
+          raw.selectedProductIds
+            .map((id) => (typeof id === "string" ? id.trim() : ""))
+            .filter(Boolean)
+        )
+      ).slice(0, 200)
+    : [];
+  const includeInactive = Boolean(raw?.includeInactive);
+
+  return {
+    syncEndpointUrl,
+    syncScope,
+    selectedProductIds,
+    includeInactive,
+  };
+}
+
 export function deriveIntegrationStatus(params: {
   provider?: IntegrationPlatformId;
   enabled: boolean;
   identifier: string;
   credentialConfigured: boolean;
+  websiteConfig?: Partial<ClientWebsiteSyncConfig> | null;
 }): { status: IntegrationConnectionStatus; statusMessage: string } {
   const trimmedIdentifier = params.identifier.trim();
   const hasIdentifier = trimmedIdentifier.length > 0;
@@ -300,13 +347,31 @@ export function deriveIntegrationStatus(params: {
     };
   }
 
-  if (
-    params.provider === "client_website" &&
-    !/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmedIdentifier)
-  ) {
+  if (params.provider === "client_website") {
+    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmedIdentifier)) {
+      return {
+        status: "attention",
+        statusMessage: "Informe uma URL válida iniciada por http:// ou https://.",
+      };
+    }
+    const endpoint = params.websiteConfig?.syncEndpointUrl?.trim() ?? "";
+    if (!endpoint) {
+      return {
+        status: "attention",
+        statusMessage:
+          "URL do site configurada, mas sem endpoint/webhook de sincronização para envio de catálogo/portfólio.",
+      };
+    }
+    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(endpoint)) {
+      return {
+        status: "attention",
+        statusMessage:
+          "Informe um endpoint/webhook de sincronização válido iniciado por http:// ou https://.",
+      };
+    }
     return {
-      status: "attention",
-      statusMessage: "Informe uma URL válida iniciada por http:// ou https://.",
+      status: "active",
+      statusMessage: "Site e endpoint de sincronização configurados · pronto para envio de itens.",
     };
   }
 

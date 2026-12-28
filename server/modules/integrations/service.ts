@@ -7,6 +7,9 @@ import {
   deriveIntegrationStatus,
   isIntegrationPlatformId,
   maskCredentialPreview,
+  normalizeClientWebsiteSyncConfig,
+  type ClientWebsiteCatalogItem,
+  type ClientWebsiteSyncConfig,
   type IntegrationConnectionStatus,
   type IntegrationPlatformId,
   type IntegrationSyncAction,
@@ -15,6 +18,12 @@ import {
   type IntegrationSyncResultStatus,
   type TenantIntegrationRecord,
 } from "../../../shared/integrations-catalog";
+import {
+  dispatchClientWebsiteCatalogSync,
+  mapErpProductRowToWebsiteItem,
+  probeClientWebsiteConnection,
+  type FetchLike,
+} from "./client-website-connector";
 
 export type QueryExecutor = Pick<Pool, "execute">;
 
@@ -61,10 +70,12 @@ export function encryptIntegrationCredential(plainText: string): string {
   return `v1:${iv.toString("base64")}:${authTag.toString("base64")}:${encrypted.toString("base64")}`;
 }
 
-export function verifyEncryptedIntegrationCredential(encryptedPayload: string | null | undefined): boolean {
-  if (!encryptedPayload || typeof encryptedPayload !== "string") return false;
+export function decryptIntegrationCredential(
+  encryptedPayload: string | null | undefined
+): string | null {
+  if (!encryptedPayload || typeof encryptedPayload !== "string") return null;
   const parts = encryptedPayload.split(":");
-  if (parts.length !== 4 || parts[0] !== "v1") return false;
+  if (parts.length !== 4 || parts[0] !== "v1") return null;
   try {
     const iv = Buffer.from(parts[1], "base64");
     const authTag = Buffer.from(parts[2], "base64");
@@ -72,25 +83,39 @@ export function verifyEncryptedIntegrationCredential(encryptedPayload: string | 
     const decipher = createDecipheriv("aes-256-gcm", resolveEncryptionKey(), iv);
     decipher.setAuthTag(authTag);
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
-    return decrypted.trim().length > 0;
+    const trimmed = decrypted.trim();
+    return trimmed.length > 0 ? trimmed : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function parseConfigJson(raw: unknown): { notes: string } {
-  if (!raw) return { notes: "" };
+export function verifyEncryptedIntegrationCredential(encryptedPayload: string | null | undefined): boolean {
+  return decryptIntegrationCredential(encryptedPayload) !== null;
+}
+
+export function parseConfigJson(raw: unknown): {
+  notes: string;
+  websiteConfig: ClientWebsiteSyncConfig | null;
+} {
+  if (!raw) return { notes: "", websiteConfig: null };
   try {
     const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      const rawWebsite =
+        obj.websiteConfig && typeof obj.websiteConfig === "object"
+          ? normalizeClientWebsiteSyncConfig(obj.websiteConfig as Partial<ClientWebsiteSyncConfig>)
+          : null;
       return {
-        notes: typeof (parsed as any).notes === "string" ? (parsed as any).notes : "",
+        notes: typeof obj.notes === "string" ? obj.notes : "",
+        websiteConfig: rawWebsite,
       };
     }
   } catch {
     // ignore malformed json
   }
-  return { notes: "" };
+  return { notes: "", websiteConfig: null };
 }
 
 export async function ensureIntegrationTables(
@@ -183,6 +208,8 @@ function defaultRecord(platformId: IntegrationPlatformId): TenantIntegrationReco
     credentialConfigured: false,
     credentialPreview: "",
     notes: "",
+    websiteConfig:
+      platformId === "client_website" ? normalizeClientWebsiteSyncConfig(null) : null,
     status: "disconnected",
     statusMessage: "Nenhuma conexão configurada.",
     lastCheckedAt: null,
@@ -202,12 +229,17 @@ function mapIntegrationRow(
   const credentialConfigured = Boolean(row.credential_encrypted);
   const credentialPreview =
     typeof row.credential_preview === "string" ? row.credential_preview : "";
-  const { notes } = parseConfigJson(row.config_json);
+  const { notes, websiteConfig } = parseConfigJson(row.config_json);
+  const normalizedWebsiteConfig =
+    row.provider === "client_website"
+      ? normalizeClientWebsiteSyncConfig(websiteConfig)
+      : null;
   const derived = deriveIntegrationStatus({
     provider: row.provider,
     enabled,
     identifier,
     credentialConfigured,
+    websiteConfig: normalizedWebsiteConfig,
   });
 
   return {
@@ -217,6 +249,7 @@ function mapIntegrationRow(
     credentialConfigured,
     credentialPreview,
     notes,
+    websiteConfig: normalizedWebsiteConfig,
     status: (row.status as IntegrationConnectionStatus) || derived.status,
     statusMessage:
       typeof row.status_message === "string" && row.status_message.trim()
@@ -429,6 +462,63 @@ export async function listTenantIntegrations(
   };
 }
 
+export async function loadClientWebsiteCatalogItems(
+  clientId: string,
+  websiteConfig?: Partial<ClientWebsiteSyncConfig> | null,
+  pool: QueryExecutor = getPool()
+): Promise<ClientWebsiteCatalogItem[]> {
+  const safeClientId = clientId.trim();
+  const cfg = normalizeClientWebsiteSyncConfig(websiteConfig);
+  const mediaBaseUrl =
+    process.env.PUBLIC_APP_URL?.trim() ||
+    process.env.MEGADESK_PUBLIC_URL?.trim() ||
+    "https://app.megadesk.online";
+
+  try {
+    const [rows] = (await pool.execute(
+      `SELECT p.public_id, p.sku, p.name, p.description, p.category, c.name AS category_name,
+              p.sale_price_cents, p.active, p.primary_media_id, p.updated_at
+       FROM erp_products p
+       LEFT JOIN erp_product_categories c
+         ON c.client_id = p.client_id AND c.id = p.category_id
+       WHERE p.client_id = ?
+       ORDER BY p.active DESC, p.name ASC
+       LIMIT 200`,
+      [safeClientId]
+    )) as any[];
+
+    let items = (rows || []).map((row: any) =>
+      mapErpProductRowToWebsiteItem(row, mediaBaseUrl)
+    );
+
+    if (!cfg.includeInactive) {
+      items = items.filter((item: ClientWebsiteCatalogItem) => item.active);
+    }
+
+    if (cfg.syncScope === "selected" && cfg.selectedProductIds.length > 0) {
+      const selectedSet = new Set(cfg.selectedProductIds);
+      items = items.filter((item: ClientWebsiteCatalogItem) =>
+        selectedSet.has(item.externalId)
+      );
+    }
+
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export async function listClientWebsiteCatalogPreview(
+  clientId: string,
+  pool: QueryExecutor = getPool()
+): Promise<ClientWebsiteCatalogItem[]> {
+  return loadClientWebsiteCatalogItems(
+    clientId,
+    { includeInactive: true, syncScope: "all_active", selectedProductIds: [] },
+    pool
+  );
+}
+
 export async function saveTenantIntegration(
   params: {
     clientId: string;
@@ -437,6 +527,7 @@ export async function saveTenantIntegration(
     identifier: string;
     credential?: string;
     notes?: string;
+    websiteConfig?: Partial<ClientWebsiteSyncConfig> | null;
     actor?: string | null;
   },
   pool: QueryExecutor = getPool()
@@ -448,9 +539,18 @@ export async function saveTenantIntegration(
   await ensureIntegrationTables(pool);
 
   const existing = await readSingleRow(pool, safeClientId, params.provider);
+  const existingParsedConfig = parseConfigJson(existing?.config_json);
   const identifier = params.identifier.trim().slice(0, 255);
   const rawCredential = (params.credential ?? "").trim();
   const notes = (params.notes ?? "").trim().slice(0, 1000);
+  const normalizedWebsiteConfig =
+    params.provider === "client_website"
+      ? normalizeClientWebsiteSyncConfig(
+          params.websiteConfig !== undefined
+            ? params.websiteConfig
+            : existingParsedConfig.websiteConfig
+        )
+      : null;
 
   const nextEncrypted =
     rawCredential.length > 0
@@ -470,12 +570,15 @@ export async function saveTenantIntegration(
     enabled: params.enabled,
     identifier,
     credentialConfigured,
+    websiteConfig: normalizedWebsiteConfig,
   });
 
   const now = new Date();
   const mysqlNow = toMysqlDateTime(now);
   const actor = params.actor ? params.actor.slice(0, 120) : null;
-  const configJson = JSON.stringify({ notes });
+  const configJson = JSON.stringify(
+    normalizedWebsiteConfig ? { notes, websiteConfig: normalizedWebsiteConfig } : { notes }
+  );
 
   await pool.execute(
     `INSERT INTO megadesk_tenant_integrations
@@ -537,6 +640,7 @@ export async function saveTenantIntegration(
     credentialConfigured,
     credentialPreview: nextPreview,
     notes,
+    websiteConfig: normalizedWebsiteConfig,
     status: derived.status,
     statusMessage: derived.statusMessage,
     lastCheckedAt: now.toISOString(),
@@ -566,13 +670,18 @@ export async function toggleTenantIntegration(
   const identifier = typeof existing?.identifier === "string" ? existing.identifier.trim() : "";
   const encrypted = existing?.credential_encrypted ?? null;
   const preview = typeof existing?.credential_preview === "string" ? existing.credential_preview : "";
-  const { notes } = parseConfigJson(existing?.config_json);
+  const { notes, websiteConfig } = parseConfigJson(existing?.config_json);
+  const normalizedWebsiteConfig =
+    params.provider === "client_website"
+      ? normalizeClientWebsiteSyncConfig(websiteConfig)
+      : null;
 
   const derived = deriveIntegrationStatus({
     provider: params.provider,
     enabled: params.enabled,
     identifier,
     credentialConfigured: Boolean(encrypted),
+    websiteConfig: normalizedWebsiteConfig,
   });
 
   const now = new Date();
@@ -598,7 +707,9 @@ export async function toggleTenantIntegration(
       identifier,
       encrypted,
       preview,
-      JSON.stringify({ notes }),
+      JSON.stringify(
+        normalizedWebsiteConfig ? { notes, websiteConfig: normalizedWebsiteConfig } : { notes }
+      ),
       mysqlNow,
       actor,
     ]
@@ -626,6 +737,7 @@ export async function toggleTenantIntegration(
       credentialConfigured: Boolean(encrypted),
       credentialPreview: preview,
       notes,
+      websiteConfig: normalizedWebsiteConfig,
       status: derived.status,
       statusMessage: derived.statusMessage,
       lastCheckedAt: now.toISOString(),
@@ -698,8 +810,11 @@ export async function testTenantIntegrationConnection(
     identifier?: string;
     credential?: string;
     enabled?: boolean;
+    websiteConfig?: Partial<ClientWebsiteSyncConfig> | null;
     persistCheck?: boolean;
     actor?: string | null;
+    fetchImpl?: FetchLike;
+    allowPrivateHosts?: boolean;
   },
   pool: QueryExecutor = getPool()
 ): Promise<{
@@ -709,12 +824,21 @@ export async function testTenantIntegrationConnection(
   message: string;
   checkedAt: string;
   historyEntry: IntegrationSyncHistoryRecord;
+  diagnostics?: {
+    siteReachable?: boolean;
+    siteHttpStatus?: number | null;
+    endpointConfigured?: boolean;
+    endpointReachable?: boolean | null;
+    endpointHttpStatus?: number | null;
+    siteTypeHint?: "spa_or_html" | "json_api" | "unknown";
+  };
 }> {
   const startedAt = Date.now();
   const safeClientId = params.clientId.trim();
   await ensureIntegrationTables(pool);
 
   const existing = await readSingleRow(pool, safeClientId, params.provider);
+  const existingParsed = parseConfigJson(existing?.config_json);
   const identifier =
     params.identifier !== undefined
       ? params.identifier.trim()
@@ -724,13 +848,75 @@ export async function testTenantIntegrationConnection(
   const rawCredential = (params.credential ?? "").trim();
   const storedEncrypted = existing?.credential_encrypted ?? null;
 
-  const hasValidStoredCredential = storedEncrypted
-    ? verifyEncryptedIntegrationCredential(storedEncrypted)
-    : false;
-  const credentialValid = rawCredential.length > 0 || hasValidStoredCredential;
+  const decryptedStored = storedEncrypted
+    ? decryptIntegrationCredential(storedEncrypted)
+    : null;
+  const hasValidStoredCredential = decryptedStored !== null;
+  const effectiveToken = rawCredential || decryptedStored || null;
 
   const effectiveEnabled =
     params.enabled !== undefined ? params.enabled : Boolean(existing?.enabled ?? true);
+  const actor = params.actor ? params.actor.slice(0, 120) : null;
+
+  // Conector piloto: Site do Cliente (teste HTTPS real + validação de endpoint/webhook)
+  if (params.provider === "client_website") {
+    const effectiveWebsiteConfig = normalizeClientWebsiteSyncConfig(
+      params.websiteConfig !== undefined
+        ? params.websiteConfig
+        : existingParsed.websiteConfig
+    );
+
+    const probe = await probeClientWebsiteConnection({
+      clientId: safeClientId,
+      siteUrl: identifier,
+      websiteConfig: effectiveWebsiteConfig,
+      token: effectiveToken,
+      enabled: effectiveEnabled,
+      fetchImpl: params.fetchImpl,
+      allowPrivateHosts: params.allowPrivateHosts,
+    });
+
+    const now = new Date();
+    const mysqlNow = toMysqlDateTime(now);
+    if (params.persistCheck !== false && existing) {
+      await pool.execute(
+        `UPDATE megadesk_tenant_integrations
+         SET status = ?, status_message = ?, last_checked_at = ?, updated_by = COALESCE(?, updated_by)
+         WHERE client_id = ? AND provider = ?`,
+        [probe.status, probe.statusMessage, mysqlNow, actor, safeClientId, params.provider]
+      );
+    }
+
+    const durationMs = Math.max(1, Date.now() - startedAt);
+    const historyEntry = await recordSyncHistory(pool, {
+      clientId: safeClientId,
+      provider: params.provider,
+      action: "health_check",
+      status: probe.resultStatus,
+      summary: probe.summary,
+      triggeredBy: actor,
+      durationMs,
+    });
+
+    return {
+      ok: probe.ok,
+      status: probe.status,
+      resultStatus: probe.resultStatus,
+      message: probe.summary,
+      checkedAt: now.toISOString(),
+      historyEntry,
+      diagnostics: {
+        siteReachable: probe.siteReachable,
+        siteHttpStatus: probe.siteHttpStatus,
+        endpointConfigured: probe.endpointConfigured,
+        endpointReachable: probe.endpointReachable,
+        endpointHttpStatus: probe.endpointHttpStatus,
+        siteTypeHint: probe.siteTypeHint,
+      },
+    };
+  }
+
+  const credentialValid = rawCredential.length > 0 || hasValidStoredCredential;
 
   let derived = deriveIntegrationStatus({
     provider: params.provider,
@@ -759,14 +945,13 @@ export async function testTenantIntegrationConnection(
   } else if (!effectiveEnabled) {
     message = `${platformName} está desativada. Ative a integração para habilitar a conexão.`;
   } else if (derived.status === "active") {
-    message = `Conexão base de ${platformName} validada com sucesso. O conector específico de eventos entra no Passo 3.`;
+    message = `Conexão base de ${platformName} validada com sucesso. O conector específico de eventos entra na próxima etapa.`;
   } else {
     message = `${platformName}: ${derived.statusMessage}`;
   }
 
   const now = new Date();
   const mysqlNow = toMysqlDateTime(now);
-  const actor = params.actor ? params.actor.slice(0, 120) : null;
 
   if (params.persistCheck !== false && existing) {
     await pool.execute(
@@ -830,6 +1015,7 @@ export async function recheckAllTenantIntegrations(
     if (!isIntegrationPlatformId(row?.provider)) continue;
     const enabled = Boolean(row.enabled);
     const identifier = typeof row.identifier === "string" ? row.identifier.trim() : "";
+    const parsedCfg = parseConfigJson(row.config_json);
     const hasValidCred = row.credential_encrypted
       ? verifyEncryptedIntegrationCredential(row.credential_encrypted)
       : false;
@@ -838,6 +1024,7 @@ export async function recheckAllTenantIntegrations(
       enabled,
       identifier,
       credentialConfigured: hasValidCred,
+      websiteConfig: parsedCfg.websiteConfig,
     });
 
     await pool.execute(
@@ -861,6 +1048,8 @@ export async function executeIntegrationSyncJob(
     jobId: string;
     clientId?: string;
     actor?: string | null;
+    fetchImpl?: FetchLike;
+    allowPrivateHosts?: boolean;
   },
   pool: QueryExecutor = getPool()
 ): Promise<{
@@ -903,80 +1092,128 @@ export async function executeIntegrationSyncJob(
     const enabled = Boolean(row?.enabled);
     const identifier = typeof row?.identifier === "string" ? row.identifier.trim() : "";
     const storedEncrypted = row?.credential_encrypted ?? null;
-    const hasValidCred = storedEncrypted
-      ? verifyEncryptedIntegrationCredential(storedEncrypted)
-      : false;
-
-    const derived = deriveIntegrationStatus({
-      provider,
-      enabled,
-      identifier,
-      credentialConfigured: hasValidCred,
-    });
+    const decryptedToken = storedEncrypted
+      ? decryptIntegrationCredential(storedEncrypted)
+      : null;
+    const hasValidCred = decryptedToken !== null;
+    const parsedCfg = parseConfigJson(row?.config_json);
 
     const finishedAt = new Date();
     const mysqlFinished = toMysqlDateTime(finishedAt);
-    const durationMs = Math.max(1, Date.now() - startedAtMs);
-
     let resultStatus: IntegrationSyncResultStatus;
     let resultSummary: string;
 
-    if (storedEncrypted && !hasValidCred) {
-      resultStatus = "error";
-      resultSummary = `Falha ao validar credencial salva de ${platformName}. Reconfigure a chave de acesso.`;
-      if (row) {
-        await pool.execute(
-          `UPDATE megadesk_tenant_integrations
-           SET status = 'attention', status_message = ?, last_checked_at = ?
-           WHERE client_id = ? AND provider = ?`,
-          [
-            "A credencial salva não pôde ser validada. Informe uma nova chave.",
-            mysqlFinished,
-            clientId,
-            provider,
-          ]
-        );
-      }
-    } else if (!enabled || derived.status === "disconnected") {
-      resultStatus = "warning";
-      resultSummary = `${platformName} está sem conexão. Ative e configure credenciais para sincronizar.`;
-      if (row) {
-        await pool.execute(
-          `UPDATE megadesk_tenant_integrations
-           SET status = 'disconnected', status_message = ?, last_checked_at = ?
-           WHERE client_id = ? AND provider = ?`,
-          [derived.statusMessage, mysqlFinished, clientId, provider]
-        );
-      }
-    } else if (derived.status === "attention") {
-      resultStatus = "warning";
-      resultSummary = `Sincronização de ${platformName} aguardando ajustes: ${derived.statusMessage}`;
-      if (row) {
-        await pool.execute(
-          `UPDATE megadesk_tenant_integrations
-           SET status = 'attention', status_message = ?, last_checked_at = ?
-           WHERE client_id = ? AND provider = ?`,
-          [derived.statusMessage, mysqlFinished, clientId, provider]
-        );
+    if (provider === "client_website") {
+      const websiteCfg = normalizeClientWebsiteSyncConfig(parsedCfg.websiteConfig);
+      if (!enabled) {
+        resultStatus = "warning";
+        resultSummary =
+          "Site do Cliente está desativado. Ative a integração e configure a URL para sincronizar.";
+        if (row) {
+          await pool.execute(
+            `UPDATE megadesk_tenant_integrations
+             SET status = 'disconnected', status_message = ?, last_checked_at = ?
+             WHERE client_id = ? AND provider = ?`,
+            ["Configuração salva, integração desativada.", mysqlFinished, clientId, provider]
+          );
+        }
+      } else {
+        const items = await loadClientWebsiteCatalogItems(clientId, websiteCfg, pool);
+        const syncOutcome = await dispatchClientWebsiteCatalogSync({
+          clientId,
+          siteUrl: identifier,
+          websiteConfig: websiteCfg,
+          token: decryptedToken,
+          items,
+          fetchImpl: params.fetchImpl,
+          allowPrivateHosts: params.allowPrivateHosts,
+        });
+        resultStatus = syncOutcome.resultStatus;
+        resultSummary = syncOutcome.summary;
+        const doneTimestamp = toMysqlDateTime(new Date());
+        if (syncOutcome.ok) {
+          await pool.execute(
+            `UPDATE megadesk_tenant_integrations
+             SET status = 'active', status_message = ?, last_checked_at = ?, last_synced_at = ?
+             WHERE client_id = ? AND provider = ?`,
+            [syncOutcome.statusMessage, doneTimestamp, doneTimestamp, clientId, provider]
+          );
+        } else if (row) {
+          await pool.execute(
+            `UPDATE megadesk_tenant_integrations
+             SET status = ?, status_message = ?, last_checked_at = ?
+             WHERE client_id = ? AND provider = ?`,
+            [syncOutcome.status, syncOutcome.statusMessage, doneTimestamp, clientId, provider]
+          );
+        }
       }
     } else {
-      resultStatus = "success";
-      resultSummary = `Sincronização base de ${platformName} concluída com sucesso (conector dedicado entra no Passo 3).`;
-      await pool.execute(
-        `UPDATE megadesk_tenant_integrations
-         SET status = 'active', status_message = ?, last_checked_at = ?, last_synced_at = ?
-         WHERE client_id = ? AND provider = ?`,
-        [derived.statusMessage, mysqlFinished, mysqlFinished, clientId, provider]
-      );
+      const derived = deriveIntegrationStatus({
+        provider,
+        enabled,
+        identifier,
+        credentialConfigured: hasValidCred,
+      });
+
+      if (storedEncrypted && !hasValidCred) {
+        resultStatus = "error";
+        resultSummary = `Falha ao validar credencial salva de ${platformName}. Reconfigure a chave de acesso.`;
+        if (row) {
+          await pool.execute(
+            `UPDATE megadesk_tenant_integrations
+             SET status = 'attention', status_message = ?, last_checked_at = ?
+             WHERE client_id = ? AND provider = ?`,
+            [
+              "A credencial salva não pôde ser validada. Informe uma nova chave.",
+              mysqlFinished,
+              clientId,
+              provider,
+            ]
+          );
+        }
+      } else if (!enabled || derived.status === "disconnected") {
+        resultStatus = "warning";
+        resultSummary = `${platformName} está sem conexão. Ative e configure credenciais para sincronizar.`;
+        if (row) {
+          await pool.execute(
+            `UPDATE megadesk_tenant_integrations
+             SET status = 'disconnected', status_message = ?, last_checked_at = ?
+             WHERE client_id = ? AND provider = ?`,
+            [derived.statusMessage, mysqlFinished, clientId, provider]
+          );
+        }
+      } else if (derived.status === "attention") {
+        resultStatus = "warning";
+        resultSummary = `Sincronização de ${platformName} aguardando ajustes: ${derived.statusMessage}`;
+        if (row) {
+          await pool.execute(
+            `UPDATE megadesk_tenant_integrations
+             SET status = 'attention', status_message = ?, last_checked_at = ?
+             WHERE client_id = ? AND provider = ?`,
+            [derived.statusMessage, mysqlFinished, clientId, provider]
+          );
+        }
+      } else {
+        resultStatus = "success";
+        resultSummary = `Sincronização base de ${platformName} concluída com sucesso (conector dedicado entra na próxima etapa).`;
+        await pool.execute(
+          `UPDATE megadesk_tenant_integrations
+           SET status = 'active', status_message = ?, last_checked_at = ?, last_synced_at = ?
+           WHERE client_id = ? AND provider = ?`,
+          [derived.statusMessage, mysqlFinished, mysqlFinished, clientId, provider]
+        );
+      }
     }
 
+    const durationMs = Math.max(1, Date.now() - startedAtMs);
     const finalJobStatus = resultStatus === "error" ? "failed" : "completed";
+    const finalFinishedSql = toMysqlDateTime(new Date());
 
     await pool.execute(
       `UPDATE megadesk_integration_sync_queue
        SET status = ?, result_status = ?, result_summary = ?, finished_at = ?
        WHERE job_id = ? AND client_id = ?`,
-      [finalJobStatus, resultStatus, resultSummary, mysqlFinished, params.jobId, clientId]
+      [finalJobStatus, resultStatus, resultSummary, finalFinishedSql, params.jobId, clientId]
     );
 
     const historyEntry = await recordSyncHistory(pool, {
@@ -1057,6 +1294,8 @@ export async function enqueueIntegrationSync(
     action?: "health_check" | "manual_sync" | "scheduled_sync";
     actor?: string | null;
     executeImmediately?: boolean;
+    fetchImpl?: FetchLike;
+    allowPrivateHosts?: boolean;
   },
   pool: QueryExecutor = getPool()
 ): Promise<{
@@ -1080,7 +1319,13 @@ export async function enqueueIntegrationSync(
     const existingJob = mapQueueRow(existingPending[0])!;
     if (params.executeImmediately && existingJob.status === "pending") {
       const executed = await executeIntegrationSyncJob(
-        { jobId: existingJob.jobId, clientId: safeClientId, actor: params.actor },
+        {
+          jobId: existingJob.jobId,
+          clientId: safeClientId,
+          actor: params.actor,
+          fetchImpl: params.fetchImpl,
+          allowPrivateHosts: params.allowPrivateHosts,
+        },
         pool
       );
       return {
@@ -1123,7 +1368,13 @@ export async function enqueueIntegrationSync(
 
   if (params.executeImmediately) {
     const executed = await executeIntegrationSyncJob(
-      { jobId, clientId: safeClientId, actor },
+      {
+        jobId,
+        clientId: safeClientId,
+        actor,
+        fetchImpl: params.fetchImpl,
+        allowPrivateHosts: params.allowPrivateHosts,
+      },
       pool
     );
     return {
