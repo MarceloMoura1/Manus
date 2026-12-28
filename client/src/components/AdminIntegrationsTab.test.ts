@@ -94,8 +94,11 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     });
   });
 
-  it("expõe todas as plataformas previstas no catálogo (incluindo apps úteis ao ERP) com estado inicial Sem conexão", () => {
+  it("expõe os 12 apps úteis ao MegaDesk sem WhatsApp API e usa status direto Conectado / Sem conexão", () => {
+    const ids = ADMIN_INTEGRATION_CATALOG.map((item) => item.id);
     const names = ADMIN_INTEGRATION_CATALOG.map((item) => item.name);
+    expect(ids).not.toContain("whatsapp_api");
+    expect(names).not.toContain("WhatsApp API");
     expect(names).toEqual(
       expect.arrayContaining([
         "Site do Cliente",
@@ -109,13 +112,12 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
         "99Food",
         "Google Sheets",
         "Webhook / HTTP",
-        "WhatsApp API",
         "Facebook / Instagram",
       ])
     );
 
-    expect(getIntegrationStatusLabel("active")).toBe("Conexão ativa");
-    expect(getIntegrationStatusLabel("attention")).toBe("Atenção");
+    expect(getIntegrationStatusLabel("active")).toBe("Conectado");
+    expect(getIntegrationStatusLabel("attention")).toBe("Sem conexão");
     expect(getIntegrationStatusLabel("disconnected")).toBe("Sem conexão");
 
     const defaults = createDefaultTenantIntegrations();
@@ -279,17 +281,22 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(html).toContain("Integrações");
     expect(html).toContain("Verificar status");
     expect(html).toContain('data-testid="integrations-tenant-selector"');
-    expect(html).toContain(`1 de ${ADMIN_INTEGRATION_CATALOG.length} ativa(s)`);
-    expect(html).toContain('data-testid="integrations-grid"');
+    expect(html).toContain(`1 de ${ADMIN_INTEGRATION_CATALOG.length} conectado(s)`);
+    expect(html).toContain('data-testid="integrations-split-layout"');
+    expect(html).toContain('data-testid="integrations-left-list"');
+    expect(html).toContain('data-testid="integrations-two-col-list"');
     expect(html).toContain('data-testid="integration-sync-bar"');
-    expect(html).toContain('data-testid="integrations-status-list"');
-    expect(html).toContain('data-testid="integration-status-row-ifood"');
-    expect(html).toContain('data-testid="integration-status-row-client_website"');
-    expect(html).toContain("Conexão ativa");
+    expect(html).toContain('data-testid="integration-item-ifood"');
+    expect(html).toContain('data-testid="integration-item-client_website"');
+    expect(html).not.toContain("WhatsApp API");
+    expect(html).not.toContain("whatsapp_api");
+    // Sem duplicação de lista de apps (apenas uma ocorrência por item)
+    expect(html.match(/data-testid="integration-item-ifood"/g)).toHaveLength(1);
+    expect(html).not.toContain('data-testid="integrations-grid"');
+    expect(html).not.toContain('data-testid="integrations-status-list"');
+    expect(html).toContain("Conectado");
     expect(html).toContain("Sem conexão");
-    expect(html).toContain("loja-fayers-matriz");
-    expect(html).toContain("Chave ••••4321");
-    expect(html).toContain('data-testid="integration-sync-ifood"');
+    expect(html).toContain('data-testid="integration-modal-sync-btn"');
     expect(html).toContain("Sincronizar");
     expect(html).toContain('data-testid="integrations-sync-activity-panel"');
     expect(html).toContain("Fila &amp; Histórico de Sincronização");
@@ -297,7 +304,7 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(html).toContain("Sucesso");
   });
 
-  it("garante faixa horizontal de sincronia sem scroll, sem seletor de itens e com blindagem anti-autofill conectada ao backend tRPC", () => {
+  it("garante layout 2 colunas à esquerda sem duplicação, faixa horizontal central sem scroll, sem WhatsApp API e com blindagem anti-autofill", () => {
     const erpSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/erp/ERPWorkspace.tsx"),
       "utf8"
@@ -315,15 +322,18 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(tabSource).toContain("trpc.integrations?.testConnection?.useMutation");
     expect(tabSource).toContain("trpc.integrations?.enqueueSync?.useMutation");
     expect(tabSource).toContain("trpc.integrations?.recheckAll?.useMutation");
+    expect(tabSource).not.toContain("whatsapp_api");
+    expect(tabSource).not.toContain("WhatsApp API");
     expect(tabSource).not.toContain("listWebsiteCatalogPreview");
     expect(tabSource).not.toContain("integration-website-scope-all");
     expect(tabSource).not.toContain("integration-website-scope-selected");
     expect(tabSource).not.toContain("Itens do catálogo/portfólio para sincronizar");
-    // Sem modal alto com scroll interno
+    // Sem modal alto com scroll interno e sem lista duplicada
     expect(tabSource).not.toContain("DialogContent");
     expect(tabSource).not.toContain("overflow-y-auto");
+    expect(tabSource).toContain('data-testid="integrations-two-col-list"');
     expect(tabSource).toContain('data-testid="integration-sync-bar"');
-    expect(tabSource).toContain('data-testid="integrations-status-list"');
+    expect(tabSource).toContain("overflow-visible");
     expect(tabSource).toContain('data-testid="integration-modal-website-endpoint"');
     expect(tabSource).toContain('data-testid="integration-modal-products-origin-note"');
     expect(tabSource).toContain('data-testid="integration-modal-sync-btn"');
@@ -331,7 +341,7 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
 
     // Blindagem contra autofill do navegador na faixa horizontal: sem type="password", com autoComplete="off" e WebkitTextSecurity
     const barStart = tabSource.indexOf('data-testid="integration-sync-bar"');
-    const barEnd = tabSource.indexOf('data-testid="integrations-status-list"');
+    const barEnd = tabSource.indexOf('data-testid="integrations-sync-activity-panel"');
     const barChunk = tabSource.slice(barStart, barEnd);
     expect(barChunk).toContain('autoComplete="off"');
     expect(barChunk).toContain('data-lpignore="true"');

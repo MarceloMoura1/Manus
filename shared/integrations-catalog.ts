@@ -40,7 +40,6 @@ export const INTEGRATION_PLATFORM_IDS = [
   "99food",
   "google_sheets",
   "webhook_http",
-  "whatsapp_api",
   "meta_social",
 ] as const;
 
@@ -394,21 +393,6 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     accentClass:
       "text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/50 border-violet-200 dark:border-violet-800/70",
     nextStepHint: "Integração flexível com Make, n8n ou APIs próprias.",
-  },
-  {
-    id: "whatsapp_api",
-    name: "WhatsApp API",
-    category: "web_messaging",
-    categoryLabel: "Web & Automação",
-    description:
-      "Conecte automações externas e notificações transacionais de atendimento.",
-    identifierLabel: "Número / Instância",
-    identifierPlaceholder: "5511999999999",
-    credentialLabel: "API Key / Token",
-    credentialPlaceholder: "Chave de acesso da instância",
-    accentClass:
-      "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70",
-    nextStepHint: "Alertas e automações conectados ao atendimento.",
   },
   {
     id: "meta_social",
