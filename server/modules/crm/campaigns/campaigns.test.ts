@@ -7,6 +7,7 @@ import {
   createCampaign,
   filterSelectedAudienceContacts,
   isContactOptedOut,
+  isWithinCampaignWindow,
   matchesAudienceSearch,
   pauseCampaign,
   previewCampaignAudience,
@@ -225,6 +226,69 @@ describe("CRM Campanhas V1 — serviço, filtros, cadência segura e ciclo de vi
     expect(slots[3].getTime() - slots[2].getTime()).toBe(60_000);
   });
 
+  it("permite disparos em domingo/fim de semana quando allowWeekends=true e envio imediato à noite quando ignoreBusinessWindow=true", () => {
+    // Domingo 27/12/2026 às 18:44 BRT (21:44 UTC)
+    const sundayEvening = new Date("2026-12-27T21:44:00.000Z");
+
+    // Com allowWeekends=false (seg-sex), domingo fica fora da janela e rola para segunda 08:30 BRT (11:30 UTC)
+    expect(
+      isWithinCampaignWindow(sundayEvening, {
+        windowStart: "08:30",
+        windowEnd: "18:48",
+        allowWeekends: false,
+        ignoreBusinessWindow: false,
+      })
+    ).toBe(false);
+
+    // Com allowWeekends=true dentro de 08:30-18:48 BRT, domingo 18:44 BRT está DENTRO da janela!
+    expect(
+      isWithinCampaignWindow(sundayEvening, {
+        windowStart: "08:30",
+        windowEnd: "18:48",
+        allowWeekends: true,
+        ignoreBusinessWindow: false,
+      })
+    ).toBe(true);
+
+    const sundaySlot = buildSafeRecipientSchedule(1, {
+      startAt: sundayEvening,
+      windowStart: "08:30",
+      windowEnd: "18:48",
+      allowSaturday: true,
+      allowWeekends: true,
+      ignoreBusinessWindow: false,
+      minIntervalSeconds: 45,
+      maxIntervalSeconds: 45,
+      dailyLimit: 100,
+      randomFn: () => 0,
+    });
+    expect(sundaySlot[0].toISOString()).toBe(sundayEvening.toISOString());
+
+    // Mesmo às 23:20 BRT (02:20 UTC), com ignoreBusinessWindow=true dispara imediatamente
+    const lateNight = new Date("2026-12-28T02:20:00.000Z");
+    expect(
+      isWithinCampaignWindow(lateNight, {
+        windowStart: "08:30",
+        windowEnd: "18:30",
+        allowWeekends: false,
+        ignoreBusinessWindow: true,
+      })
+    ).toBe(true);
+    const immediateSlot = buildSafeRecipientSchedule(1, {
+      startAt: lateNight,
+      windowStart: "08:30",
+      windowEnd: "18:30",
+      allowSaturday: false,
+      allowWeekends: false,
+      ignoreBusinessWindow: true,
+      minIntervalSeconds: 45,
+      maxIntervalSeconds: 45,
+      dailyLimit: 100,
+      randomFn: () => 0,
+    });
+    expect(immediateSlot[0].toISOString()).toBe(lateNight.toISOString());
+  });
+
   it("cria, edita, pausa e retoma campanha com isolamento estrito por client_id sem disparar mensagens reais", async () => {
     const campaigns = new Map<number, any>();
     const recipients: any[] = [];
@@ -352,8 +416,9 @@ describe("CRM Campanhas V1 — serviço, filtros, cadência segura e ciclo de vi
           return [{ affectedRows: 1 }];
         }
         if (q.startsWith("UPDATE megadesk_crm_campaigns SET status = ?, total_recipients = ?")) {
-          const row = campaigns.get(params[5]);
-          if (row && row.client_id === params[4]) {
+          const row = campaigns.get(params[params.length - 1]);
+          const cid = params[params.length - 2];
+          if (row && row.client_id === cid) {
             row.status = params[0];
             row.total_recipients = params[1];
             row.scheduled_for = params[2];
@@ -454,7 +519,7 @@ describe("CRM Campanhas V1 — serviço, filtros, cadência segura e ciclo de vi
           objective: "reactivation",
           status: "draft",
           source: "sales",
-          filter: { source: "sales", period: "30d_plus", cooldownDays: 15, excludeOptOut: true },
+          filter: { source: "sales", period: "30d_plus", cooldownDays: 15, excludeOptOut: true, allowWeekends: true, ignoreBusinessWindow: false },
           messageTemplate: "Oi {nome}",
           mediaUrl: null,
           mediaMimeType: null,
@@ -464,6 +529,8 @@ describe("CRM Campanhas V1 — serviço, filtros, cadência segura e ciclo de vi
           windowStart: "08:30",
           windowEnd: "18:30",
           allowSaturday: false,
+          allowWeekends: true,
+          ignoreBusinessWindow: false,
           minIntervalSeconds: 45,
           maxIntervalSeconds: 90,
           dailyLimit: 100,

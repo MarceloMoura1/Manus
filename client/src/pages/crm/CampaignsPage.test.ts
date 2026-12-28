@@ -8,6 +8,8 @@ import {
 import { resolveApiUrl } from "@/lib/trpc-url";
 import {
   clearSelectedPhones,
+  datetimeLocalToIso,
+  isoToDatetimeLocal,
   renderClientPreviewMessage,
   selectAllVisiblePhones,
   toggleSelectedPhone,
@@ -87,6 +89,14 @@ describe("CRM Campanhas V1 — visibilidade em CRM, permissões MegaAdmin e pré
 
     selected = clearSelectedPhones();
     expect(selected).toEqual([]);
+  });
+
+  it("preserva fuso horário local ao converter scheduledFor ISO <-> datetime-local sem deslocar 3 horas", () => {
+    const localInput = "2026-12-27T18:45";
+    const iso = datetimeLocalToIso(localInput);
+    expect(iso).toBeTruthy();
+    const roundTrip = isoToDatetimeLocal(iso);
+    expect(roundTrip).toBe(localInput);
   });
 });
 

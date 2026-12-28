@@ -3,8 +3,9 @@ import type { Pool } from "mysql2/promise";
 import { getPool } from "../../../db";
 import { normalizeContactPhone } from "../../../../shared/contact-phone";
 import {
-  isWithinBusinessWindow,
-  nextBusinessWindowStart,
+  getBrasiliaParts,
+  makeBrasiliaDate,
+  parseWindowMinutes,
 } from "../prospecting/prospecting-queue-worker";
 import {
   campaignFilterSchema,
@@ -752,8 +753,86 @@ export async function listCampaignFilterOptions(
   };
 }
 
+export interface CampaignWindowOptions {
+  windowStart: string;
+  windowEnd: string;
+  allowWeekends?: boolean;
+  allowSaturday?: boolean;
+  ignoreBusinessWindow?: boolean;
+}
+
 /**
- * Calcula horários escalonados com cadência segura dentro da janela comercial de Brasília.
+ * Avalia se um instante está dentro da janela configurada para campanhas CRM (Brasília UTC-3).
+ * Diferente da prospecção fria B2B (seg-sex estrito), campanhas CRM permitem sábados e domingos
+ * quando `allowWeekends` estiver ativo, e disparo imediato fora da janela quando `ignoreBusinessWindow` estiver ativo.
+ */
+export function isWithinCampaignWindow(
+  date: Date,
+  options: CampaignWindowOptions
+): boolean {
+  if (options.ignoreBusinessWindow) {
+    return true;
+  }
+  const p = getBrasiliaParts(date);
+  const minutesOfDay = p.hour * 60 + p.minute;
+  const openMin = parseWindowMinutes(options.windowStart, 8 * 60 + 30);
+  const closeMin = Math.max(openMin + 15, parseWindowMinutes(options.windowEnd, 18 * 60 + 30));
+
+  const isAllowedDay =
+    (p.weekday >= 1 && p.weekday <= 5) ||
+    Boolean(options.allowWeekends) ||
+    (Boolean(options.allowSaturday) && p.weekday === 6);
+
+  if (!isAllowedDay) return false;
+
+  // Quando apenas allowSaturday legado está ativo (sem allowWeekends), sábado respeita até 12:00 ou closeMin
+  if (!options.allowWeekends && options.allowSaturday && p.weekday === 6) {
+    const satClose = Math.min(closeMin, 12 * 60);
+    return minutesOfDay >= openMin && minutesOfDay <= Math.max(openMin, satClose);
+  }
+
+  return minutesOfDay >= openMin && minutesOfDay <= closeMin;
+}
+
+/**
+ * Retorna o próximo instante válido dentro da janela de campanhas CRM (Brasília UTC-3).
+ */
+export function nextCampaignWindowStart(
+  date: Date,
+  options: CampaignWindowOptions
+): Date {
+  if (options.ignoreBusinessWindow) {
+    return new Date(date.getTime());
+  }
+  const p = getBrasiliaParts(date);
+  const minutesOfDay = p.hour * 60 + p.minute;
+  const openMin = parseWindowMinutes(options.windowStart, 8 * 60 + 30);
+  const closeMin = Math.max(openMin + 15, parseWindowMinutes(options.windowEnd, 18 * 60 + 30));
+  const openHour = Math.floor(openMin / 60);
+  const openMinute = openMin % 60;
+
+  const dayAllowed = (weekday: number) =>
+    (weekday >= 1 && weekday <= 5) ||
+    Boolean(options.allowWeekends) ||
+    (Boolean(options.allowSaturday) && weekday === 6);
+
+  if (dayAllowed(p.weekday) && minutesOfDay < openMin && openMin <= closeMin) {
+    return makeBrasiliaDate(p.year, p.month, p.day, openHour, openMinute, 0);
+  }
+
+  for (let offset = 1; offset <= 7; offset++) {
+    const probe = new Date(date.getTime() + offset * 24 * 60 * 60 * 1000);
+    const np = getBrasiliaParts(probe);
+    if (dayAllowed(np.weekday)) {
+      return makeBrasiliaDate(np.year, np.month, np.day, openHour, openMinute, 0);
+    }
+  }
+
+  return makeBrasiliaDate(p.year, p.month, p.day + 1, openHour, openMinute, 0);
+}
+
+/**
+ * Calcula horários escalonados com cadência segura dentro da janela configurada de Brasília.
  */
 export function buildSafeRecipientSchedule(
   count: number,
@@ -762,6 +841,8 @@ export function buildSafeRecipientSchedule(
     windowStart: string;
     windowEnd: string;
     allowSaturday: boolean;
+    allowWeekends?: boolean;
+    ignoreBusinessWindow?: boolean;
     minIntervalSeconds: number;
     maxIntervalSeconds: number;
     dailyLimit: number;
@@ -773,10 +854,17 @@ export function buildSafeRecipientSchedule(
   const minSec = Math.max(20, Math.min(options.minIntervalSeconds, options.maxIntervalSeconds));
   const maxSec = Math.max(minSec, options.maxIntervalSeconds);
   const dailyLimit = Math.max(1, options.dailyLimit);
+  const winOpts: CampaignWindowOptions = {
+    windowStart: options.windowStart,
+    windowEnd: options.windowEnd,
+    allowSaturday: options.allowSaturday,
+    allowWeekends: options.allowWeekends ?? options.allowSaturday,
+    ignoreBusinessWindow: Boolean(options.ignoreBusinessWindow),
+  };
 
   let cursor = new Date(options.startAt.getTime());
-  if (!isWithinBusinessWindow(cursor, options.allowSaturday, options.windowStart, options.windowEnd)) {
-    cursor = nextBusinessWindowStart(cursor, options.allowSaturday, options.windowStart, options.windowEnd);
+  if (!isWithinCampaignWindow(cursor, winOpts)) {
+    cursor = nextCampaignWindowStart(cursor, winOpts);
   }
 
   let sentInCurrentDay = 0;
@@ -790,17 +878,15 @@ export function buildSafeRecipientSchedule(
 
     if (sentInCurrentDay >= dailyLimit) {
       const nextDay = new Date(cursor.getTime() + 24 * 60 * 60 * 1000);
-      cursor = nextBusinessWindowStart(
+      cursor = nextCampaignWindowStart(
         new Date(Date.UTC(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate(), 3, 0, 0)),
-        options.allowSaturday,
-        options.windowStart,
-        options.windowEnd
+        winOpts
       );
       sentInCurrentDay = 0;
     }
 
-    if (!isWithinBusinessWindow(cursor, options.allowSaturday, options.windowStart, options.windowEnd)) {
-      cursor = nextBusinessWindowStart(cursor, options.allowSaturday, options.windowStart, options.windowEnd);
+    if (!isWithinCampaignWindow(cursor, winOpts)) {
+      cursor = nextCampaignWindowStart(cursor, winOpts);
     }
 
     const dayKey = cursor.toISOString().slice(0, 10);
@@ -817,13 +903,21 @@ export function buildSafeRecipientSchedule(
 }
 
 function mapCampaignRow(row: any): CampaignSummaryItem {
+  let rawFilterObj: Record<string, unknown> = {};
   let parsedFilter: CampaignFilterInput;
   try {
     const raw = typeof row.filters_json === "string" ? JSON.parse(row.filters_json) : row.filters_json;
-    parsedFilter = campaignFilterSchema.parse(raw || { source: row.source || "sales" });
+    if (raw && typeof raw === "object") rawFilterObj = raw as Record<string, unknown>;
+    parsedFilter = campaignFilterSchema.parse(raw || { source: row.source || "clients" });
   } catch {
-    parsedFilter = campaignFilterSchema.parse({ source: row.source || "sales" });
+    parsedFilter = campaignFilterSchema.parse({ source: row.source || "clients" });
   }
+
+  const allowWeekends =
+    typeof rawFilterObj.allowWeekends === "boolean"
+      ? rawFilterObj.allowWeekends
+      : Boolean(row.allow_saturday);
+  const ignoreBusinessWindow = Boolean(rawFilterObj.ignoreBusinessWindow);
 
   const totalRecipients = Number(row.total_recipients || 0);
   const sent = Number(row.sent_count || 0);
@@ -840,7 +934,11 @@ function mapCampaignRow(row: any): CampaignSummaryItem {
     objective: row.objective,
     status: row.status,
     source: row.source,
-    filter: parsedFilter,
+    filter: {
+      ...parsedFilter,
+      allowWeekends,
+      ignoreBusinessWindow,
+    },
     messageTemplate: String(row.message_template || ""),
     mediaUrl: row.media_url ? String(row.media_url) : null,
     mediaMimeType: row.media_mime_type ? String(row.media_mime_type) : null,
@@ -850,6 +948,8 @@ function mapCampaignRow(row: any): CampaignSummaryItem {
     windowStart: String(row.window_start || "08:30"),
     windowEnd: String(row.window_end || "18:30"),
     allowSaturday: Boolean(row.allow_saturday),
+    allowWeekends,
+    ignoreBusinessWindow,
     minIntervalSeconds: Number(row.min_interval_seconds || 45),
     maxIntervalSeconds: Number(row.max_interval_seconds || 90),
     dailyLimit: Number(row.daily_limit || 100),
@@ -913,11 +1013,16 @@ async function materializeCampaignRecipients(
       : now;
   const baseStart = Number.isNaN(requestedStart.getTime()) || requestedStart < now ? now : requestedStart;
 
+  const allowWeekends = input.allowWeekends ?? input.filter.allowWeekends ?? input.allowSaturday;
+  const ignoreBusinessWindow = Boolean(input.ignoreBusinessWindow ?? input.filter.ignoreBusinessWindow);
+
   const scheduleDates = buildSafeRecipientSchedule(validContacts.length, {
     startAt: baseStart,
     windowStart: input.windowStart,
     windowEnd: input.windowEnd,
-    allowSaturday: input.allowSaturday,
+    allowSaturday: input.allowSaturday || allowWeekends,
+    allowWeekends,
+    ignoreBusinessWindow,
     minIntervalSeconds: input.minIntervalSeconds,
     maxIntervalSeconds: input.maxIntervalSeconds,
     dailyLimit: input.dailyLimit,
@@ -991,6 +1096,14 @@ export async function createCampaign(
       ? toMysqlDateTime(new Date(input.scheduledFor))
       : null;
 
+  const allowWeekends = input.allowWeekends ?? input.filter.allowWeekends ?? input.allowSaturday;
+  const ignoreBusinessWindow = Boolean(input.ignoreBusinessWindow ?? input.filter.ignoreBusinessWindow);
+  const filterToPersist = {
+    ...input.filter,
+    allowWeekends,
+    ignoreBusinessWindow,
+  };
+
   const [insertRes] = (await pool.execute(
     `INSERT INTO megadesk_crm_campaigns (
        public_id, client_id, name, objective, status, source, filters_json,
@@ -1004,7 +1117,7 @@ export async function createCampaign(
       input.name,
       input.objective,
       input.filter.source,
-      JSON.stringify(input.filter),
+      JSON.stringify(filterToPersist),
       input.messageTemplate,
       input.mediaUrl || null,
       input.mediaMimeType || null,
@@ -1013,7 +1126,7 @@ export async function createCampaign(
       parsedScheduled,
       input.windowStart,
       input.windowEnd,
-      input.allowSaturday ? 1 : 0,
+      input.allowSaturday || allowWeekends ? 1 : 0,
       minSec,
       maxSec,
       input.dailyLimit,
@@ -1071,6 +1184,14 @@ export async function updateCampaign(
       ? toMysqlDateTime(new Date(input.scheduledFor))
       : null;
 
+  const allowWeekends = input.allowWeekends ?? input.filter.allowWeekends ?? input.allowSaturday;
+  const ignoreBusinessWindow = Boolean(input.ignoreBusinessWindow ?? input.filter.ignoreBusinessWindow);
+  const filterToPersist = {
+    ...input.filter,
+    allowWeekends,
+    ignoreBusinessWindow,
+  };
+
   await pool.execute(
     `UPDATE megadesk_crm_campaigns
      SET name = ?, objective = ?, source = ?, filters_json = ?,
@@ -1082,7 +1203,7 @@ export async function updateCampaign(
       input.name,
       input.objective,
       input.filter.source,
-      JSON.stringify(input.filter),
+      JSON.stringify(filterToPersist),
       input.messageTemplate,
       input.mediaUrl || null,
       input.mediaMimeType || null,
@@ -1091,7 +1212,7 @@ export async function updateCampaign(
       parsedScheduled,
       input.windowStart,
       input.windowEnd,
-      input.allowSaturday ? 1 : 0,
+      input.allowSaturday || allowWeekends ? 1 : 0,
       minSec,
       maxSec,
       input.dailyLimit,
@@ -1101,18 +1222,28 @@ export async function updateCampaign(
     ]
   );
 
-  if (input.launch) {
+  const shouldResyncQueue =
+    Boolean(input.launch) || ["scheduled", "running", "paused"].includes(String(existing.status));
+
+  if (shouldResyncQueue) {
     const mat = await materializeCampaignRecipients(clientId, Number(existing.id), input, pool);
+    const effectiveStatus: CampaignStatus = input.launch
+      ? mat.nextStatus
+      : existing.status === "paused"
+        ? "paused"
+        : mat.nextStatus;
     await pool.execute(
       `UPDATE megadesk_crm_campaigns
        SET status = ?, total_recipients = ?, scheduled_for = ?,
+           paused_at = IF(? = 'paused', paused_at, NULL),
            started_at = IF(? = 'running' AND started_at IS NULL, CURRENT_TIMESTAMP, started_at)
        WHERE client_id = ? AND id = ?`,
       [
-        mat.nextStatus,
+        effectiveStatus,
         mat.totalRecipients,
         mat.scheduledFor ? toMysqlDateTime(mat.scheduledFor) : parsedScheduled,
-        mat.nextStatus,
+        effectiveStatus,
+        effectiveStatus,
         clientId,
         existing.id,
       ]
@@ -1237,6 +1368,8 @@ export async function resumeCampaign(
         windowStart: mapped.windowStart,
         windowEnd: mapped.windowEnd,
         allowSaturday: mapped.allowSaturday,
+        allowWeekends: mapped.allowWeekends,
+        ignoreBusinessWindow: mapped.ignoreBusinessWindow,
         minIntervalSeconds: mapped.minIntervalSeconds,
         maxIntervalSeconds: mapped.maxIntervalSeconds,
         dailyLimit: mapped.dailyLimit,
@@ -1280,6 +1413,8 @@ export async function resumeCampaign(
     windowStart: mapped.windowStart,
     windowEnd: mapped.windowEnd,
     allowSaturday: mapped.allowSaturday,
+    allowWeekends: mapped.allowWeekends,
+    ignoreBusinessWindow: mapped.ignoreBusinessWindow,
     minIntervalSeconds: mapped.minIntervalSeconds,
     maxIntervalSeconds: mapped.maxIntervalSeconds,
     dailyLimit: mapped.dailyLimit,
@@ -1294,10 +1429,10 @@ export async function resumeCampaign(
 
   await pool.execute(
     `UPDATE megadesk_crm_campaigns
-     SET status = 'running', started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+     SET status = 'running', scheduled_for = ?, started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
          paused_at = NULL, updated_by = ?
      WHERE client_id = ? AND id = ?`,
-    [actor, clientId, existing.id]
+    [newDates[0] ? toMysqlDateTime(newDates[0]) : null, actor, clientId, existing.id]
   );
 
   return getCampaignDetail(clientId, String(existing.public_id), pool);

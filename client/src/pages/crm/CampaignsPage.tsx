@@ -53,6 +53,8 @@ interface CampaignFilterState {
   cooldownDays: number;
   excludeOptOut: boolean;
   selectedPhones?: string[] | null;
+  allowWeekends?: boolean;
+  ignoreBusinessWindow?: boolean;
 }
 
 interface AudienceContact {
@@ -109,6 +111,8 @@ interface CampaignItem {
   windowStart: string;
   windowEnd: string;
   allowSaturday: boolean;
+  allowWeekends?: boolean;
+  ignoreBusinessWindow?: boolean;
   minIntervalSeconds: number;
   maxIntervalSeconds: number;
   dailyLimit: number;
@@ -242,6 +246,22 @@ export function clearSelectedPhones(): string[] {
   return [];
 }
 
+/** Converte ISO UTC do servidor para o valor local esperado por <input type="datetime-local">. */
+export function isoToDatetimeLocal(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function datetimeLocalToIso(localVal: string | null | undefined): string | null {
+  if (!localVal || !localVal.trim()) return null;
+  const d = new Date(localVal);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
 const WIZARD_STEPS = [
   { num: 1, label: "Objetivo" },
   { num: 2, label: "Público & Filtros" },
@@ -358,7 +378,8 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
   const [scheduledFor, setScheduledFor] = useState("");
   const [windowStart, setWindowStart] = useState("08:30");
   const [windowEnd, setWindowEnd] = useState("18:30");
-  const [allowSaturday, setAllowSaturday] = useState(false);
+  const [allowWeekends, setAllowWeekends] = useState(true);
+  const [ignoreBusinessWindow, setIgnoreBusinessWindow] = useState(false);
   const [minIntervalSeconds, setMinIntervalSeconds] = useState(45);
   const [maxIntervalSeconds, setMaxIntervalSeconds] = useState(90);
   const [dailyLimit, setDailyLimit] = useState(100);
@@ -477,7 +498,8 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     setScheduledFor("");
     setWindowStart("08:30");
     setWindowEnd("18:30");
-    setAllowSaturday(false);
+    setAllowWeekends(true);
+    setIgnoreBusinessWindow(false);
     setMinIntervalSeconds(45);
     setMaxIntervalSeconds(90);
     setDailyLimit(100);
@@ -486,7 +508,7 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     setViewMode("wizard");
   };
 
-  const openEditCampaign = async (item: CampaignItem) => {
+  const openEditCampaign = async (item: CampaignItem, initialStep: 1 | 2 | 3 | 4 | 5 = 1) => {
     setEditingId(item.publicId);
     setName(item.name);
     setObjective(item.objective);
@@ -514,14 +536,15 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     setMediaMimeType(item.mediaMimeType);
     setMediaFileName(item.mediaFileName);
     setScheduleMode(item.scheduleMode);
-    setScheduledFor(item.scheduledFor ? item.scheduledFor.slice(0, 16) : "");
+    setScheduledFor(isoToDatetimeLocal(item.scheduledFor));
     setWindowStart(item.windowStart);
     setWindowEnd(item.windowEnd);
-    setAllowSaturday(item.allowSaturday);
+    setAllowWeekends(item.allowWeekends ?? item.filter?.allowWeekends ?? item.allowSaturday ?? true);
+    setIgnoreBusinessWindow(Boolean(item.ignoreBusinessWindow ?? item.filter?.ignoreBusinessWindow));
     setMinIntervalSeconds(item.minIntervalSeconds);
     setMaxIntervalSeconds(item.maxIntervalSeconds);
     setDailyLimit(item.dailyLimit);
-    setStep(1);
+    setStep(initialStep);
     setViewMode("wizard");
   };
 
@@ -670,16 +693,20 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
           cooldownDays: filter.cooldownDays,
           excludeOptOut: filter.excludeOptOut,
           selectedPhones,
+          allowWeekends,
+          ignoreBusinessWindow,
         },
         messageTemplate: messageTemplate.trim(),
         mediaUrl,
         mediaMimeType,
         mediaFileName,
         scheduleMode,
-        scheduledFor: scheduleMode === "scheduled" && scheduledFor ? new Date(scheduledFor).toISOString() : null,
+        scheduledFor: scheduleMode === "scheduled" ? datetimeLocalToIso(scheduledFor) : null,
         windowStart,
         windowEnd,
-        allowSaturday,
+        allowSaturday: allowWeekends,
+        allowWeekends,
+        ignoreBusinessWindow,
         minIntervalSeconds,
         maxIntervalSeconds: Math.max(minIntervalSeconds, maxIntervalSeconds),
         dailyLimit,
@@ -915,8 +942,13 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                          <span>Janela: {item.windowStart}–{item.windowEnd}</span>
+                          <span>Janela: {item.ignoreBusinessWindow ? "Livre (24h)" : `${item.windowStart}–${item.windowEnd}`}</span>
                           <span>Cadência: {item.minIntervalSeconds}s–{item.maxIntervalSeconds}s</span>
+                          {item.scheduledFor && (item.status === "scheduled" || item.status === "running") && (
+                            <span className="font-medium text-blue-600 dark:text-blue-400">
+                              Previsto: {formatDateTimePtBr(item.scheduledFor)}
+                            </span>
+                          )}
                           <span>Criada em {formatDateTimePtBr(item.createdAt)}</span>
                         </div>
                       </div>
@@ -1852,15 +1884,26 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                   </div>
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={allowSaturday}
-                    onChange={(e) => setAllowSaturday(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600"
-                  />
-                  <span>Permitir disparos também aos sábados pela manhã (08:30–12:00)</span>
-                </label>
+                <div className="space-y-2.5">
+                  <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={allowWeekends}
+                      onChange={(e) => setAllowWeekends(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Permitir disparos também aos finais de semana (sábados e domingos dentro da janela)</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={ignoreBusinessWindow}
+                      onChange={(e) => setIgnoreBusinessWindow(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                    />
+                    <span>Ignorar janela comercial (enviar imediatamente ou exatamente no horário agendado, mesmo à noite/madrugada)</span>
+                  </label>
+                </div>
               </div>
             )}
 
@@ -1912,9 +1955,11 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Janela comercial:</span>
+                      <span className="text-slate-500">Janela de envio:</span>
                       <span className="font-semibold text-slate-900 dark:text-white">
-                        {windowStart} às {windowEnd}
+                        {ignoreBusinessWindow
+                          ? "Imediato / livre (24h)"
+                          : `${windowStart} às ${windowEnd} (${allowWeekends ? "seg–dom" : "seg–sex"})`}
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -1953,7 +1998,7 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                    Salvar Rascunho
+                    {editingId ? "Salvar Alterações" : "Salvar Rascunho"}
                   </button>
                   <button
                     type="button"
@@ -2012,12 +2057,32 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                   <span>Origem: {SOURCE_LABELS[activeDetail.source]}</span>
-                  <span>Janela: {activeDetail.windowStart}–{activeDetail.windowEnd}</span>
+                  <span>
+                    Janela:{" "}
+                    {activeDetail.ignoreBusinessWindow
+                      ? "Livre (24h)"
+                      : `${activeDetail.windowStart}–${activeDetail.windowEnd} (${activeDetail.allowWeekends ? "seg–dom" : "seg–sex"})`}
+                  </span>
                   <span>Cadência: {activeDetail.minIntervalSeconds}s–{activeDetail.maxIntervalSeconds}s</span>
+                  {activeDetail.scheduledFor && (
+                    <span className="font-medium text-blue-600 dark:text-blue-400">
+                      Próximo envio: {formatDateTimePtBr(activeDetail.scheduledFor)}
+                    </span>
+                  )}
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {activeDetail.status !== "completed" && activeDetail.status !== "cancelled" && (
+                  <button
+                    type="button"
+                    onClick={() => openEditCampaign(activeDetail, 4)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
+                  >
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    Editar Data / Cadência
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => openCampaignDetail(activeDetail.publicId)}

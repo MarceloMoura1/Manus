@@ -58,6 +58,8 @@ export const campaignFilterSchema = z.object({
   cooldownDays: z.coerce.number().int().min(0).max(365).default(15),
   excludeOptOut: z.boolean().default(true),
   selectedPhones: z.array(z.string().trim().min(8).max(32)).max(2000).optional().nullable(),
+  allowWeekends: z.boolean().optional(),
+  ignoreBusinessWindow: z.boolean().optional(),
 });
 
 export type CampaignFilterInput = z.infer<typeof campaignFilterSchema>;
@@ -81,7 +83,9 @@ export const campaignUpsertSchema = z.object({
   scheduledFor: z.string().trim().max(40).optional().nullable(),
   windowStart: hhmmSchema.default("08:30"),
   windowEnd: hhmmSchema.default("18:30"),
-  allowSaturday: z.boolean().default(false),
+  allowSaturday: z.boolean().default(true),
+  allowWeekends: z.boolean().optional(),
+  ignoreBusinessWindow: z.boolean().optional(),
   minIntervalSeconds: z.coerce.number().int().min(20).max(600).default(45),
   maxIntervalSeconds: z.coerce.number().int().min(25).max(900).default(90),
   dailyLimit: z.coerce.number().int().min(1).max(300).default(100),
@@ -136,6 +140,8 @@ export interface CampaignSummaryItem {
   windowStart: string;
   windowEnd: string;
   allowSaturday: boolean;
+  allowWeekends: boolean;
+  ignoreBusinessWindow: boolean;
   minIntervalSeconds: number;
   maxIntervalSeconds: number;
   dailyLimit: number;

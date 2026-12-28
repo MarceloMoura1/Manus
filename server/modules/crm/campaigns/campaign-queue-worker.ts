@@ -2,12 +2,13 @@ import type { Pool } from "mysql2/promise";
 import { getPool } from "../../../db";
 import { evoGetStatus, evoSendAttachment, evoSendPresence, evoSendText } from "../../../evolution/client";
 import { instanceNameFor } from "../../../evolution/session-store";
+import { computeHumanTypingDelayMs } from "../prospecting/prospecting-queue-worker";
 import {
-  computeHumanTypingDelayMs,
-  isWithinBusinessWindow,
-  nextBusinessWindowStart,
-} from "../prospecting/prospecting-queue-worker";
-import { ensureCampaignTables } from "./service";
+  ensureCampaignTables,
+  isWithinCampaignWindow,
+  nextCampaignWindowStart,
+  type CampaignWindowOptions,
+} from "./service";
 
 const WORKER_INTERVAL_MS = 20_000;
 
@@ -18,9 +19,35 @@ function toMysqlDateTime(date: Date): string {
   return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
+function resolveCampaignWindowOptions(campaign: any): CampaignWindowOptions {
+  let rawFilter: Record<string, unknown> = {};
+  try {
+    const parsed =
+      typeof campaign.filters_json === "string"
+        ? JSON.parse(campaign.filters_json)
+        : campaign.filters_json;
+    if (parsed && typeof parsed === "object") {
+      rawFilter = parsed as Record<string, unknown>;
+    }
+  } catch {
+    rawFilter = {};
+  }
+  const allowWeekends =
+    typeof rawFilter.allowWeekends === "boolean"
+      ? rawFilter.allowWeekends
+      : Boolean(campaign.allow_saturday);
+  return {
+    windowStart: String(campaign.window_start || "08:30"),
+    windowEnd: String(campaign.window_end || "18:30"),
+    allowSaturday: Boolean(campaign.allow_saturday),
+    allowWeekends,
+    ignoreBusinessWindow: Boolean(rawFilter.ignoreBusinessWindow),
+  };
+}
+
 /**
  * Processa um ciclo seguro de campanhas CRM (1 destinatário por campanha ativa por ciclo,
- * respeitando janela comercial, cadência, status running e conexão WhatsApp ativa).
+ * respeitando janela configurada, cadência, status running e conexão WhatsApp ativa).
  * Nunca envia mensagens quando NODE_ENV === 'test' sem injeção explícita.
  */
 export async function runCampaignQueueTick(
@@ -50,12 +77,8 @@ export async function runCampaignQueueTick(
   let failed = 0;
 
   for (const campaign of campaigns || []) {
-    const withinWindow = isWithinBusinessWindow(
-      now,
-      Boolean(campaign.allow_saturday),
-      String(campaign.window_start || "08:30"),
-      String(campaign.window_end || "18:30")
-    );
+    const winOpts = resolveCampaignWindowOptions(campaign);
+    const withinWindow = isWithinCampaignWindow(now, winOpts);
     if (!withinWindow) {
       skipped += 1;
       continue;
@@ -103,17 +126,18 @@ export async function runCampaignQueueTick(
       const waStatus = await evoGetStatus(instanceName).catch(() => null);
       if (waStatus !== "connected") {
         // Devolve para pendente reagendado +5min sem falhar o contato
-        const retryAt = nextBusinessWindowStart(
+        const retryAt = nextCampaignWindowStart(
           new Date(now.getTime() + 5 * 60 * 1000),
-          Boolean(campaign.allow_saturday),
-          String(campaign.window_start || "08:30"),
-          String(campaign.window_end || "18:30")
+          winOpts
         );
         await pool.execute(
           `UPDATE megadesk_crm_campaign_recipients
            SET status = 'pending', scheduled_for = ?, last_error = 'WhatsApp desconectado'
            WHERE client_id = ? AND id = ?`,
           [toMysqlDateTime(retryAt), campaign.client_id, recipient.id]
+        );
+        console.warn(
+          `[CampaignQueueWorker] WhatsApp desconectado para tenant=${campaign.client_id} campaign=${campaign.id} (status=${waStatus ?? "null"}). Reagendado.`
         );
         skipped += 1;
         continue;
@@ -152,9 +176,15 @@ export async function runCampaignQueueTick(
          WHERE client_id = ? AND id = ?`,
         [campaign.client_id, campaign.id]
       );
+      console.log(
+        `[CampaignQueueWorker] Enviado campaign=${campaign.id} recipient=${recipient.id} tenant=${campaign.client_id} media=${Boolean(campaign.media_url)}`
+      );
       processed += 1;
     } catch (err: any) {
       const safeErr = String(err?.message || "Erro ao enviar mensagem").slice(0, 480);
+      console.error(
+        `[CampaignQueueWorker] Falha ao enviar campaign=${campaign.id} recipient=${recipient.id}: ${safeErr}`
+      );
       await pool.execute(
         `UPDATE megadesk_crm_campaign_recipients
          SET status = 'failed', last_error = ?
