@@ -12,8 +12,10 @@ import {
   Boxes,
   Check,
   DollarSign,
+  Globe,
   ImageIcon,
   Package,
+  ShoppingBag,
   Sparkles,
   Tag,
   Trash2,
@@ -21,6 +23,11 @@ import {
 } from "lucide-react";
 import { sanitizeErrorMessage as baseSanitizeErrorMessage } from "./ProductDetailPanel";
 import { isRentalEventsQuoteEnabled } from "@shared/rental-events";
+import {
+  PRODUCT_PUBLICATION_CHANNELS,
+  normalizeProductPublicationChannels,
+  type ProductPublicationChannelId,
+} from "@shared/integrations-catalog";
 import { getActiveTenantClientId } from "@/lib/tenant-session";
 
 export function sanitizeErrorMessage(message?: string | null): string {
@@ -58,6 +65,7 @@ export type ProductForm = {
   description: string;
   technicalSpecs?: string;
   dimensions?: string;
+  publicationChannels?: ProductPublicationChannelId[];
 };
 
 export const emptyProduct: ProductForm = {
@@ -74,6 +82,7 @@ export const emptyProduct: ProductForm = {
   description: "",
   technicalSpecs: "",
   dimensions: "",
+  publicationChannels: [],
 };
 
 export const cents = (value: string): number => {
@@ -107,6 +116,7 @@ export function prepareProductCommand(form: ProductForm) {
     costPriceCents: cents(form.cost),
     salePriceCents: cents(form.sale),
     minimumStock: form.minimumStock,
+    publicationChannels: normalizeProductPublicationChannels(form.publicationChannels ?? []),
   };
 }
 
@@ -781,6 +791,120 @@ export function ProductFormContent({
               />
             </div>
           </div>
+        </section>
+
+        {/* Seção 5: Canais de Publicação & Integrações */}
+        <section
+          className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50"
+          aria-label="Canais de publicação e integrações"
+          data-testid="product-publication-channels-section"
+        >
+          {(() => {
+            const activeChannels = normalizeProductPublicationChannels(
+              form.publicationChannels ?? []
+            );
+            const toggleChannel = (channelId: ProductPublicationChannelId) => {
+              const next = activeChannels.includes(channelId)
+                ? activeChannels.filter((id) => id !== channelId)
+                : [...activeChannels, channelId];
+              setForm({ ...form, publicationChannels: next });
+            };
+            return (
+              <>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                      <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                        Canais de Publicação &amp; Integrações
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Escolha onde este produto será publicado e sincronizado automaticamente.
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    data-testid="product-publication-channels-count"
+                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      activeChannels.length > 0
+                        ? "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-300"
+                        : "border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400"
+                    }`}
+                  >
+                    {activeChannels.length === 0
+                      ? "Nenhum canal selecionado"
+                      : `${activeChannels.length} ${activeChannels.length === 1 ? "canal selecionado" : "canais selecionados"}`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {PRODUCT_PUBLICATION_CHANNELS.map((channel) => {
+                    const selected = activeChannels.includes(channel.id);
+                    const Icon = channel.id === "client_website" ? Globe : ShoppingBag;
+                    return (
+                      <button
+                        key={channel.id}
+                        type="button"
+                        role="checkbox"
+                        aria-checked={selected}
+                        data-testid={`product-channel-toggle-${channel.id}`}
+                        onClick={() => toggleChannel(channel.id)}
+                        className={`group flex w-full cursor-pointer items-start justify-between gap-3 rounded-xl border p-3 text-left transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/25 ${
+                          selected
+                            ? "border-blue-500 bg-blue-50/85 shadow-xs dark:border-blue-500/70 dark:bg-blue-500/15"
+                            : "border-slate-200/90 bg-white hover:border-slate-300 hover:bg-slate-50/80 dark:border-slate-700/90 dark:bg-slate-900/90 dark:hover:border-slate-600 dark:hover:bg-slate-800/80"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <span
+                            className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                              selected
+                                ? "border-blue-300 bg-blue-600 text-white dark:border-blue-400/50 dark:bg-blue-600"
+                                : "border-slate-200 bg-slate-50 text-slate-500 group-hover:text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:group-hover:text-slate-200"
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-xs font-semibold ${
+                                  selected
+                                    ? "text-blue-950 dark:text-blue-100"
+                                    : "text-slate-900 dark:text-slate-100"
+                                }`}
+                              >
+                                {channel.label}
+                              </span>
+                              <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                                · {channel.categoryLabel}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                              {channel.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                            selected
+                              ? "border-blue-600 bg-blue-600 text-white"
+                              : "border-slate-300 bg-white dark:border-slate-600 dark:bg-slate-950"
+                          }`}
+                        >
+                          {selected && <Check className="h-3.5 w-3.5" strokeWidth={2.75} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            );
+          })()}
         </section>
 
         {/* Erros sanitizados de submissão */}

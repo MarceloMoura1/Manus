@@ -42,6 +42,95 @@ export const INTEGRATION_PLATFORM_IDS = [
 
 export type IntegrationPlatformId = (typeof INTEGRATION_PLATFORM_IDS)[number];
 
+/**
+ * Canais/plataformas onde um produto do ERP pode ser publicado/sincronizado.
+ * Estrutura extensível: basta registrar novos IDs aqui para expor no cadastro de produtos e nos conectores.
+ */
+export const PRODUCT_PUBLICATION_CHANNEL_IDS = [
+  "client_website",
+  "mercado_livre",
+  "amazon",
+  "shopee",
+] as const;
+
+export type ProductPublicationChannelId =
+  (typeof PRODUCT_PUBLICATION_CHANNEL_IDS)[number];
+
+export interface ProductPublicationChannelDefinition {
+  id: ProductPublicationChannelId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  categoryLabel: string;
+}
+
+export const PRODUCT_PUBLICATION_CHANNELS: ReadonlyArray<ProductPublicationChannelDefinition> = [
+  {
+    id: "client_website",
+    label: "Site / Portfólio",
+    shortLabel: "Site / Portfólio",
+    description: "Publica e sincroniza este produto no site da empresa.",
+    categoryLabel: "Site próprio",
+  },
+  {
+    id: "mercado_livre",
+    label: "Mercado Livre",
+    shortLabel: "Mercado Livre",
+    description: "Disponibiliza este produto para publicação e sincronização no Mercado Livre.",
+    categoryLabel: "Marketplace",
+  },
+  {
+    id: "amazon",
+    label: "Amazon",
+    shortLabel: "Amazon",
+    description: "Disponibiliza este produto para publicação e sincronização na Amazon.",
+    categoryLabel: "Marketplace",
+  },
+  {
+    id: "shopee",
+    label: "Shopee",
+    shortLabel: "Shopee",
+    description: "Disponibiliza este produto para publicação e sincronização na Shopee.",
+    categoryLabel: "Marketplace",
+  },
+];
+
+export const PRODUCT_PUBLICATION_CHANNELS_BY_ID: Record<
+  ProductPublicationChannelId,
+  ProductPublicationChannelDefinition
+> = PRODUCT_PUBLICATION_CHANNELS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<ProductPublicationChannelId, ProductPublicationChannelDefinition>
+);
+
+export function isProductPublicationChannelId(
+  value: unknown
+): value is ProductPublicationChannelId {
+  return (
+    typeof value === "string" &&
+    (PRODUCT_PUBLICATION_CHANNEL_IDS as readonly string[]).includes(value)
+  );
+}
+
+export function normalizeProductPublicationChannels(
+  raw: unknown
+): ProductPublicationChannelId[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<ProductPublicationChannelId>();
+  const normalized: ProductPublicationChannelId[] = [];
+  for (const item of raw) {
+    const candidate = typeof item === "string" ? item.trim().toLowerCase() : "";
+    if (isProductPublicationChannelId(candidate) && !seen.has(candidate)) {
+      seen.add(candidate);
+      normalized.push(candidate);
+    }
+  }
+  return normalized;
+}
+
 export interface IntegrationPlatformDefinition {
   id: IntegrationPlatformId;
   name: string;
@@ -58,9 +147,11 @@ export interface IntegrationPlatformDefinition {
 
 export interface ClientWebsiteSyncConfig {
   syncEndpointUrl: string;
-  syncScope: "all_active" | "selected";
-  selectedProductIds: string[];
   includeInactive: boolean;
+  /** @deprecated Seleção de itens agora é gerenciada por produto em ERP > Produtos. */
+  syncScope?: "all_active" | "selected";
+  /** @deprecated Seleção de itens agora é gerenciada por produto em ERP > Produtos. */
+  selectedProductIds?: string[];
 }
 
 export interface ClientWebsiteCatalogItem {
@@ -90,6 +181,7 @@ export interface TenantIntegrationRecord {
   lastSyncedAt: string | null;
   updatedAt: string | null;
   pendingJobsCount?: number;
+  publishedProductsCount?: number;
 }
 
 export interface IntegrationSyncJobRecord {
@@ -326,22 +418,10 @@ export function normalizeClientWebsiteSyncConfig(
     siteUrl,
     typeof raw?.syncEndpointUrl === "string" ? raw.syncEndpointUrl : ""
   ).slice(0, 500);
-  const syncScope = raw?.syncScope === "selected" ? "selected" : "all_active";
-  const selectedProductIds = Array.isArray(raw?.selectedProductIds)
-    ? Array.from(
-        new Set(
-          raw.selectedProductIds
-            .map((id) => (typeof id === "string" ? id.trim() : ""))
-            .filter(Boolean)
-        )
-      ).slice(0, 200)
-    : [];
   const includeInactive = Boolean(raw?.includeInactive);
 
   return {
     syncEndpointUrl,
-    syncScope,
-    selectedProductIds,
     includeInactive,
   };
 }

@@ -15,6 +15,7 @@ import {
   type QueryExecutor,
 } from "./service";
 import { runIntegrationSyncQueueTick } from "./sync-queue-worker";
+import { resetEnsureProductPublicationChannelsCacheForTests } from "../erp/product-channels";
 
 /**
  * In-memory SQL mock tailored to the exact queries executed by `server/modules/integrations/service.ts`
@@ -26,11 +27,13 @@ function createInMemoryIntegrationsPool(): {
   queue: any[];
   history: any[];
   products: any[];
+  productChannels: Array<{ client_id: string; product_id: number; channel: string }>;
 } {
   const integrations = new Map<string, any>();
   const queue: any[] = [];
   const history: any[] = [];
   const products: any[] = [];
+  const productChannels: Array<{ client_id: string; product_id: number; channel: string }> = [];
   let seq = 1;
 
   const pool: QueryExecutor = {
@@ -333,11 +336,41 @@ function createInMemoryIntegrationsPool(): {
         return [rows, []] as any;
       }
 
-      // ERP Products lookup isolated by client_id (for client_website sync)
-      if (normalized.includes("FROM erp_products p")) {
+      // Contagem de produtos ativos marcados por canal
+      if (normalized.startsWith("SELECT epc.channel, COUNT(DISTINCT p.id) AS total")) {
         const [clientId] = params;
+        const counts = new Map<string, Set<number>>();
+        for (const ch of productChannels) {
+          if (ch.client_id !== clientId) continue;
+          const prod = products.find(
+            (p) => p.client_id === clientId && p.id === ch.product_id && p.active === 1
+          );
+          if (!prod) continue;
+          const set = counts.get(ch.channel) ?? new Set<number>();
+          set.add(prod.id);
+          counts.set(ch.channel, set);
+        }
+        const out = Array.from(counts.entries()).map(([channel, set]) => ({
+          channel,
+          total: set.size,
+        }));
+        return [out, []] as any;
+      }
+
+      // ERP Products lookup isolated by client_id & publication channel
+      if (normalized.includes("FROM erp_products p")) {
+        const [clientId, channel] = params;
         const rows = products
-          .filter((p) => p.client_id === clientId)
+          .filter((p) => {
+            if (p.client_id !== clientId || p.active === -1) return false;
+            if (!channel) return true;
+            return productChannels.some(
+              (ch) =>
+                ch.client_id === clientId &&
+                ch.product_id === p.id &&
+                ch.channel === channel
+            );
+          })
           .map((p) => ({ ...p }));
         return [rows, []] as any;
       }
@@ -346,12 +379,13 @@ function createInMemoryIntegrationsPool(): {
     },
   };
 
-  return { pool, integrations, queue, history, products };
+  return { pool, integrations, queue, history, products, productChannels };
 }
 
 describe("Integrations backend service — isolamento por client_id, teste, fila e histórico", () => {
   beforeEach(() => {
     resetEnsureIntegrationTablesCacheForTests();
+    resetEnsureProductPublicationChannelsCacheForTests();
   });
 
   it("cifra e valida credenciais sem jamais expor segredo em claro na leitura", async () => {
@@ -587,11 +621,12 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
     expect(listQ.items.amazon.lastSyncedAt).toBeNull();
   });
 
-  it("sincroniza produtos do ERP no conector client_website respeitando isolamento estrito por client_id", async () => {
-    const { pool, products } = createInMemoryIntegrationsPool();
+  it("sincroniza no conector client_website apenas produtos marcados para Site / Portfólio em ERP > Produtos respeitando client_id", async () => {
+    const { pool, products, productChannels } = createInMemoryIntegrationsPool();
 
     products.push(
       {
+        id: 101,
         client_id: "tenant-a",
         public_id: "prod-a1",
         sku: "SKU-A1",
@@ -604,6 +639,20 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
         updated_at: "2026-12-28T11:00:00.000Z",
       },
       {
+        id: 102,
+        client_id: "tenant-a",
+        public_id: "prod-a2",
+        sku: "SKU-A2",
+        name: "Produto Apenas Mercado Livre",
+        description: "Não deve ir para o site",
+        category_name: "Marketplace",
+        sale_price_cents: 80000,
+        active: 1,
+        primary_media_id: null,
+        updated_at: "2026-12-28T11:05:00.000Z",
+      },
+      {
+        id: 201,
         client_id: "tenant-b",
         public_id: "prod-b1",
         sku: "SKU-B1",
@@ -617,6 +666,12 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
       }
     );
 
+    productChannels.push(
+      { client_id: "tenant-a", product_id: 101, channel: "client_website" },
+      { client_id: "tenant-a", product_id: 102, channel: "mercado_livre" },
+      { client_id: "tenant-b", product_id: 201, channel: "client_website" }
+    );
+
     await saveTenantIntegration(
       {
         clientId: "tenant-a",
@@ -626,14 +681,17 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
         credential: "secret-tenant-a",
         websiteConfig: {
           syncEndpointUrl: "https://site-tenant-a.com.br/api/megadesk-sync",
-          syncScope: "all_active",
-          selectedProductIds: [],
           includeInactive: false,
         },
         actor: "admin@a.com",
       },
       pool
     );
+
+    const listedA = await listTenantIntegrations("tenant-a", pool);
+    expect(listedA.items.client_website.publishedProductsCount).toBe(1);
+    expect(listedA.items.mercado_livre.publishedProductsCount).toBe(1);
+    expect(listedA.items.amazon.publishedProductsCount).toBe(0);
 
     let sentPayload: any = null;
     const fakeFetch = async (_url: any, init?: RequestInit) => {
@@ -661,7 +719,51 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
     expect(sentPayload.clientId).toBe("tenant-a");
     expect(sentPayload.items).toHaveLength(1);
     expect(sentPayload.items[0].externalId).toBe("prod-a1");
+    expect(JSON.stringify(sentPayload)).not.toContain("Mercado Livre");
     expect(JSON.stringify(sentPayload)).not.toContain("Tenant B");
+  });
+
+  it("trata com segurança quando nenhum produto ativo está marcado para client_website em ERP > Produtos", async () => {
+    const { pool } = createInMemoryIntegrationsPool();
+
+    await saveTenantIntegration(
+      {
+        clientId: "tenant-empty",
+        provider: "client_website",
+        enabled: true,
+        identifier: "https://site-sem-itens.com.br",
+        credential: "secret-empty",
+        websiteConfig: {
+          syncEndpointUrl: "https://site-sem-itens.com.br/api/megadesk-sync",
+          includeInactive: false,
+        },
+        actor: "admin@empty.com",
+      },
+      pool
+    );
+
+    let fetchCalled = false;
+    const fakeFetch = async () => {
+      fetchCalled = true;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+
+    const syncRes = await enqueueIntegrationSync(
+      {
+        clientId: "tenant-empty",
+        provider: "client_website",
+        action: "manual_sync",
+        executeImmediately: true,
+        actor: "admin@empty.com",
+        fetchImpl: fakeFetch as any,
+      },
+      pool
+    );
+
+    expect(fetchCalled).toBe(false);
+    expect(syncRes.job.status).toBe("completed");
+    expect(syncRes.job.resultStatus).toBe("warning");
+    expect(syncRes.job.resultSummary).toContain("ERP > Produtos");
   });
 });
 

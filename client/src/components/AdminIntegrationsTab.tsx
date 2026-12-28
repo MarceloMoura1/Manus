@@ -59,9 +59,9 @@ import {
   formatIntegrationDateTime,
   formatIntegrationJobStatusLabel,
   formatIntegrationSyncActionLabel,
+  isProductPublicationChannelId,
   normalizeClientWebsiteSyncConfig,
   summarizeTenantIntegrations,
-  type ClientWebsiteCatalogItem,
   type IntegrationCategoryId,
   type IntegrationConfigDraft,
   type IntegrationConnectionStatus,
@@ -281,29 +281,6 @@ export function AdminIntegrationsTab({
     status: IntegrationSyncResultStatus;
     message: string;
   } | null>(null);
-
-  const isWebsiteModalOpen = editingPlatform?.id === "client_website";
-  const tenantCatalogPreviewQuery = trpc.integrations?.listWebsiteCatalogPreview?.useQuery?.(
-    undefined,
-    {
-      enabled: !isMegaAdmin && isWebsiteModalOpen && Boolean(activeClientId) && !initialSnapshot,
-      staleTime: 30_000,
-    }
-  );
-  const adminCatalogPreviewQuery = trpc.admin?.integrations?.listWebsiteCatalogPreview?.useQuery?.(
-    { clientId: activeClientId },
-    {
-      enabled: isMegaAdmin && isWebsiteModalOpen && Boolean(activeClientId) && !initialSnapshot,
-      staleTime: 30_000,
-    }
-  );
-  const websiteCatalogItems: ClientWebsiteCatalogItem[] = useMemo(() => {
-    const query = isMegaAdmin ? adminCatalogPreviewQuery : tenantCatalogPreviewQuery;
-    return Array.isArray(query?.data) ? query.data : [];
-  }, [isMegaAdmin, adminCatalogPreviewQuery?.data, tenantCatalogPreviewQuery?.data]);
-  const isLoadingWebsiteCatalog = Boolean(
-    isMegaAdmin ? adminCatalogPreviewQuery?.isLoading : tenantCatalogPreviewQuery?.isLoading
-  );
 
   useEffect(() => {
     setEditingPlatform(null);
@@ -1009,6 +986,17 @@ export function AdminIntegrationsTab({
                           : "Endpoint de sincronização: não configurado"}
                       </div>
                     )}
+                    {isProductPublicationChannelId(definition.id) && (
+                      <div
+                        data-testid={`integration-channel-products-count-${definition.id}`}
+                        className="text-[10px] text-muted-foreground"
+                      >
+                        Produtos marcados em ERP &gt; Produtos:{" "}
+                        <span className="font-semibold text-foreground tabular-nums">
+                          {record.publishedProductsCount ?? 0}
+                        </span>
+                      </div>
+                    )}
                     {(checkedLabel || syncedLabel) && (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground pt-0.5 border-t border-border/50">
                         {checkedLabel && (
@@ -1401,109 +1389,27 @@ export function AdminIntegrationsTab({
                       Se o site ainda for estático/SPA sem API própria, deixe em branco para validar apenas a disponibilidade do site. Quando houver endpoint POST JSON, o MegaDesk enviará o catálogo com chave de idempotência.
                     </p>
                   </div>
+                </div>
+              )}
 
-                  <div className="space-y-2 pt-1 border-t border-border/70">
-                    <Label className="text-xs font-semibold text-foreground">
-                      Itens do catálogo/portfólio para sincronizar
-                    </Label>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        data-testid="integration-website-scope-all"
-                        onClick={() =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            websiteConfig: { ...prev.websiteConfig, syncScope: "all_active" },
-                          }))
-                        }
-                        className={cn(
-                          "px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer",
-                          draft.websiteConfig.syncScope === "all_active"
-                            ? "bg-blue-600 text-white border-blue-600"
-                            : "bg-background text-muted-foreground border-border hover:text-foreground"
-                        )}
-                      >
-                        Todos os produtos ativos
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="integration-website-scope-selected"
-                        onClick={() =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            websiteConfig: { ...prev.websiteConfig, syncScope: "selected" },
-                          }))
-                        }
-                        className={cn(
-                          "px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer",
-                          draft.websiteConfig.syncScope === "selected"
-                            ? "bg-blue-600 text-white border-blue-600"
-                            : "bg-background text-muted-foreground border-border hover:text-foreground"
-                        )}
-                      >
-                        Selecionar itens ({draft.websiteConfig.selectedProductIds.length})
-                      </button>
-                    </div>
-
-                    {draft.websiteConfig.syncScope === "selected" && (
-                      <div className="max-h-40 overflow-y-auto rounded-lg border border-border bg-background divide-y divide-border">
-                        {isLoadingWebsiteCatalog ? (
-                          <div className="p-3 text-center text-[11px] text-muted-foreground">
-                            Carregando catálogo do ERP...
-                          </div>
-                        ) : websiteCatalogItems.length === 0 ? (
-                          <div className="p-3 text-center text-[11px] text-muted-foreground">
-                            Nenhum produto cadastrado no ERP desta empresa.
-                          </div>
-                        ) : (
-                          websiteCatalogItems.map((item) => {
-                            const checked = draft.websiteConfig.selectedProductIds.includes(
-                              item.externalId
-                            );
-                            return (
-                              <label
-                                key={item.externalId}
-                                className="flex items-center justify-between gap-2 px-3 py-2 text-[11px] hover:bg-muted/40 cursor-pointer"
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={(e) => {
-                                      const nextIds = e.target.checked
-                                        ? [...draft.websiteConfig.selectedProductIds, item.externalId]
-                                        : draft.websiteConfig.selectedProductIds.filter(
-                                            (id) => id !== item.externalId
-                                          );
-                                      setDraft((prev) => ({
-                                        ...prev,
-                                        websiteConfig: {
-                                          ...prev.websiteConfig,
-                                          selectedProductIds: nextIds,
-                                        },
-                                      }));
-                                    }}
-                                    className="rounded border-border"
-                                  />
-                                  <span className="truncate font-medium text-foreground">
-                                    {item.title}
-                                  </span>
-                                  {item.sku && (
-                                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                                      {item.sku}
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="shrink-0 font-semibold tabular-nums text-muted-foreground">
-                                  {item.priceFormatted}
-                                </span>
-                              </label>
-                            );
-                          })
-                        )}
-                      </div>
-                    )}
-                  </div>
+              {/* Origem dos produtos publicados (gerenciada em ERP > Produtos) */}
+              {isProductPublicationChannelId(editingPlatform.id) && (
+                <div
+                  data-testid="integration-modal-products-origin-note"
+                  className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-muted/20 px-3.5 py-2.5 text-[11px] text-muted-foreground"
+                >
+                  <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-blue-500" />
+                  <p className="leading-snug">
+                    A seleção dos itens enviados para{" "}
+                    <strong className="font-semibold text-foreground">{editingPlatform.name}</strong>{" "}
+                    é feita por produto em{" "}
+                    <strong className="font-semibold text-foreground">ERP &gt; Produtos</strong>.{" "}
+                    Atualmente há{" "}
+                    <strong className="font-semibold text-foreground tabular-nums">
+                      {records[editingPlatform.id]?.publishedProductsCount ?? 0} produto(s) ativo(s)
+                    </strong>{" "}
+                    marcado(s) para este canal.
+                  </p>
                 </div>
               )}
 

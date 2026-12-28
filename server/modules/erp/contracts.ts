@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRODUCT_PUBLICATION_CHANNEL_IDS } from "../../../shared/integrations-catalog";
 
 export const erpUnits = ["unit", "kg", "liter", "meter"] as const;
 export const stockMovementTypes = ["initial", "manual_in", "manual_out", "adjustment_in", "adjustment_out"] as const;
@@ -15,6 +16,7 @@ export const productInput = z.object({
   unit: z.enum(erpUnits), costPriceCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   salePriceCents: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   minimumStock: z.string().trim().regex(/^\d{1,15}(?:\.\d{1,3})?$/),
+  publicationChannels: z.array(z.enum(PRODUCT_PUBLICATION_CHANNEL_IDS)).max(32).optional(),
 });
 
 export const productListInput = z.object({

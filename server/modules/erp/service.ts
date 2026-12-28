@@ -18,6 +18,17 @@ import {
 } from "./product-audit/contracts";
 import { ProductAuditRepository } from "./product-audit/repository";
 import { InventoryRepository } from "./inventory/repository";
+import {
+  deletePublicationChannelsForProduct,
+  listPublicationChannelsForProduct,
+  listPublicationChannelsForProducts,
+  replaceProductPublicationChannels,
+  type ChannelQueryExecutor,
+} from "./product-channels";
+import {
+  normalizeProductPublicationChannels,
+  type ProductPublicationChannelId,
+} from "../../../shared/integrations-catalog";
 
 type ProductCommand = {
   name: string; sku: string; barcode: string | null; description: string | null;
@@ -26,6 +37,7 @@ type ProductCommand = {
   categoryPublicId?: string | null;
   brandPublicId?: string | null;
   unit: "unit" | "kg" | "liter" | "meter"; costPriceCents: number; salePriceCents: number; minimumStock: string;
+  publicationChannels?: ProductPublicationChannelId[];
 };
 type MovementCommand = { productPublicId: string; inventoryItemPublicId?: string | null; type: "initial" | "manual_in" | "manual_out" | "adjustment_in" | "adjustment_out"; quantity: string; reason: string; idempotencyKey: string };
 type Identity = { clientId: string; userId: string; role: OperationalRole; userName?: string };
@@ -41,7 +53,7 @@ export function projectStockBalance(previous: string, quantity: string, directio
   return millisQuantity(projected);
 }
 function normalizedProduct(input: ProductCommand): ProductCommand { return { ...input, name: input.name.trim().replace(/\s+/g, " "), sku: normalizeSku(input.sku), barcode: normalizeBarcode(input.barcode), description: input.description?.trim() || null, technicalSpecs: input.technicalSpecs?.trim() || null, dimensions: input.dimensions?.trim() || null, category: input.category?.trim() || null, minimumStock: normalizeQuantity(input.minimumStock) }; }
-function publicProduct(row: ProductRow) {
+function publicProduct(row: ProductRow, publicationChannels: ProductPublicationChannelId[] = []) {
   return {
     publicId: row.public_id, name: row.name, sku: row.sku, barcode: row.barcode, description: row.description,
     technicalSpecs: row.technical_specs ?? null,
@@ -56,6 +68,7 @@ function publicProduct(row: ProductRow) {
     brandDetails: row.brand_public_id ? { publicId: row.brand_public_id, name: row.brand_name ?? "" } : null,
     brand: row.brand_public_id ? { publicId: row.brand_public_id, name: row.brand_name ?? "", slug: row.brand_slug ?? "" } : null,
     unit: row.unit, costPriceCents: Number(row.cost_price_cents), salePriceCents: Number(row.sale_price_cents), minimumStock: row.minimum_stock, active: row.active === 1, hasImage: row.primary_media_id !== null, quantity: row.quantity, createdAt: row.created_at, updatedAt: row.updated_at,
+    publicationChannels: normalizeProductPublicationChannels(publicationChannels),
   };
 }
 function publicMovement(row: MovementRow) { return { publicId: row.public_id, productPublicId: row.product_public_id, productName: row.product_name, sku: row.sku, unit: row.unit, inventoryItemPublicId: row.inventory_item_public_id ?? null, inventoryItemKind: row.inventory_item_kind ?? null, type: row.type, direction: row.direction, quantity: row.quantity, previousBalance: row.previous_balance, resultingBalance: row.resulting_balance, inventoryPreviousBalance: row.inventory_previous_balance ?? null, inventoryResultingBalance: row.inventory_resulting_balance ?? null, reason: row.reason, referenceType: row.reference_type, referenceId: row.reference_id, createdBy: row.created_by, responsibleDisplayName: row.responsible_name?.trim() || "Usuário indisponível", createdAt: row.created_at, reversed: row.reversed === 1, reversalPublicId: row.reversal_public_id ?? null }; }
@@ -80,6 +93,19 @@ export class ErpService {
       const pool = this.repository.getPool();
       if (pool && typeof pool.getConnection === "function") {
         return await pool.getConnection();
+      }
+    }
+    return null;
+  }
+
+  private getChannelExecutor(connection?: PoolConnection | null): ChannelQueryExecutor | null {
+    if (connection && typeof connection.execute === "function") {
+      return connection;
+    }
+    if (typeof this.repository.getPool === "function") {
+      const pool = this.repository.getPool();
+      if (pool && typeof pool.execute === "function") {
+        return pool;
       }
     }
     return null;
@@ -130,11 +156,37 @@ export class ErpService {
       }
     }
     const result = await this.repository.listProducts(identity.clientId, options);
-    return { ...result, items: result.items.map(publicProduct), page: options.page, pageSize: options.pageSize, totalPages: Math.ceil(result.total / options.pageSize), canWrite: canWriteErp(identity.role) };
+    const channelExecutor = this.getChannelExecutor();
+    let channelsMap = new Map<number, ProductPublicationChannelId[]>();
+    if (channelExecutor && result.items.length > 0) {
+      try {
+        channelsMap = await listPublicationChannelsForProducts(
+          identity.clientId,
+          result.items.map((row) => row.id),
+          channelExecutor
+        );
+      } catch {
+        channelsMap = new Map();
+      }
+    }
+    return { ...result, items: result.items.map((row) => publicProduct(row, channelsMap.get(row.id) ?? [])), page: options.page, pageSize: options.pageSize, totalPages: Math.ceil(result.total / options.pageSize), canWrite: canWriteErp(identity.role) };
   }
 
   private async assembleProduct(identity: Identity, row: ProductRow) {
-    const base = publicProduct(row);
+    const channelExecutor = this.getChannelExecutor();
+    let publicationChannels: ProductPublicationChannelId[] = [];
+    if (channelExecutor) {
+      try {
+        publicationChannels = await listPublicationChannelsForProduct(
+          identity.clientId,
+          row.id,
+          channelExecutor
+        );
+      } catch {
+        publicationChannels = [];
+      }
+    }
+    const base = publicProduct(row, publicationChannels);
 
     let variantRows: VariantRow[] = [];
     let attributesMap = new Map<number, VariantAttributeValueRow[]>();
@@ -284,6 +336,19 @@ export class ErpService {
         });
       }
 
+      const normalizedChannels = normalizeProductPublicationChannels(
+        command.publicationChannels ?? []
+      );
+      const channelExecutor = this.getChannelExecutor(connection);
+      if (channelExecutor && normalizedChannels.length > 0) {
+        await replaceProductPublicationChannels(
+          identity.clientId,
+          row.id,
+          normalizedChannels,
+          channelExecutor
+        );
+      }
+
       const actorName = identity.userName?.trim() || identity.userId;
 
       await this.auditRepository.record(
@@ -310,10 +375,14 @@ export class ErpService {
             ...(row.brand_name
               ? { brand: { before: null, after: row.brand_name } }
               : {}),
+            ...(normalizedChannels.length > 0
+              ? { publicationChannels: { before: [], after: normalizedChannels } }
+              : {}),
           },
           metadataJson: {
             categoryPublicId: row.category_public_id ?? null,
             brandPublicId: row.brand_public_id ?? null,
+            publicationChannels: normalizedChannels,
           },
         },
         connection
@@ -321,7 +390,7 @@ export class ErpService {
 
       if (connection) await connection.commit();
 
-      const product = publicProduct(row);
+      const product = publicProduct(row, normalizedChannels);
       await this.publish(identity.clientId, "erp:product.changed", {
         productPublicId: product.publicId,
         operation: "created",
@@ -356,6 +425,16 @@ export class ErpService {
     try {
       if (connection) await connection.beginTransaction();
 
+      const channelExecutor = this.getChannelExecutor(connection);
+      let previousChannels: ProductPublicationChannelId[] = [];
+      if (channelExecutor) {
+        previousChannels = await listPublicationChannelsForProduct(
+          identity.clientId,
+          current.id,
+          channelExecutor
+        );
+      }
+
       const row = await this.repository.updateProduct(
         identity.clientId,
         publicId,
@@ -369,6 +448,19 @@ export class ErpService {
       );
       if (!row) throw new ErpDomainError("NOT_FOUND", "Produto não encontrado.");
 
+      let nextChannels = previousChannels;
+      if (command.publicationChannels !== undefined) {
+        nextChannels = normalizeProductPublicationChannels(command.publicationChannels);
+        if (channelExecutor) {
+          await replaceProductPublicationChannels(
+            identity.clientId,
+            row.id,
+            nextChannels,
+            channelExecutor
+          );
+        }
+      }
+
       const beforeFields: Record<string, unknown> = {
         name: current.name,
         sku: current.sku,
@@ -380,6 +472,9 @@ export class ErpService {
         minimumStock: current.minimum_stock,
         category: current.category_name ?? current.category ?? null,
         brand: current.brand_name ?? null,
+        ...(command.publicationChannels !== undefined
+          ? { publicationChannels: previousChannels.join(", ") || null }
+          : {}),
       };
 
       const afterFields: Record<string, unknown> = {
@@ -393,6 +488,9 @@ export class ErpService {
         minimumStock: row.minimum_stock,
         category: row.category_name ?? row.category ?? null,
         brand: row.brand_name ?? null,
+        ...(command.publicationChannels !== undefined
+          ? { publicationChannels: nextChannels.join(", ") || null }
+          : {}),
       };
 
       const changes = buildDiff(beforeFields, afterFields);
@@ -437,7 +535,7 @@ export class ErpService {
 
       if (connection) await connection.commit();
 
-      const product = publicProduct(row);
+      const product = publicProduct(row, nextChannels);
       await this.publish(identity.clientId, "erp:product.changed", {
         productPublicId: publicId,
         operation: "updated",
@@ -531,6 +629,7 @@ export class ErpService {
       if (!current) throw new ErpDomainError("NOT_FOUND", "Produto não encontrado.");
       const updated = await this.repository.purgeProduct(identity.clientId, publicId, identity.userId, connection);
       if (!updated) throw new ErpDomainError("NOT_FOUND", "Produto não encontrado.");
+      await deletePublicationChannelsForProduct(identity.clientId, current.id, connection);
       await this.auditRepository.record({
         clientId: identity.clientId,
         productId: current.id,
@@ -575,7 +674,7 @@ export class ErpService {
         monthOrdersCount: Number(metrics?.monthOrdersCount ?? 0),
         monthRevenueCents: Number(metrics?.monthRevenueCents ?? 0),
       },
-      critical: result.critical.map(publicProduct),
+      critical: result.critical.map((row) => publicProduct(row)),
       recent: result.recent.map(publicMovement),
       canWrite: canWriteErp(identity.role),
     };

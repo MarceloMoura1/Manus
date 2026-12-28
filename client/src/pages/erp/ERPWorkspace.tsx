@@ -17,6 +17,7 @@ import {
   DollarSign,
   Eye,
   FileText,
+  Globe,
   Image as ImageIcon,
   Layers,
   LayoutDashboard,
@@ -52,6 +53,10 @@ import {
 import { SuppliersPage } from "./SuppliersPage";
 import { ClientesPage } from "../ClientesPage";
 import type { CrmWhatsAppIntent } from "../../../../shared/crm";
+import {
+  PRODUCT_PUBLICATION_CHANNELS_BY_ID,
+  normalizeProductPublicationChannels,
+} from "@shared/integrations-catalog";
 import { PurchasesPage } from "./PurchasesPage";
 import { SalesPage } from "./SalesPage";
 import { FinancePage } from "./FinancePage";
@@ -939,6 +944,9 @@ function Products() {
       description: product.description ?? "",
       technicalSpecs: product.technicalSpecs ?? "",
       dimensions: product.dimensions ?? "",
+      publicationChannels: normalizeProductPublicationChannels(
+        (product as { publicationChannels?: unknown }).publicationChannels ?? []
+      ),
     });
   };
 
@@ -1073,6 +1081,9 @@ function Products() {
               description: prod.description ?? "",
               technicalSpecs: prod.technicalSpecs ?? "",
               dimensions: prod.dimensions ?? "",
+              publicationChannels: normalizeProductPublicationChannels(
+                (prod as { publicationChannels?: unknown }).publicationChannels ?? []
+              ),
             });
           }}
           onProductMediaChanged={(pubId) => {
@@ -1535,6 +1546,24 @@ function Products() {
                         </span>
                       )}
                     </div>
+                    {Array.isArray((product as { publicationChannels?: unknown }).publicationChannels) &&
+                      normalizeProductPublicationChannels(
+                        (product as { publicationChannels?: unknown }).publicationChannels
+                      ).length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {normalizeProductPublicationChannels(
+                            (product as { publicationChannels?: unknown }).publicationChannels
+                          ).map((channelId) => (
+                            <span
+                              key={channelId}
+                              className="inline-flex items-center gap-1 rounded-full border border-blue-200/90 bg-blue-50/90 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300"
+                            >
+                              <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              {PRODUCT_PUBLICATION_CHANNELS_BY_ID[channelId]?.shortLabel ?? channelId}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                   </div>
 
                   <div>
@@ -1623,6 +1652,17 @@ function Products() {
                                   {product.category}
                                 </span>
                               )}
+                              {normalizeProductPublicationChannels(
+                                (product as { publicationChannels?: unknown }).publicationChannels ?? []
+                              ).map((channelId) => (
+                                <span
+                                  key={channelId}
+                                  className="inline-flex items-center gap-1 rounded-full border border-blue-200/90 bg-blue-50/90 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300"
+                                >
+                                  <Globe className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                  {PRODUCT_PUBLICATION_CHANNELS_BY_ID[channelId]?.shortLabel ?? channelId}
+                                </span>
+                              ))}
                             </div>
                           </div>
                         </div>

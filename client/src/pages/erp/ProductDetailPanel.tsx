@@ -24,6 +24,7 @@ import {
   Clock,
   DollarSign,
   Edit,
+  Globe,
   History,
   Image as ImageIcon,
   Info,
@@ -39,6 +40,10 @@ import {
   User,
 } from "lucide-react";
 import { ProductVariantDialog, type ProductVariantItem } from "./ProductVariantDialog";
+import {
+  PRODUCT_PUBLICATION_CHANNELS_BY_ID,
+  normalizeProductPublicationChannels,
+} from "@shared/integrations-catalog";
 
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../server/routers";
@@ -118,6 +123,7 @@ export const fieldLabels: Record<string, string> = {
   salePriceCents: "Preço de venda",
   minimumStock: "Estoque mínimo",
   unit: "Unidade",
+  publicationChannels: "Canais de publicação",
   active: "Status",
   categoryId: "Categoria",
   brandId: "Marca",
@@ -622,6 +628,37 @@ export function ProductDetailView({
                       ) : (
                         <span className="text-slate-400 dark:text-slate-500">Nenhum fornecedor preferencial definido</span>
                       )}
+                    </dd>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-medium text-slate-500 dark:text-slate-400">Canais de Publicação</dt>
+                    <dd className="mt-1.5" data-testid="field-publication-channels">
+                      {(() => {
+                        const channels = normalizeProductPublicationChannels(
+                          (product as { publicationChannels?: unknown }).publicationChannels ?? []
+                        );
+                        if (channels.length === 0) {
+                          return (
+                            <span className="text-slate-400 dark:text-slate-500">
+                              Nenhum canal de publicação selecionado
+                            </span>
+                          );
+                        }
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {channels.map((channelId) => (
+                              <span
+                                key={channelId}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300"
+                              >
+                                <Globe className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                {PRODUCT_PUBLICATION_CHANNELS_BY_ID[channelId]?.label ?? channelId}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </dd>
                   </div>
 

@@ -6,6 +6,7 @@ import {
   INTEGRATION_CATALOG_BY_ID,
   deriveIntegrationStatus,
   isIntegrationPlatformId,
+  isProductPublicationChannelId,
   maskCredentialPreview,
   normalizeClientWebsiteSyncConfig,
   type ClientWebsiteCatalogItem,
@@ -16,8 +17,13 @@ import {
   type IntegrationSyncHistoryRecord,
   type IntegrationSyncJobRecord,
   type IntegrationSyncResultStatus,
+  type ProductPublicationChannelId,
   type TenantIntegrationRecord,
 } from "../../../shared/integrations-catalog";
+import {
+  countPublishedActiveProductsByChannel,
+  ensureProductPublicationChannelsTable,
+} from "../erp/product-channels";
 import {
   dispatchClientWebsiteCatalogSync,
   mapErpProductRowToWebsiteItem,
@@ -419,10 +425,20 @@ export async function listTenantIntegrations(
   }
 
   const items = {} as Record<IntegrationPlatformId, TenantIntegrationRecord>;
+  let publishedCountsByChannel: Record<string, number> = {};
+  try {
+    publishedCountsByChannel = await countPublishedActiveProductsByChannel(safeClientId, pool);
+  } catch {
+    publishedCountsByChannel = {};
+  }
+
   for (const def of ADMIN_INTEGRATION_CATALOG) {
     items[def.id] = {
       ...defaultRecord(def.id),
       pendingJobsCount: pendingByProvider.get(def.id) ?? 0,
+      ...(isProductPublicationChannelId(def.id)
+        ? { publishedProductsCount: publishedCountsByChannel[def.id] ?? 0 }
+        : {}),
     };
   }
 
@@ -432,7 +448,12 @@ export async function listTenantIntegrations(
       isIntegrationPlatformId(row?.provider) ? pendingByProvider.get(row.provider) ?? 0 : 0
     );
     if (mapped) {
-      items[mapped.platformId] = mapped;
+      items[mapped.platformId] = {
+        ...mapped,
+        ...(isProductPublicationChannelId(mapped.platformId)
+          ? { publishedProductsCount: publishedCountsByChannel[mapped.platformId] ?? 0 }
+          : {}),
+      };
     }
   }
 
@@ -462,44 +483,41 @@ export async function listTenantIntegrations(
   };
 }
 
-export async function loadClientWebsiteCatalogItems(
+export async function loadChannelCatalogItems(
   clientId: string,
-  websiteConfig?: Partial<ClientWebsiteSyncConfig> | null,
+  channel: ProductPublicationChannelId,
+  options?: { includeInactive?: boolean } | null,
   pool: QueryExecutor = getPool()
 ): Promise<ClientWebsiteCatalogItem[]> {
   const safeClientId = clientId.trim();
-  const cfg = normalizeClientWebsiteSyncConfig(websiteConfig);
+  const includeInactive = Boolean(options?.includeInactive);
   const mediaBaseUrl =
     process.env.PUBLIC_APP_URL?.trim() ||
     process.env.MEGADESK_PUBLIC_URL?.trim() ||
     "https://app.megadesk.online";
 
   try {
+    await ensureProductPublicationChannelsTable(pool);
     const [rows] = (await pool.execute(
       `SELECT p.public_id, p.sku, p.name, p.description, p.category, c.name AS category_name,
               p.sale_price_cents, p.active, p.primary_media_id, p.updated_at
        FROM erp_products p
+       INNER JOIN erp_product_publication_channels epc
+         ON epc.client_id = p.client_id AND epc.product_id = p.id
        LEFT JOIN erp_product_categories c
          ON c.client_id = p.client_id AND c.id = p.category_id
-       WHERE p.client_id = ?
+       WHERE p.client_id = ? AND epc.channel = ? AND p.active <> -1
        ORDER BY p.active DESC, p.name ASC
        LIMIT 200`,
-      [safeClientId]
+      [safeClientId, channel]
     )) as any[];
 
     let items = (rows || []).map((row: any) =>
       mapErpProductRowToWebsiteItem(row, mediaBaseUrl)
     );
 
-    if (!cfg.includeInactive) {
+    if (!includeInactive) {
       items = items.filter((item: ClientWebsiteCatalogItem) => item.active);
-    }
-
-    if (cfg.syncScope === "selected" && cfg.selectedProductIds.length > 0) {
-      const selectedSet = new Set(cfg.selectedProductIds);
-      items = items.filter((item: ClientWebsiteCatalogItem) =>
-        selectedSet.has(item.externalId)
-      );
     }
 
     return items;
@@ -508,13 +526,27 @@ export async function loadClientWebsiteCatalogItems(
   }
 }
 
+export async function loadClientWebsiteCatalogItems(
+  clientId: string,
+  websiteConfig?: Partial<ClientWebsiteSyncConfig> | null,
+  pool: QueryExecutor = getPool()
+): Promise<ClientWebsiteCatalogItem[]> {
+  const cfg = normalizeClientWebsiteSyncConfig(websiteConfig);
+  return loadChannelCatalogItems(
+    clientId,
+    "client_website",
+    { includeInactive: cfg.includeInactive },
+    pool
+  );
+}
+
 export async function listClientWebsiteCatalogPreview(
   clientId: string,
   pool: QueryExecutor = getPool()
 ): Promise<ClientWebsiteCatalogItem[]> {
   return loadClientWebsiteCatalogItems(
     clientId,
-    { includeInactive: true, syncScope: "all_active", selectedProductIds: [] },
+    { includeInactive: false },
     pool
   );
 }
@@ -1121,32 +1153,52 @@ export async function executeIntegrationSyncJob(
         }
       } else {
         const items = await loadClientWebsiteCatalogItems(clientId, websiteCfg, pool);
-        const syncOutcome = await dispatchClientWebsiteCatalogSync({
-          clientId,
-          siteUrl: identifier,
-          websiteConfig: websiteCfg,
-          token: decryptedToken,
-          items,
-          fetchImpl: params.fetchImpl,
-          allowPrivateHosts: params.allowPrivateHosts,
-        });
-        resultStatus = syncOutcome.resultStatus;
-        resultSummary = syncOutcome.summary;
-        const doneTimestamp = toMysqlDateTime(new Date());
-        if (syncOutcome.ok) {
-          await pool.execute(
-            `UPDATE megadesk_tenant_integrations
-             SET status = 'active', status_message = ?, last_checked_at = ?, last_synced_at = ?
-             WHERE client_id = ? AND provider = ?`,
-            [syncOutcome.statusMessage, doneTimestamp, doneTimestamp, clientId, provider]
-          );
-        } else if (row) {
-          await pool.execute(
-            `UPDATE megadesk_tenant_integrations
-             SET status = ?, status_message = ?, last_checked_at = ?
-             WHERE client_id = ? AND provider = ?`,
-            [syncOutcome.status, syncOutcome.statusMessage, doneTimestamp, clientId, provider]
-          );
+        if (websiteCfg.syncEndpointUrl && items.length === 0) {
+          resultStatus = "warning";
+          resultSummary =
+            "Nenhum produto ativo marcado para publicação em Site / Portfólio em ERP > Produtos. Selecione este canal no cadastro dos produtos desejados e tente novamente.";
+          const doneTimestamp = toMysqlDateTime(new Date());
+          if (row) {
+            await pool.execute(
+              `UPDATE megadesk_tenant_integrations
+               SET status = 'active', status_message = ?, last_checked_at = ?
+               WHERE client_id = ? AND provider = ?`,
+              [
+                "Endpoint configurado · marque produtos para Site / Portfólio em ERP > Produtos.",
+                doneTimestamp,
+                clientId,
+                provider,
+              ]
+            );
+          }
+        } else {
+          const syncOutcome = await dispatchClientWebsiteCatalogSync({
+            clientId,
+            siteUrl: identifier,
+            websiteConfig: websiteCfg,
+            token: decryptedToken,
+            items,
+            fetchImpl: params.fetchImpl,
+            allowPrivateHosts: params.allowPrivateHosts,
+          });
+          resultStatus = syncOutcome.resultStatus;
+          resultSummary = syncOutcome.summary;
+          const doneTimestamp = toMysqlDateTime(new Date());
+          if (syncOutcome.ok) {
+            await pool.execute(
+              `UPDATE megadesk_tenant_integrations
+               SET status = 'active', status_message = ?, last_checked_at = ?, last_synced_at = ?
+               WHERE client_id = ? AND provider = ?`,
+              [syncOutcome.statusMessage, doneTimestamp, doneTimestamp, clientId, provider]
+            );
+          } else if (row) {
+            await pool.execute(
+              `UPDATE megadesk_tenant_integrations
+               SET status = ?, status_message = ?, last_checked_at = ?
+               WHERE client_id = ? AND provider = ?`,
+              [syncOutcome.status, syncOutcome.statusMessage, doneTimestamp, clientId, provider]
+            );
+          }
         }
       }
     } else {
@@ -1196,8 +1248,13 @@ export async function executeIntegrationSyncJob(
           );
         }
       } else {
+        let channelProductsSuffix = "";
+        if (isProductPublicationChannelId(provider)) {
+          const channelItems = await loadChannelCatalogItems(clientId, provider, { includeInactive: false }, pool);
+          channelProductsSuffix = ` · ${channelItems.length} produto(s) ativo(s) marcado(s) em ERP > Produtos.`;
+        }
         resultStatus = "success";
-        resultSummary = `Sincronização base de ${platformName} concluída com sucesso (conector dedicado entra na próxima etapa).`;
+        resultSummary = `Sincronização base de ${platformName} concluída com sucesso${channelProductsSuffix || " (conector dedicado entra na próxima etapa)."}`;
         await pool.execute(
           `UPDATE megadesk_tenant_integrations
            SET status = 'active', status_message = ?, last_checked_at = ?, last_synced_at = ?

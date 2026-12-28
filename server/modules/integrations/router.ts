@@ -19,9 +19,9 @@ const syncActionSchema = z.enum(["health_check", "manual_sync", "scheduled_sync"
 const websiteConfigSchema = z
   .object({
     syncEndpointUrl: z.string().max(500).default(""),
-    syncScope: z.enum(["all_active", "selected"]).default("all_active"),
-    selectedProductIds: z.array(z.string().max(80)).max(200).default([]),
     includeInactive: z.boolean().default(false),
+    syncScope: z.enum(["all_active", "selected"]).optional(),
+    selectedProductIds: z.array(z.string().max(80)).max(200).optional(),
   })
   .optional();
 

@@ -734,4 +734,38 @@ describe("ProductFormDialog (P1-A10 Relational Category & Brand Integration)", (
     expect(workspaceSource).not.toContain("@ts-ignore");
     expect(workspaceSource).not.toContain("@ts-expect-error");
   });
+
+  // -------------------------------------------------------------------------
+  // Canais de publicação / integrações no cadastro do produto
+  // -------------------------------------------------------------------------
+  it("27. renderiza a seleção de canais de publicação (Site / Portfólio, Mercado Livre, Amazon, Shopee) e valida payload no Zod real", () => {
+    const withChannelsForm: ProductForm = {
+      ...baseFormData,
+      publicationChannels: ["client_website", "mercado_livre"],
+    };
+
+    const markup = renderToStaticMarkup(
+      React.createElement(ProductFormContent, {
+        ...defaultProps,
+        form: withChannelsForm,
+      })
+    );
+
+    expect(markup).toContain('data-testid="product-publication-channels-section"');
+    expect(markup).toContain("Site / Portfólio");
+    expect(markup).toContain("Mercado Livre");
+    expect(markup).toContain("Amazon");
+    expect(markup).toContain("Shopee");
+    expect(markup).toContain("2 canais selecionados");
+    expect(markup).toMatch(/aria-checked="true"[^>]*data-testid="product-channel-toggle-client_website"/);
+    expect(markup).toMatch(/aria-checked="true"[^>]*data-testid="product-channel-toggle-mercado_livre"/);
+    expect(markup).toMatch(/aria-checked="false"[^>]*data-testid="product-channel-toggle-amazon"/);
+    expect(markup).toMatch(/aria-checked="false"[^>]*data-testid="product-channel-toggle-shopee"/);
+
+    const command = prepareProductCommand(withChannelsForm);
+    expect(command.publicationChannels).toEqual(["client_website", "mercado_livre"]);
+
+    const validated = productInput.parse(command);
+    expect(validated.publicationChannels).toEqual(["client_website", "mercado_livre"]);
+  });
 });

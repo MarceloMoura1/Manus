@@ -299,8 +299,12 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(tabSource).toContain("trpc.integrations?.testConnection?.useMutation");
     expect(tabSource).toContain("trpc.integrations?.enqueueSync?.useMutation");
     expect(tabSource).toContain("trpc.integrations?.recheckAll?.useMutation");
-    expect(tabSource).toContain("trpc.integrations?.listWebsiteCatalogPreview?.useQuery");
+    expect(tabSource).not.toContain("listWebsiteCatalogPreview");
+    expect(tabSource).not.toContain("integration-website-scope-all");
+    expect(tabSource).not.toContain("integration-website-scope-selected");
+    expect(tabSource).not.toContain("Itens do catálogo/portfólio para sincronizar");
     expect(tabSource).toContain('data-testid="integration-modal-website-endpoint"');
+    expect(tabSource).toContain('data-testid="integration-modal-products-origin-note"');
     expect(tabSource).toContain('data-testid="integration-modal-sync-btn"');
     expect(tabSource).toContain("handleModalSyncNow");
 
