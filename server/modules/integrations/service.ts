@@ -548,7 +548,8 @@ export async function saveTenantIntegration(
       ? normalizeClientWebsiteSyncConfig(
           params.websiteConfig !== undefined
             ? params.websiteConfig
-            : existingParsedConfig.websiteConfig
+            : existingParsedConfig.websiteConfig,
+          identifier
         )
       : null;
 
@@ -863,7 +864,8 @@ export async function testTenantIntegrationConnection(
     const effectiveWebsiteConfig = normalizeClientWebsiteSyncConfig(
       params.websiteConfig !== undefined
         ? params.websiteConfig
-        : existingParsed.websiteConfig
+        : existingParsed.websiteConfig,
+      identifier
     );
 
     const probe = await probeClientWebsiteConnection({
@@ -1104,7 +1106,7 @@ export async function executeIntegrationSyncJob(
     let resultSummary: string;
 
     if (provider === "client_website") {
-      const websiteCfg = normalizeClientWebsiteSyncConfig(parsedCfg.websiteConfig);
+      const websiteCfg = normalizeClientWebsiteSyncConfig(parsedCfg.websiteConfig, identifier);
       if (!enabled) {
         resultStatus = "warning";
         resultSummary =

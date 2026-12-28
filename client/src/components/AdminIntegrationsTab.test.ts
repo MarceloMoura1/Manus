@@ -302,6 +302,17 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(tabSource).toContain("trpc.integrations?.listWebsiteCatalogPreview?.useQuery");
     expect(tabSource).toContain('data-testid="integration-modal-website-endpoint"');
     expect(tabSource).toContain('data-testid="integration-modal-sync-btn"');
+    expect(tabSource).toContain("handleModalSyncNow");
+
+    // Blindagem contra autofill do navegador: sem type="password" no modal, com autoComplete="off" e WebkitTextSecurity
+    const modalStart = tabSource.indexOf('data-testid="integration-config-modal"');
+    const modalChunk = tabSource.slice(modalStart);
+    expect(modalChunk).toContain('autoComplete="off"');
+    expect(modalChunk).toContain('data-lpignore="true"');
+    expect(modalChunk).toContain('data-1p-ignore="true"');
+    expect(modalChunk).toContain('WebkitTextSecurity: "disc"');
+    expect(modalChunk).not.toContain('type="password"');
+    expect(modalChunk).not.toContain(': "password"');
 
     const hubSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/AdminUnifiedHub.tsx"),

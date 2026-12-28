@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  resolveClientWebsiteEndpointUrl,
+  deriveIntegrationStatus,
+} from "../../../shared/integrations-catalog";
+import {
   computeCatalogSyncIdempotencyKey,
   dispatchClientWebsiteCatalogSync,
   mapErpProductRowToWebsiteItem,
@@ -201,5 +205,82 @@ describe("Conector piloto client_website — validação, teste HTTPS real e sin
     expect(failRes.ok).toBe(false);
     expect(failRes.resultStatus).toBe("error");
     expect(failRes.httpStatus).toBe(500);
+  });
+
+  it("aceita e chama corretamente o endpoint completo https://fayers3d-ncj3tvma.manus.space/api/integrations/megadesk/catalog (com trim ou caminho relativo)", async () => {
+    const fullEndpoint =
+      "https://fayers3d-ncj3tvma.manus.space/api/integrations/megadesk/catalog";
+
+    expect(
+      resolveClientWebsiteEndpointUrl(
+        "https://fayers3d-ncj3tvma.manus.space",
+        `  ${fullEndpoint}  `
+      )
+    ).toBe(fullEndpoint);
+
+    expect(
+      resolveClientWebsiteEndpointUrl(
+        "https://fayers3d-ncj3tvma.manus.space",
+        "/api/integrations/megadesk/catalog"
+      )
+    ).toBe(fullEndpoint);
+
+    expect(
+      deriveIntegrationStatus({
+        provider: "client_website",
+        enabled: true,
+        identifier: "https://fayers3d-ncj3tvma.manus.space",
+        credentialConfigured: false,
+        websiteConfig: { syncEndpointUrl: fullEndpoint },
+      }).status
+    ).toBe("active");
+
+    const calledUrls: string[] = [];
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      calledUrls.push(target);
+      if (target === fullEndpoint) {
+        return makeResponse(
+          200,
+          JSON.stringify({ ok: true, dryRun: true, event: "megadesk.health_check" }),
+          "application/json"
+        );
+      }
+      return makeResponse(200, "<!doctype html><title>FaYerS</title>", "text/html");
+    });
+
+    const probe = await probeClientWebsiteConnection({
+      clientId: "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3",
+      siteUrl: " https://fayers3d-ncj3tvma.manus.space ",
+      websiteConfig: { syncEndpointUrl: ` ${fullEndpoint} ` },
+      enabled: true,
+      fetchImpl: fetchMock as any,
+    });
+    expect(probe.ok).toBe(true);
+    expect(probe.status).toBe("active");
+    expect(probe.endpointReachable).toBe(true);
+    expect(probe.endpointHttpStatus).toBe(200);
+    expect(calledUrls).toContain(fullEndpoint);
+
+    const syncRes = await dispatchClientWebsiteCatalogSync({
+      clientId: "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3",
+      siteUrl: "https://fayers3d-ncj3tvma.manus.space",
+      websiteConfig: { syncEndpointUrl: fullEndpoint },
+      items: [
+        mapErpProductRowToWebsiteItem({
+          public_id: "prod-fayers-1",
+          sku: "FY-3D-01",
+          name: "Palco 3D Custom",
+          description: "Render completo",
+          sale_price_cents: 120000,
+          active: 1,
+        }),
+      ],
+      fetchImpl: fetchMock as any,
+    });
+    expect(syncRes.ok).toBe(true);
+    expect(syncRes.resultStatus).toBe("success");
+    expect(syncRes.syncedItemsCount).toBe(1);
+    expect(syncRes.httpStatus).toBe(200);
   });
 });

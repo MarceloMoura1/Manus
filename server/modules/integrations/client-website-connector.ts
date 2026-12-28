@@ -232,7 +232,7 @@ export async function probeClientWebsiteConnection(params: {
 }): Promise<ClientWebsiteProbeResult> {
   const fetchImpl = params.fetchImpl ?? fetch;
   const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const cfg = normalizeClientWebsiteSyncConfig(params.websiteConfig);
+  const cfg = normalizeClientWebsiteSyncConfig(params.websiteConfig, params.siteUrl);
 
   if (params.enabled === false) {
     return {
@@ -471,7 +471,7 @@ export async function dispatchClientWebsiteCatalogSync(params: {
 }): Promise<ClientWebsiteSyncResult> {
   const fetchImpl = params.fetchImpl ?? fetch;
   const timeoutMs = params.timeoutMs ?? SYNC_TIMEOUT_MS;
-  const cfg = normalizeClientWebsiteSyncConfig(params.websiteConfig);
+  const cfg = normalizeClientWebsiteSyncConfig(params.websiteConfig, params.siteUrl);
   const idempotencyKey = computeCatalogSyncIdempotencyKey(params.clientId, params.items);
 
   const siteValidation = validateExternalWebsiteUrl(params.siteUrl, {

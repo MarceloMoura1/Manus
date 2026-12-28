@@ -296,11 +296,36 @@ export function maskCredentialPreview(raw: string): string {
   return `••••${cleaned.slice(-4)}`;
 }
 
+export function resolveClientWebsiteEndpointUrl(
+  siteUrl: string | null | undefined,
+  rawEndpoint: string | null | undefined
+): string {
+  const endpoint = String(rawEndpoint ?? "").trim();
+  if (!endpoint) return "";
+  if (/^https?:\/\//i.test(endpoint)) {
+    return endpoint;
+  }
+  if (endpoint.startsWith("/")) {
+    const cleanSite = String(siteUrl ?? "").trim();
+    if (/^https?:\/\//i.test(cleanSite)) {
+      try {
+        return new URL(endpoint, cleanSite).toString();
+      } catch {
+        return endpoint;
+      }
+    }
+  }
+  return endpoint;
+}
+
 export function normalizeClientWebsiteSyncConfig(
-  raw?: Partial<ClientWebsiteSyncConfig> | null
+  raw?: Partial<ClientWebsiteSyncConfig> | null,
+  siteUrl?: string | null
 ): ClientWebsiteSyncConfig {
-  const syncEndpointUrl =
-    typeof raw?.syncEndpointUrl === "string" ? raw.syncEndpointUrl.trim().slice(0, 500) : "";
+  const syncEndpointUrl = resolveClientWebsiteEndpointUrl(
+    siteUrl,
+    typeof raw?.syncEndpointUrl === "string" ? raw.syncEndpointUrl : ""
+  ).slice(0, 500);
   const syncScope = raw?.syncScope === "selected" ? "selected" : "all_active";
   const selectedProductIds = Array.isArray(raw?.selectedProductIds)
     ? Array.from(
@@ -354,7 +379,10 @@ export function deriveIntegrationStatus(params: {
         statusMessage: "Informe uma URL válida iniciada por http:// ou https://.",
       };
     }
-    const endpoint = params.websiteConfig?.syncEndpointUrl?.trim() ?? "";
+    const endpoint = resolveClientWebsiteEndpointUrl(
+      trimmedIdentifier,
+      params.websiteConfig?.syncEndpointUrl
+    );
     if (!endpoint) {
       return {
         status: "attention",

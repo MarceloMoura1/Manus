@@ -494,14 +494,17 @@ export function AdminIntegrationsTab({
   const handleTestConnection = async () => {
     if (!editingPlatform || !activeClientId || isTestingConnection) return;
     try {
+      const cleanIdentifier = draft.identifier.trim();
+      const normalizedWebsite =
+        editingPlatform.id === "client_website"
+          ? normalizeClientWebsiteSyncConfig(draft.websiteConfig, cleanIdentifier)
+          : undefined;
       const payload = {
         provider: editingPlatform.id,
-        identifier: draft.identifier,
-        credential: draft.credential || undefined,
+        identifier: cleanIdentifier,
+        credential: draft.credential.trim() || undefined,
         enabled: true,
-        ...(editingPlatform.id === "client_website"
-          ? { websiteConfig: normalizeClientWebsiteSyncConfig(draft.websiteConfig) }
-          : {}),
+        ...(normalizedWebsite ? { websiteConfig: normalizedWebsite } : {}),
         persistCheck: false,
       };
       const result = isMegaAdmin
@@ -526,19 +529,91 @@ export function AdminIntegrationsTab({
     }
   };
 
+  const handleModalSyncNow = async () => {
+    if (!editingPlatform || !activeClientId || syncingProviderId || isSaving) return;
+    setSyncingProviderId(editingPlatform.id);
+    try {
+      const cleanIdentifier = draft.identifier.trim();
+      const normalizedWebsite =
+        editingPlatform.id === "client_website"
+          ? normalizeClientWebsiteSyncConfig(draft.websiteConfig, cleanIdentifier)
+          : undefined;
+      const shouldEnable =
+        draft.enabled ||
+        (editingPlatform.id === "client_website" &&
+          Boolean(cleanIdentifier) &&
+          Boolean(normalizedWebsite?.syncEndpointUrl));
+
+      // Garante que o endpoint/identificador preenchido no modal seja persistido antes de sincronizar
+      const savePayload = {
+        provider: editingPlatform.id,
+        enabled: shouldEnable,
+        identifier: cleanIdentifier,
+        credential: draft.credential.trim() || undefined,
+        notes: draft.notes,
+        ...(normalizedWebsite ? { websiteConfig: normalizedWebsite } : {}),
+      };
+      if (isMegaAdmin) {
+        await adminSaveMut.mutateAsync({ clientId: activeClientId, ...savePayload });
+      } else {
+        await tenantSaveMut.mutateAsync(savePayload);
+      }
+      if (shouldEnable !== draft.enabled) {
+        setDraft((prev) => ({ ...prev, enabled: shouldEnable }));
+      }
+
+      const result = isMegaAdmin
+        ? await adminEnqueueSyncMut.mutateAsync({
+            clientId: activeClientId,
+            provider: editingPlatform.id,
+            action: "manual_sync",
+            executeImmediately: true,
+          })
+        : await tenantEnqueueSyncMut.mutateAsync({
+            provider: editingPlatform.id,
+            action: "manual_sync",
+            executeImmediately: true,
+          });
+      await refetchCurrentTenant();
+
+      const outcome = result.job.resultStatus ?? "warning";
+      const summaryMsg =
+        result.job.resultSummary || `Verificação de ${editingPlatform.name} registrada na fila.`;
+      setTestFeedback({
+        status: outcome,
+        message: summaryMsg,
+      });
+
+      if (outcome === "success") {
+        toast.success(summaryMsg);
+      } else if (outcome === "error") {
+        toast.error(summaryMsg);
+      } else {
+        toast.warning(summaryMsg);
+      }
+    } catch (error: any) {
+      toast.error(error?.message || `Não foi possível sincronizar ${editingPlatform.name}.`);
+    } finally {
+      setSyncingProviderId(null);
+    }
+  };
+
   const handleSaveConfig = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!editingPlatform || !activeClientId || isSaving) return;
     try {
+      const cleanIdentifier = draft.identifier.trim();
+      const normalizedWebsite =
+        editingPlatform.id === "client_website"
+          ? normalizeClientWebsiteSyncConfig(draft.websiteConfig, cleanIdentifier)
+          : undefined;
       const payload = {
         provider: editingPlatform.id,
         enabled: draft.enabled,
-        identifier: draft.identifier,
-        credential: draft.credential || undefined,
+        identifier: cleanIdentifier,
+        credential: draft.credential.trim() || undefined,
         notes: draft.notes,
-        ...(editingPlatform.id === "client_website"
-          ? { websiteConfig: normalizeClientWebsiteSyncConfig(draft.websiteConfig) }
-          : {}),
+        ...(normalizedWebsite ? { websiteConfig: normalizedWebsite } : {}),
       };
       const result = isMegaAdmin
         ? await adminSaveMut.mutateAsync({ clientId: activeClientId, ...payload })
@@ -1201,7 +1276,11 @@ export function AdminIntegrationsTab({
           className="sm:max-w-lg bg-card text-foreground border border-border max-h-[90vh] overflow-y-auto"
         >
           {editingPlatform && (
-            <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-4">
+            <form
+              onSubmit={(e) => void handleSaveConfig(e)}
+              autoComplete="off"
+              className="space-y-4"
+            >
               <DialogHeader>
                 <div className="flex items-center justify-between gap-3 pr-6">
                   <div className="flex items-center gap-3 min-w-0">
@@ -1266,7 +1345,16 @@ export function AdminIntegrationsTab({
                 </Label>
                 <Input
                   id="integration-identifier"
+                  name={`megadesk_integration_identifier_${editingPlatform.id}`}
                   data-testid="integration-modal-identifier"
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   value={draft.identifier}
                   onChange={(e) => setDraft((prev) => ({ ...prev, identifier: e.target.value }))}
                   placeholder={editingPlatform.identifierPlaceholder}
@@ -1286,7 +1374,16 @@ export function AdminIntegrationsTab({
                     </Label>
                     <Input
                       id="integration-website-endpoint"
+                      name="megadesk_integration_sync_endpoint_url"
                       data-testid="integration-modal-website-endpoint"
+                      type="url"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
                       value={draft.websiteConfig.syncEndpointUrl}
                       onChange={(e) =>
                         setDraft((prev) => ({
@@ -1297,7 +1394,7 @@ export function AdminIntegrationsTab({
                           },
                         }))
                       }
-                      placeholder="Ex.: https://suaempresa.com.br/api/catalog/sync"
+                      placeholder="Ex.: https://suaempresa.com.br/api/integrations/megadesk/catalog"
                       className="text-xs rounded-xl bg-background border-border font-mono"
                     />
                     <p className="text-[11px] text-muted-foreground leading-snug">
@@ -1425,8 +1522,16 @@ export function AdminIntegrationsTab({
                 <div className="relative">
                   <Input
                     id="integration-credential"
+                    name={`megadesk_integration_api_token_${editingPlatform.id}`}
                     data-testid="integration-modal-credential"
-                    type={showCredential ? "text" : "password"}
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-form-type="other"
                     value={draft.credential}
                     onChange={(e) => setDraft((prev) => ({ ...prev, credential: e.target.value }))}
                     placeholder={
@@ -1434,7 +1539,12 @@ export function AdminIntegrationsTab({
                         ? "Deixe em branco para manter a credencial atual"
                         : editingPlatform.credentialPlaceholder
                     }
-                    className="text-xs rounded-xl pr-10 bg-background border-border"
+                    style={
+                      !showCredential
+                        ? ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                        : undefined
+                    }
+                    className="text-xs rounded-xl pr-10 bg-background border-border font-mono"
                   />
                   <button
                     type="button"
@@ -1534,8 +1644,8 @@ export function AdminIntegrationsTab({
                     variant="outline"
                     size="sm"
                     data-testid="integration-modal-sync-btn"
-                    onClick={() => void handleEnqueueSync(editingPlatform, "manual_sync")}
-                    disabled={syncingProviderId === editingPlatform.id || !activeClientId}
+                    onClick={() => void handleModalSyncNow()}
+                    disabled={syncingProviderId === editingPlatform.id || isSaving || !activeClientId}
                     className="text-xs rounded-xl gap-1.5 cursor-pointer"
                   >
                     {syncingProviderId === editingPlatform.id ? (
