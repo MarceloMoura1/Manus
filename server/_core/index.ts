@@ -41,6 +41,7 @@ import {
   startIntegrationSyncQueueWorker,
   stopIntegrationSyncQueueWorker,
 } from "../modules/integrations/sync-queue-worker";
+import { registerChannelMessagingWebhookRoutes } from "../modules/integrations/channel-messaging";
 import { createLegacyTypebotPathRedirect, createTypebotHostProxy } from "../modules/bot/typebot-proxy";
 import { createTypebotStorageProxy } from "../modules/bot/typebot-storage-proxy";
 export { typebotWorkspaceService } from "../modules/bot/typebot-workspace.service";
@@ -160,7 +161,10 @@ async function startServer() {
   app.use(express.json({
     limit: "50mb",
     verify: (req, _res, buffer) => {
-      if (req.url?.startsWith("/api/webhooks/meta")) {
+      if (
+        req.url?.startsWith("/api/webhooks/meta") ||
+        req.url?.startsWith("/api/webhooks/integrations/")
+      ) {
         (req as typeof req & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
       }
     },
@@ -191,6 +195,7 @@ async function startServer() {
   registerVoiceShortcutRoutes(app);
   registerAiTokenUsageRoutes(app);
   registerCampaignRoutes(app);
+  registerChannelMessagingWebhookRoutes(app);
 
   // ─── Webhooks ─────────────────────────────────────────────────────────────
   // Meta WhatsApp Business API

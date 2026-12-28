@@ -1,12 +1,24 @@
 import { formatDate, formatShortDate, formatTime, parsePlatformDate } from "./conversationDateTime";
 
-export type ConversationChannelPresentation = { label: string; tone: "whatsapp" };
+export type ConversationChannelTone = "whatsapp" | "facebook" | "instagram" | "olx";
+export type ConversationChannelPresentation = { label: string; tone: ConversationChannelTone };
 
 /** Presentation only: data stays canonical in the conversations.list contract. */
 export function getConversationChannelPresentation(provider?: string | null, channel?: string | null): ConversationChannelPresentation | null {
   const normalizedProvider = provider?.trim().toLowerCase();
   const normalizedChannel = channel?.trim().toLowerCase();
-  if (normalizedChannel === "whatsapp" || normalizedProvider === "whatsapp") return { label: "WhatsApp", tone: "whatsapp" };
+  if (normalizedChannel === "whatsapp" || normalizedProvider === "whatsapp") {
+    return { label: "WhatsApp", tone: "whatsapp" };
+  }
+  if (normalizedChannel === "facebook" || normalizedProvider === "facebook") {
+    return { label: "Facebook", tone: "facebook" };
+  }
+  if (normalizedChannel === "instagram" || normalizedProvider === "instagram") {
+    return { label: "Instagram", tone: "instagram" };
+  }
+  if (normalizedChannel === "olx" || normalizedProvider === "olx") {
+    return { label: "OLX", tone: "olx" };
+  }
   return null;
 }
 

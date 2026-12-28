@@ -1,0 +1,462 @@
+import { createHmac } from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  authenticateChannelWebhookRequest,
+  extractInboundChannelMessages,
+  ingestInboundChannelMessage,
+  verifyChannelWebhookChallenge,
+} from "./channel-messaging";
+import {
+  encryptIntegrationCredential,
+  resetEnsureIntegrationTablesCacheForTests,
+} from "./service";
+
+function createInMemoryChannelAttendancePool() {
+  const integrations = new Map<string, any>();
+  const contacts = new Map<string, any>();
+  const conversations = new Map<string, any>();
+  const messages: any[] = [];
+  const events: any[] = [];
+  const executedSql: string[] = [];
+
+  const execute = async (sql: string, params: any[] = []) => {
+    const normalized = sql.replace(/\s+/g, " ").trim();
+    executedSql.push(normalized);
+
+    if (normalized.startsWith("CREATE TABLE IF NOT EXISTS")) {
+      return [[], []] as any;
+    }
+
+    if (normalized.includes("FROM megadesk_tenant_integrations")) {
+      const [clientId, provider] = params;
+      const found = integrations.get(`${clientId}::${provider}`);
+      return [found ? [{ ...found }] : [], []] as any;
+    }
+
+    if (normalized.startsWith("UPDATE megadesk_tenant_integrations")) {
+      const [clientId, provider] = params;
+      const found = integrations.get(`${clientId}::${provider}`);
+      if (found) {
+        found.status = "active";
+        found.last_synced_at = new Date().toISOString();
+      }
+      return [{ affectedRows: found ? 1 : 0 }, []] as any;
+    }
+
+    if (normalized.startsWith("SELECT contact_id FROM megadesk_conversation_contacts")) {
+      const [clientId, channel, provider, externalIdentity] = params;
+      const key = `${clientId}::${channel}::${provider}::${externalIdentity}`;
+      const found = contacts.get(key);
+      return [found ? [{ contact_id: found.contact_id }] : [], []] as any;
+    }
+
+    if (normalized.startsWith("INSERT INTO megadesk_conversation_contacts")) {
+      const [contactId, clientId, displayName, canonicalPhone, channel, provider, externalIdentity] =
+        params;
+      const key = `${clientId}::${channel}::${provider}::${externalIdentity}`;
+      contacts.set(key, {
+        contact_id: contactId,
+        client_id: clientId,
+        display_name: displayName,
+        canonical_phone: canonicalPhone,
+        channel,
+        provider,
+        external_identity: externalIdentity,
+      });
+      return [{ affectedRows: 1 }, []] as any;
+    }
+
+    if (normalized.startsWith("UPDATE megadesk_conversation_contacts")) {
+      return [{ affectedRows: 1 }, []] as any;
+    }
+
+    if (
+      normalized.startsWith("SELECT conversation_id, public_code, status FROM megadesk_domain_conversations")
+    ) {
+      const [clientId, activeKey] = params;
+      const found = Array.from(conversations.values()).find(
+        (c) =>
+          c.client_id === clientId &&
+          c.active_key === activeKey &&
+          (c.status === "open" || c.status === "bot")
+      );
+      return [found ? [{ ...found }] : [], []] as any;
+    }
+
+    if (normalized.startsWith("INSERT INTO megadesk_domain_conversations ")) {
+      const [
+        conversationId,
+        clientId,
+        publicCode,
+        contactId,
+        origin,
+        channel,
+        provider,
+        integrationId,
+        activeKey,
+        customerName,
+        phone,
+        lastMessage,
+        timeLabel,
+      ] = params;
+      conversations.set(conversationId, {
+        conversation_id: conversationId,
+        client_id: clientId,
+        public_code: publicCode,
+        contact_id: contactId,
+        origin,
+        channel,
+        provider,
+        integration_id: integrationId,
+        active_key: activeKey,
+        customer_name: customerName,
+        phone,
+        status: "open",
+        last_message: lastMessage,
+        time_label: timeLabel,
+        messages_json: "[]",
+        unread_count: 0,
+      });
+      return [{ affectedRows: 1 }, []] as any;
+    }
+
+    if (normalized.startsWith("INSERT INTO megadesk_domain_conversations_messages")) {
+      const [
+        messageId,
+        conversationId,
+        clientId,
+        externalMessageId,
+        provider,
+        integrationId,
+        _attempt,
+        _reply,
+        _ref,
+        direction,
+        messageType,
+        _senderUserId,
+        senderName,
+        _media,
+        sender,
+        text,
+        timestamp,
+        status,
+      ] = params;
+      const dup = messages.some(
+        (m) =>
+          m.client_id === clientId &&
+          m.provider === provider &&
+          m.integration_id === integrationId &&
+          m.external_message_id === externalMessageId
+      );
+      if (dup) {
+        const err: any = new Error("Duplicate entry for key 'uq_mdcm_external'");
+        err.code = "ER_DUP_ENTRY";
+        err.errno = 1062;
+        throw err;
+      }
+      messages.push({
+        message_id: messageId,
+        conversation_id: conversationId,
+        client_id: clientId,
+        external_message_id: externalMessageId,
+        provider,
+        integration_id: integrationId,
+        direction,
+        message_type: messageType,
+        sender_name_snapshot: senderName,
+        sender,
+        message: text,
+        timestamp,
+        status,
+      });
+      return [{ affectedRows: 1 }, []] as any;
+    }
+
+    if (normalized.startsWith("SELECT messages_json FROM megadesk_domain_conversations")) {
+      const [conversationId, clientId] = params;
+      const found = conversations.get(conversationId);
+      if (!found || found.client_id !== clientId) return [[], []] as any;
+      return [[{ messages_json: found.messages_json }], []] as any;
+    }
+
+    if (normalized.startsWith("UPDATE megadesk_domain_conversations SET messages_json = ?")) {
+      const [messagesJson, lastMessage, lastFrom, unreadInc, conversationId, clientId] = params;
+      const found = conversations.get(conversationId);
+      if (found && found.client_id === clientId) {
+        found.messages_json = messagesJson;
+        found.last_message = lastMessage;
+        found.last_message_from = lastFrom;
+        found.unread_count += Number(unreadInc || 0);
+      }
+      return [{ affectedRows: found ? 1 : 0 }, []] as any;
+    }
+
+    if (normalized.startsWith("INSERT INTO megadesk_conversation_events")) {
+      events.push({ params });
+      return [{ affectedRows: 1 }, []] as any;
+    }
+
+    throw new Error(`Unhandled SQL in channel-messaging mock: ${normalized}`);
+  };
+
+  const connection: any = {
+    execute,
+    beginTransaction: vi.fn().mockResolvedValue(undefined),
+    commit: vi.fn().mockResolvedValue(undefined),
+    rollback: vi.fn().mockResolvedValue(undefined),
+    release: vi.fn(),
+  };
+
+  const pool: any = {
+    execute,
+    getConnection: vi.fn().mockResolvedValue(connection),
+  };
+
+  return { pool, integrations, contacts, conversations, messages, events, executedSql };
+}
+
+describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)", () => {
+  beforeEach(() => {
+    resetEnsureIntegrationTablesCacheForTests();
+  });
+
+  it("extrai e normaliza mensagens de Facebook Messenger, Instagram Direct e OLX ignorando echoes", () => {
+    const fbMessages = extractInboundChannelMessages("facebook", {
+      entry: [
+        {
+          messaging: [
+            {
+              sender: { id: "fb-user-01", name: "Carlos Silva" },
+              timestamp: 1735400000000,
+              message: { mid: "mid.fb.1", text: "Olá, vocês entregam hoje?" },
+            },
+            {
+              sender: { id: "page-id" },
+              timestamp: 1735400005000,
+              message: { mid: "mid.fb.echo", text: "Eco", is_echo: true },
+            },
+          ],
+        },
+      ],
+    });
+    expect(fbMessages).toHaveLength(1);
+    expect(fbMessages[0]).toMatchObject({
+      provider: "facebook",
+      externalMessageId: "mid.fb.1",
+      senderId: "fb-user-01",
+      senderName: "Carlos Silva",
+      text: "Olá, vocês entregam hoje?",
+    });
+
+    const igMessages = extractInboundChannelMessages("instagram", {
+      entry: [
+        {
+          changes: [
+            {
+              field: "messages",
+              value: {
+                sender: { id: "ig-user-99", username: "marina.eventos" },
+                timestamp: 1735400010,
+                message: { mid: "mid.ig.1", text: "Qual o valor do palco Q30?" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(igMessages).toHaveLength(1);
+    expect(igMessages[0]).toMatchObject({
+      provider: "instagram",
+      externalMessageId: "mid.ig.1",
+      senderId: "ig-user-99",
+      senderName: "@marina.eventos",
+      text: "Qual o valor do palco Q30?",
+    });
+
+    const olxMessages = extractInboundChannelMessages("olx", {
+      externalMessageId: "olx-msg-77",
+      senderId: "olx-buyer-42",
+      senderName: "João Comprador",
+      senderPhone: "(11) 98888-7766",
+      listingTitle: "Treliça Q30 2m",
+      text: "Ainda está disponível?",
+    });
+    expect(olxMessages).toHaveLength(1);
+    expect(olxMessages[0]).toMatchObject({
+      provider: "olx",
+      externalMessageId: "olx-msg-77",
+      senderId: "olx-buyer-42",
+      senderName: "João Comprador",
+      senderPhone: "11988887766",
+      text: "[Treliça Q30 2m] Ainda está disponível?",
+    });
+  });
+
+  it("autentica webhooks por client_id (Bearer, HMAC SHA-256 e challenge Meta) bloqueando integrações inativas ou token de outro tenant", async () => {
+    const { pool, integrations } = createInMemoryChannelAttendancePool();
+    const secretA = "token-instagram-tenant-a";
+    integrations.set("tenant-a::instagram", {
+      enabled: 1,
+      credential_encrypted: encryptIntegrationCredential(secretA),
+    });
+    integrations.set("tenant-b::instagram", {
+      enabled: 0,
+      credential_encrypted: encryptIntegrationCredential("token-tenant-b"),
+    });
+
+    // Challenge GET Meta válido
+    const challengeOk = await verifyChannelWebhookChallenge(
+      {
+        clientId: "tenant-a",
+        provider: "instagram",
+        mode: "subscribe",
+        verifyToken: secretA,
+        challenge: "challenge-12345",
+      },
+      pool
+    );
+    expect(challengeOk).toEqual({ ok: true, httpStatus: 200, challenge: "challenge-12345" });
+
+    // HMAC-SHA256 válido
+    const rawBody = JSON.stringify({ entry: [] });
+    const sig = createHmac("sha256", secretA).update(rawBody).digest("hex");
+    const hmacAuth = await authenticateChannelWebhookRequest(
+      {
+        clientId: "tenant-a",
+        provider: "instagram",
+        signatureHeader: `sha256=${sig}`,
+        rawBody,
+      },
+      pool
+    );
+    expect(hmacAuth.ok).toBe(true);
+
+    // Tenant desativado -> 403
+    const disabledAuth = await authenticateChannelWebhookRequest(
+      {
+        clientId: "tenant-b",
+        provider: "instagram",
+        authorizationHeader: "Bearer token-tenant-b",
+      },
+      pool
+    );
+    expect(disabledAuth.ok).toBe(false);
+    expect(disabledAuth.httpStatus).toBe(403);
+
+    // Token errado -> 401
+    const wrongTokenAuth = await authenticateChannelWebhookRequest(
+      {
+        clientId: "tenant-a",
+        provider: "instagram",
+        authorizationHeader: "Bearer token-invalido",
+      },
+      pool
+    );
+    expect(wrongTokenAuth.ok).toBe(false);
+    expect(wrongTokenAuth.httpStatus).toBe(401);
+  });
+
+  it("ingere mensagens de Facebook, Instagram e OLX no Atendimento com isolamento client_id, idempotência e sem tocar em wa_*", async () => {
+    const { pool, integrations, conversations, messages, executedSql } =
+      createInMemoryChannelAttendancePool();
+    integrations.set("tenant-a::olx", { enabled: 1 });
+    integrations.set("tenant-b::olx", { enabled: 1 });
+
+    const emitted: Array<{ clientId: string; event: string; payload: any }> = [];
+    const emitEvent = async (clientId: string, event: string, payload: unknown) => {
+      emitted.push({ clientId, event, payload });
+    };
+
+    // 1. Primeira mensagem cria conversa e emite conversation:new
+    const first = await ingestInboundChannelMessage(
+      {
+        clientId: "tenant-a",
+        message: {
+          provider: "olx",
+          externalMessageId: "olx-1",
+          senderId: "buyer-100",
+          senderName: "Ana Paula",
+          senderPhone: "11999990000",
+          text: "[Estrutura Box Truss] Faz entrega em SP?",
+          timestamp: new Date("2026-12-28T18:00:00.000Z"),
+        },
+        emitEvent,
+      },
+      pool
+    );
+    expect(first.outcome).toBe("persisted");
+    expect(first.createdConversation).toBe(true);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0].clientId).toBe("tenant-a");
+    expect(emitted[0].event).toBe("conversation:new");
+    expect(emitted[0].payload.conversation.channel).toBe("olx");
+
+    // 2. Reenvio duplicado é descartado por idempotência (uq_mdcm_external)
+    const duplicate = await ingestInboundChannelMessage(
+      {
+        clientId: "tenant-a",
+        message: {
+          provider: "olx",
+          externalMessageId: "olx-1",
+          senderId: "buyer-100",
+          senderName: "Ana Paula",
+          senderPhone: "11999990000",
+          text: "[Estrutura Box Truss] Faz entrega em SP?",
+          timestamp: new Date("2026-12-28T18:00:00.000Z"),
+        },
+        emitEvent,
+      },
+      pool
+    );
+    expect(duplicate.outcome).toBe("duplicate");
+    expect(messages).toHaveLength(1);
+
+    // 3. Segunda mensagem do mesmo remetente anexa à mesma conversa e emite message:new
+    const second = await ingestInboundChannelMessage(
+      {
+        clientId: "tenant-a",
+        message: {
+          provider: "olx",
+          externalMessageId: "olx-2",
+          senderId: "buyer-100",
+          senderName: "Ana Paula",
+          senderPhone: "11999990000",
+          text: "Preciso para sexta-feira",
+          timestamp: new Date("2026-12-28T18:01:00.000Z"),
+        },
+        emitEvent,
+      },
+      pool
+    );
+    expect(second.outcome).toBe("persisted");
+    expect(second.createdConversation).toBe(false);
+    expect(second.conversationId).toBe(first.conversationId);
+    expect(emitted[1].event).toBe("message:new");
+
+    // 4. Mesmo senderId em outro tenant cria conversa isolada
+    const tenantB = await ingestInboundChannelMessage(
+      {
+        clientId: "tenant-b",
+        message: {
+          provider: "olx",
+          externalMessageId: "olx-1",
+          senderId: "buyer-100",
+          senderName: "Ana Paula",
+          senderPhone: "11999990000",
+          text: "Mensagem isolada Tenant B",
+          timestamp: new Date("2026-12-28T18:02:00.000Z"),
+        },
+        emitEvent,
+      },
+      pool
+    );
+    expect(tenantB.outcome).toBe("persisted");
+    expect(tenantB.createdConversation).toBe(true);
+    expect(tenantB.conversationId).not.toBe(first.conversationId);
+    expect(conversations.size).toBe(2);
+
+    // 5. Nenhuma tabela wa_* foi tocada
+    expect(executedSql.some((s) => /\bwa_/.test(s))).toBe(false);
+  });
+});
+

@@ -16,10 +16,20 @@ import {
 
 const providerSchema = z.enum(INTEGRATION_PLATFORM_IDS);
 const syncActionSchema = z.enum(["health_check", "manual_sync", "scheduled_sync"]);
+const websiteSiteEntrySchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().max(80).default(""),
+  siteUrl: z.string().max(255).default(""),
+  syncEndpointUrl: z.string().max(500).default(""),
+  enabled: z.boolean().default(true),
+  credential: z.string().max(2048).optional(),
+});
+
 const websiteConfigSchema = z
   .object({
     syncEndpointUrl: z.string().max(500).default(""),
     includeInactive: z.boolean().default(false),
+    sites: z.array(websiteSiteEntrySchema).max(20).optional(),
     syncScope: z.enum(["all_active", "selected"]).optional(),
     selectedProductIds: z.array(z.string().max(80)).max(200).optional(),
   })

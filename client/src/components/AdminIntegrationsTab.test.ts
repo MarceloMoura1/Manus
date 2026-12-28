@@ -53,6 +53,7 @@ import {
   writeTenantIntegrations,
 } from "@/lib/admin-integrations";
 import { AdminIntegrationsTab, getIntegrationStatusLabel } from "@/components/AdminIntegrationsTab";
+import { getConversationChannelPresentation } from "@/lib/conversation-list-presentation";
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -94,14 +95,19 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     });
   });
 
-  it("expõe os 12 apps úteis ao MegaDesk sem WhatsApp API e usa status direto Conectado / Sem conexão", () => {
+  it("expõe Site (renomeado), Facebook, Instagram, OLX e demais apps sem WhatsApp API e usa status Conectado / Sem conexão", () => {
     const ids = ADMIN_INTEGRATION_CATALOG.map((item) => item.id);
     const names = ADMIN_INTEGRATION_CATALOG.map((item) => item.name);
     expect(ids).not.toContain("whatsapp_api");
     expect(names).not.toContain("WhatsApp API");
+    expect(names).not.toContain("Site do Cliente");
+    expect(names).not.toContain("Facebook / Instagram");
     expect(names).toEqual(
       expect.arrayContaining([
-        "Site do Cliente",
+        "Site",
+        "Facebook",
+        "Instagram",
+        "OLX",
         "Mercado Livre",
         "Amazon",
         "Shopee",
@@ -112,13 +118,30 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
         "99Food",
         "Google Sheets",
         "Webhook / HTTP",
-        "Facebook / Instagram",
       ])
     );
 
     expect(getIntegrationStatusLabel("active")).toBe("Conectado");
     expect(getIntegrationStatusLabel("attention")).toBe("Sem conexão");
     expect(getIntegrationStatusLabel("disconnected")).toBe("Sem conexão");
+
+    // Apresentação de canais no Atendimento (WhatsApp, Facebook, Instagram e OLX)
+    expect(getConversationChannelPresentation("whatsapp", "whatsapp")).toEqual({
+      label: "WhatsApp",
+      tone: "whatsapp",
+    });
+    expect(getConversationChannelPresentation("facebook", "facebook")).toEqual({
+      label: "Facebook",
+      tone: "facebook",
+    });
+    expect(getConversationChannelPresentation("instagram", "instagram")).toEqual({
+      label: "Instagram",
+      tone: "instagram",
+    });
+    expect(getConversationChannelPresentation("olx", "olx")).toEqual({
+      label: "OLX",
+      tone: "olx",
+    });
 
     const defaults = createDefaultTenantIntegrations();
     const summary = summarizeTenantIntegrations(defaults);
@@ -230,6 +253,34 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
       lastSyncedAt: "2026-12-28T13:12:00.000Z",
     };
 
+    snapshotItems.client_website = {
+      ...snapshotItems.client_website,
+      enabled: true,
+      identifier: "https://principal.empresa.com.br",
+      status: "active",
+      statusMessage: "2 sites configurados e prontos para sincronização.",
+      websiteConfig: {
+        syncEndpointUrl: "https://principal.empresa.com.br/api/catalog",
+        includeInactive: false,
+        sites: [
+          {
+            id: "site-1",
+            label: "Site Principal",
+            siteUrl: "https://principal.empresa.com.br",
+            syncEndpointUrl: "https://principal.empresa.com.br/api/catalog",
+            enabled: true,
+          },
+          {
+            id: "site-2",
+            label: "Loja B2B",
+            siteUrl: "https://b2b.empresa.com.br",
+            syncEndpointUrl: "https://b2b.empresa.com.br/api/catalog",
+            enabled: true,
+          },
+        ],
+      },
+    };
+
     const html = renderToStaticMarkup(
       createElement(AdminIntegrationsTab, {
         tenantKey: "cliente-teste-1",
@@ -241,38 +292,8 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
         initialSnapshot: {
           items: snapshotItems,
           checkedAt: "2026-12-28T13:12:00.000Z",
-          queue: [
-            {
-              jobId: "job-1",
-              clientId: "cliente-teste-1",
-              provider: "ifood",
-              action: "manual_sync",
-              status: "completed",
-              attempts: 1,
-              maxAttempts: 3,
-              requestedBy: "admin@demo.com",
-              resultStatus: "success",
-              resultSummary: "Sincronização base de iFood concluída com sucesso.",
-              scheduledFor: "2026-12-28T13:12:00.000Z",
-              startedAt: "2026-12-28T13:12:00.000Z",
-              finishedAt: "2026-12-28T13:12:01.000Z",
-              createdAt: "2026-12-28T13:12:00.000Z",
-            },
-          ],
-          history: [
-            {
-              eventId: "ev-1",
-              clientId: "cliente-teste-1",
-              provider: "ifood",
-              jobId: "job-1",
-              action: "manual_sync",
-              status: "success",
-              summary: "Sincronização base de iFood concluída com sucesso.",
-              triggeredBy: "admin@demo.com",
-              durationMs: 12,
-              createdAt: "2026-12-28T13:12:01.000Z",
-            },
-          ],
+          queue: [],
+          history: [],
         },
       })
     );
@@ -281,20 +302,29 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(html).toContain("Integrações");
     expect(html).toContain("Verificar status");
     expect(html).toContain('data-testid="integrations-tenant-selector"');
-    expect(html).toContain(`1 de ${ADMIN_INTEGRATION_CATALOG.length} conectado(s)`);
+    // Sem banner/contagem cobrando conectar "todos os apps"
+    expect(html).not.toContain(`de ${ADMIN_INTEGRATION_CATALOG.length} conectado(s)`);
+    expect(html).not.toContain("disponíveis");
     expect(html).toContain('data-testid="integrations-split-layout"');
     expect(html).toContain('data-testid="integrations-left-list"');
     expect(html).toContain('data-testid="integrations-two-col-list"');
     expect(html).toContain('data-testid="integration-sync-bar"');
-    expect(html).toContain('data-testid="integration-item-ifood"');
+    // Múltiplos sites visíveis no canal Site
+    expect(html).toContain('data-testid="integration-sites-selector"');
+    expect(html).toContain('data-testid="integration-add-site-btn"');
+    expect(html).toContain("Site Principal");
+    expect(html).toContain("Loja B2B");
+    // Facebook, Instagram e OLX presentes; WhatsApp API ausente
+    expect(html).toContain('data-testid="integration-item-facebook"');
+    expect(html).toContain('data-testid="integration-item-instagram"');
+    expect(html).toContain('data-testid="integration-item-olx"');
     expect(html).toContain('data-testid="integration-item-client_website"');
     expect(html).not.toContain("WhatsApp API");
     expect(html).not.toContain("whatsapp_api");
-    // Sem duplicação de lista de apps (apenas uma ocorrência por item)
+    // Sem duplicação de lista de apps e sem bloco poluído de logs/histórico
     expect(html.match(/data-testid="integration-item-ifood"/g)).toHaveLength(1);
     expect(html).not.toContain('data-testid="integrations-grid"');
     expect(html).not.toContain('data-testid="integrations-status-list"');
-    // Sem bloco poluído de logs/histórico para o cliente
     expect(html).not.toContain('data-testid="integrations-sync-activity-panel"');
     expect(html).not.toContain("Fila &amp; Histórico de Sincronização");
     expect(html).toContain("Conectado");

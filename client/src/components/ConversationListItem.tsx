@@ -2,6 +2,7 @@ import { MessageCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/contexts/ThemeContext";
 import { ContactAvatar } from "@/components/ContactAvatar";
+import { IntegrationPlatformIcon } from "@/components/IntegrationPlatformIcon";
 import { formatConversationListTimestamp, getConversationChannelPresentation } from "@/lib/conversation-list-presentation";
 import { resolveNotificationBadgeStyle, resolveSelectedItemSurface } from "@shared/user-personalization";
 
@@ -48,8 +49,27 @@ export function ConversationListItem({ name, lastMessage, timestamp, unreadCount
       avatarColor={avatarColor}
       alt={name}
     >
-      {channelPresentation && <span data-testid="conversation-channel-badge" aria-label={`Canal ${channelPresentation.label}`} title={channelPresentation.label} className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-white bg-emerald-500 text-white shadow-sm group-data-[theme=dark]:border-slate-900">
-        <MessageCircle className="h-2.5 w-2.5" strokeWidth={2.5} />
+      {channelPresentation && <span
+        data-testid="conversation-channel-badge"
+        data-channel-tone={channelPresentation.tone}
+        aria-label={`Canal ${channelPresentation.label}`}
+        title={channelPresentation.label}
+        className={cn(
+          "absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-white text-white shadow-sm group-data-[theme=dark]:border-slate-900",
+          channelPresentation.tone === "facebook"
+            ? "bg-[#1877F2]"
+            : channelPresentation.tone === "instagram"
+              ? "bg-gradient-to-tr from-amber-500 via-pink-600 to-violet-600"
+              : channelPresentation.tone === "olx"
+                ? "bg-[#6E0AD6]"
+                : "bg-emerald-500",
+        )}
+      >
+        {channelPresentation.tone === "whatsapp" ? (
+          <MessageCircle className="h-2.5 w-2.5" strokeWidth={2.5} />
+        ) : (
+          <IntegrationPlatformIcon platformId={channelPresentation.tone} className="h-2.5 w-2.5" />
+        )}
       </span>}
     </ContactAvatar>
     <span className="min-w-0 flex-1">

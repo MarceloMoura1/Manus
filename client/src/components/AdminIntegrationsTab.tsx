@@ -5,25 +5,19 @@ import {
   Building2,
   CheckCircle2,
   Clock,
-  CreditCard,
+  Copy,
   Eye,
   EyeOff,
-  FileSpreadsheet,
-  Globe,
   Info,
   Loader2,
   Play,
   Plug,
-  Receipt,
+  Plus,
   RefreshCw,
   Save,
   Search,
-  Share2,
-  ShoppingBag,
-  Store,
   Trash2,
-  UtensilsCrossed,
-  Webhook,
+  X,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -31,7 +25,6 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import {
   Select,
@@ -41,6 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { IntegrationPlatformIcon } from "@/components/IntegrationPlatformIcon";
 import {
   ADMIN_INTEGRATION_CATALOG,
   INTEGRATION_CATALOG_BY_ID,
@@ -48,9 +42,11 @@ import {
   createDefaultTenantIntegrations,
   filterAdminIntegrations,
   formatIntegrationDateTime,
+  isAttendanceMessagingIntegrationId,
   isProductPublicationChannelId,
+  normalizeClientWebsiteSites,
   normalizeClientWebsiteSyncConfig,
-  summarizeTenantIntegrations,
+  type ClientWebsiteSiteEntry,
   type IntegrationCategoryId,
   type IntegrationConfigDraft,
   type IntegrationConnectionStatus,
@@ -80,34 +76,6 @@ interface AdminIntegrationsTabProps {
   availableTenants?: AdminIntegrationsTenantOption[];
   scope?: "tenant" | "megaadmin";
   initialSnapshot?: AdminIntegrationsInitialSnapshot;
-}
-
-function getPlatformIcon(platformId: IntegrationPlatformId) {
-  switch (platformId) {
-    case "ifood":
-    case "99food":
-      return UtensilsCrossed;
-    case "mercado_livre":
-    case "shopee":
-    case "amazon":
-      return ShoppingBag;
-    case "bling":
-      return Store;
-    case "fiscal_gateway":
-      return Receipt;
-    case "mercado_pago":
-      return CreditCard;
-    case "client_website":
-      return Globe;
-    case "google_sheets":
-      return FileSpreadsheet;
-    case "webhook_http":
-      return Webhook;
-    case "meta_social":
-      return Share2;
-    default:
-      return Plug;
-  }
 }
 
 /**
@@ -162,14 +130,55 @@ function StatusBadge({
   );
 }
 
+function ensureEditableSites(record: TenantIntegrationRecord | undefined): ClientWebsiteSiteEntry[] {
+  const existing = normalizeClientWebsiteSites(
+    record?.websiteConfig?.sites,
+    record?.identifier,
+    record?.websiteConfig?.syncEndpointUrl
+  );
+  if (existing.length > 0) {
+    return existing.map((s) => ({
+      ...s,
+      credential: "",
+    }));
+  }
+  return [
+    {
+      id: "site-1",
+      label: "Site Principal",
+      siteUrl: record?.identifier ?? "",
+      syncEndpointUrl: record?.websiteConfig?.syncEndpointUrl ?? "",
+      enabled: true,
+      credentialConfigured: Boolean(record?.credentialConfigured),
+      credentialPreview: record?.credentialPreview ?? "",
+      credential: "",
+    },
+  ];
+}
+
 function buildDraftFromRecord(record: TenantIntegrationRecord | undefined): IntegrationConfigDraft {
+  const normalizedWebsite = normalizeClientWebsiteSyncConfig(
+    record?.websiteConfig,
+    record?.identifier
+  );
   return {
     enabled: Boolean(record?.enabled),
     identifier: record?.identifier ?? "",
     credential: "",
     notes: record?.notes ?? "",
-    websiteConfig: normalizeClientWebsiteSyncConfig(record?.websiteConfig),
+    websiteConfig: {
+      ...normalizedWebsite,
+      sites: ensureEditableSites(record),
+    },
   };
+}
+
+function buildWebhookUrlForChannel(provider: string, clientId: string): string {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "https://app.megadesk.online";
+  return `${origin}/api/webhooks/integrations/${encodeURIComponent(provider)}/${encodeURIComponent(clientId)}`;
 }
 
 export function AdminIntegrationsTab({
@@ -209,7 +218,6 @@ export function AdminIntegrationsTab({
       (trpc as any)?.admin?.integrations?.list?.useQuery
   );
 
-  // Queries isoladas por escopo (MegaDesk Admin -> ctx.tenantId | MegaAdmin -> clientId selecionado)
   const tenantListQuery = trpc.integrations?.list?.useQuery?.(undefined, {
     enabled: !isMegaAdmin && Boolean(activeClientId) && !initialSnapshot,
     staleTime: 10_000,
@@ -227,7 +235,6 @@ export function AdminIntegrationsTab({
 
   const activeListQuery = isMegaAdmin ? adminListQuery : tenantListQuery;
 
-  // Mutations (ambos escopos para manter ordem estável dos hooks)
   const tenantSaveMut = trpc.integrations?.saveConfig?.useMutation?.();
   const adminSaveMut = trpc.admin?.integrations?.saveConfig?.useMutation?.();
 
@@ -262,6 +269,7 @@ export function AdminIntegrationsTab({
   const [draft, setDraft] = useState<IntegrationConfigDraft>(() =>
     buildDraftFromRecord(records["client_website"])
   );
+  const [activeSiteIndex, setActiveSiteIndex] = useState(0);
   const [showCredential, setShowCredential] = useState(false);
   const [inlineFeedback, setInlineFeedback] = useState<{
     status: IntegrationSyncResultStatus;
@@ -272,15 +280,17 @@ export function AdminIntegrationsTab({
     INTEGRATION_CATALOG_BY_ID[selectedPlatformId] ?? ADMIN_INTEGRATION_CATALOG[0];
   const selectedRecord = records[selectedPlatform.id];
 
-  const selectedRecordSyncKey = `${activeClientId}::${selectedPlatform.id}::${selectedRecord?.updatedAt ?? ""}::${selectedRecord?.identifier ?? ""}::${selectedRecord?.enabled ? 1 : 0}::${selectedRecord?.websiteConfig?.syncEndpointUrl ?? ""}`;
+  const sitesSignature = (selectedRecord?.websiteConfig?.sites ?? [])
+    .map((s) => `${s.id}:${s.label}:${s.siteUrl}:${s.syncEndpointUrl}:${s.enabled ? 1 : 0}`)
+    .join("|");
+  const selectedRecordSyncKey = `${activeClientId}::${selectedPlatform.id}::${selectedRecord?.updatedAt ?? ""}::${selectedRecord?.identifier ?? ""}::${selectedRecord?.enabled ? 1 : 0}::${sitesSignature}`;
 
   useEffect(() => {
     setDraft(buildDraftFromRecord(records[selectedPlatform.id]));
+    setActiveSiteIndex(0);
     setShowCredential(false);
     setInlineFeedback(null);
   }, [selectedRecordSyncKey]);
-
-  const summary = useMemo(() => summarizeTenantIntegrations(records), [records]);
 
   const visibleItems = useMemo(
     () =>
@@ -311,23 +321,124 @@ export function AdminIntegrationsTab({
   const isTestingConnection =
     Boolean(tenantTestMut?.isPending) || Boolean(adminTestMut?.isPending);
 
+  const editableSites: ClientWebsiteSiteEntry[] = useMemo(() => {
+    const list = draft.websiteConfig?.sites ?? [];
+    if (list.length > 0) return list;
+    return ensureEditableSites(selectedRecord);
+  }, [draft.websiteConfig?.sites, selectedRecord]);
+
+  const safeSiteIndex = Math.min(activeSiteIndex, Math.max(0, editableSites.length - 1));
+  const currentSite = editableSites[safeSiteIndex] ?? editableSites[0];
+
+  const updateCurrentSite = (patch: Partial<ClientWebsiteSiteEntry>) => {
+    setDraft((prev) => {
+      const base =
+        prev.websiteConfig?.sites && prev.websiteConfig.sites.length > 0
+          ? prev.websiteConfig.sites
+          : ensureEditableSites(selectedRecord);
+      const nextSites = base.map((site, idx) =>
+        idx === safeSiteIndex ? { ...site, ...patch } : site
+      );
+      const primary = nextSites.find((s) => s.enabled && s.siteUrl) ?? nextSites[0];
+      return {
+        ...prev,
+        identifier: primary?.siteUrl ?? prev.identifier,
+        websiteConfig: {
+          ...prev.websiteConfig,
+          syncEndpointUrl: primary?.syncEndpointUrl ?? prev.websiteConfig.syncEndpointUrl,
+          sites: nextSites,
+        },
+      };
+    });
+  };
+
+  const handleAddSite = () => {
+    if (editableSites.length >= 20) {
+      toast.warning("Limite máximo de 20 sites atingido.");
+      return;
+    }
+    const nextNum = editableSites.length + 1;
+    const newSite: ClientWebsiteSiteEntry = {
+      id: `site-${Date.now().toString(36)}-${nextNum}`,
+      label: `Site ${nextNum}`,
+      siteUrl: "",
+      syncEndpointUrl: "",
+      enabled: true,
+      credentialConfigured: false,
+      credentialPreview: "",
+      credential: "",
+    };
+    const nextSites = [...editableSites, newSite];
+    setDraft((prev) => ({
+      ...prev,
+      websiteConfig: {
+        ...prev.websiteConfig,
+        sites: nextSites,
+      },
+    }));
+    setActiveSiteIndex(nextSites.length - 1);
+    setShowCredential(false);
+    setInlineFeedback(null);
+  };
+
+  const handleRemoveSite = (indexToRemove: number) => {
+    if (editableSites.length <= 1) return;
+    const nextSites = editableSites.filter((_, idx) => idx !== indexToRemove);
+    const primary = nextSites.find((s) => s.enabled && s.siteUrl) ?? nextSites[0];
+    setDraft((prev) => ({
+      ...prev,
+      identifier: primary?.siteUrl ?? "",
+      websiteConfig: {
+        ...prev.websiteConfig,
+        syncEndpointUrl: primary?.syncEndpointUrl ?? "",
+        sites: nextSites,
+      },
+    }));
+    setActiveSiteIndex(Math.max(0, indexToRemove - 1));
+  };
+
   const selectPlatform = (platform: IntegrationPlatformDefinition) => {
     setSelectedPlatformId(platform.id);
     setDraft(buildDraftFromRecord(records[platform.id]));
+    setActiveSiteIndex(0);
     setShowCredential(false);
     setInlineFeedback(null);
+  };
+
+  const buildWebsitePayload = () => {
+    const cleanedSites = editableSites
+      .map((site, idx) => ({
+        id: site.id || `site-${idx + 1}`,
+        label: site.label.trim() || (idx === 0 ? "Site Principal" : `Site ${idx + 1}`),
+        siteUrl: site.siteUrl.trim(),
+        syncEndpointUrl: site.syncEndpointUrl.trim(),
+        enabled: site.enabled !== false,
+        ...(site.credential?.trim() ? { credential: site.credential.trim() } : {}),
+      }))
+      .filter((site, idx) => idx === 0 || Boolean(site.siteUrl || site.syncEndpointUrl));
+
+    const primary = cleanedSites.find((s) => s.enabled && s.siteUrl) ?? cleanedSites[0];
+    return {
+      primaryIdentifier: primary?.siteUrl ?? "",
+      websiteConfig: normalizeClientWebsiteSyncConfig(
+        {
+          syncEndpointUrl: primary?.syncEndpointUrl ?? "",
+          includeInactive: Boolean(draft.websiteConfig?.includeInactive),
+          sites: cleanedSites,
+        },
+        primary?.siteUrl
+      ),
+    };
   };
 
   const handleRefreshAllStatus = async () => {
     if (!activeClientId || isRefreshing) return;
     try {
-      const result = isMegaAdmin
-        ? await adminRecheckAllMut.mutateAsync({ clientId: activeClientId })
-        : await tenantRecheckAllMut.mutateAsync();
+      await (isMegaAdmin
+        ? adminRecheckAllMut.mutateAsync({ clientId: activeClientId })
+        : tenantRecheckAllMut.mutateAsync());
       await refetchCurrentTenant();
-      toast.success(
-        `Status atualizado: ${result.summary.active} conectado(s) e ${result.summary.total - result.summary.active} sem conexão.`
-      );
+      toast.success("Status das integrações atualizado.");
     } catch (error: any) {
       toast.error(error?.message || "Não foi possível verificar o status das integrações.");
     }
@@ -336,17 +447,20 @@ export function AdminIntegrationsTab({
   const handleTestConnection = async () => {
     if (!activeClientId || isTestingConnection) return;
     try {
-      const cleanIdentifier = draft.identifier.trim();
-      const normalizedWebsite =
-        selectedPlatform.id === "client_website"
-          ? normalizeClientWebsiteSyncConfig(draft.websiteConfig, cleanIdentifier)
-          : undefined;
+      const isWebsite = selectedPlatform.id === "client_website";
+      const websiteBuilt = isWebsite ? buildWebsitePayload() : null;
+      const cleanIdentifier = isWebsite
+        ? websiteBuilt!.primaryIdentifier
+        : draft.identifier.trim();
+
       const testPayload = {
         provider: selectedPlatform.id,
         identifier: cleanIdentifier,
-        credential: draft.credential.trim() || undefined,
+        credential: isWebsite
+          ? currentSite?.credential?.trim() || undefined
+          : draft.credential.trim() || undefined,
         enabled: draft.enabled,
-        ...(normalizedWebsite ? { websiteConfig: normalizedWebsite } : {}),
+        ...(websiteBuilt ? { websiteConfig: websiteBuilt.websiteConfig } : {}),
         persistCheck: true,
       };
       const result = isMegaAdmin
@@ -377,24 +491,27 @@ export function AdminIntegrationsTab({
     if (!activeClientId || syncingProviderId || isSaving) return;
     setSyncingProviderId(selectedPlatform.id);
     try {
-      const cleanIdentifier = draft.identifier.trim();
-      const normalizedWebsite =
-        selectedPlatform.id === "client_website"
-          ? normalizeClientWebsiteSyncConfig(draft.websiteConfig, cleanIdentifier)
-          : undefined;
+      const isWebsite = selectedPlatform.id === "client_website";
+      const websiteBuilt = isWebsite ? buildWebsitePayload() : null;
+      const cleanIdentifier = isWebsite
+        ? websiteBuilt!.primaryIdentifier
+        : draft.identifier.trim();
+
       const shouldEnable =
         draft.enabled ||
-        (selectedPlatform.id === "client_website" &&
+        (isWebsite &&
           Boolean(cleanIdentifier) &&
-          Boolean(normalizedWebsite?.syncEndpointUrl));
+          Boolean(websiteBuilt?.websiteConfig.syncEndpointUrl));
 
       const savePayload = {
         provider: selectedPlatform.id,
         enabled: shouldEnable,
         identifier: cleanIdentifier,
-        credential: draft.credential.trim() || undefined,
+        credential: isWebsite
+          ? currentSite?.credential?.trim() || undefined
+          : draft.credential.trim() || undefined,
         notes: draft.notes,
-        ...(normalizedWebsite ? { websiteConfig: normalizedWebsite } : {}),
+        ...(websiteBuilt ? { websiteConfig: websiteBuilt.websiteConfig } : {}),
       };
       if (isMegaAdmin) {
         await adminSaveMut.mutateAsync({ clientId: activeClientId, ...savePayload });
@@ -447,24 +564,34 @@ export function AdminIntegrationsTab({
     event.preventDefault();
     if (!activeClientId || isSaving) return;
     try {
-      const cleanIdentifier = draft.identifier.trim();
-      const normalizedWebsite =
-        selectedPlatform.id === "client_website"
-          ? normalizeClientWebsiteSyncConfig(draft.websiteConfig, cleanIdentifier)
-          : undefined;
+      const isWebsite = selectedPlatform.id === "client_website";
+      const websiteBuilt = isWebsite ? buildWebsitePayload() : null;
+      const cleanIdentifier = isWebsite
+        ? websiteBuilt!.primaryIdentifier
+        : draft.identifier.trim();
+
       const payload = {
         provider: selectedPlatform.id,
         enabled: draft.enabled,
         identifier: cleanIdentifier,
-        credential: draft.credential.trim() || undefined,
+        credential: isWebsite
+          ? currentSite?.credential?.trim() || undefined
+          : draft.credential.trim() || undefined,
         notes: draft.notes,
-        ...(normalizedWebsite ? { websiteConfig: normalizedWebsite } : {}),
+        ...(websiteBuilt ? { websiteConfig: websiteBuilt.websiteConfig } : {}),
       };
       const result = isMegaAdmin
         ? await adminSaveMut.mutateAsync({ clientId: activeClientId, ...payload })
         : await tenantSaveMut.mutateAsync(payload);
       await refetchCurrentTenant();
-      setDraft((prev) => ({ ...prev, credential: "" }));
+      setDraft((prev) => ({
+        ...prev,
+        credential: "",
+        websiteConfig: {
+          ...prev.websiteConfig,
+          sites: (prev.websiteConfig.sites ?? []).map((s) => ({ ...s, credential: "" })),
+        },
+      }));
       setInlineFeedback({
         status: result.record.status === "active" ? "success" : "warning",
         message: result.record.statusMessage,
@@ -501,8 +628,24 @@ export function AdminIntegrationsTab({
         identifier: "",
         credential: "",
         notes: "",
-        websiteConfig: normalizeClientWebsiteSyncConfig(null),
+        websiteConfig: {
+          syncEndpointUrl: "",
+          includeInactive: false,
+          sites: [
+            {
+              id: "site-1",
+              label: "Site Principal",
+              siteUrl: "",
+              syncEndpointUrl: "",
+              enabled: true,
+              credentialConfigured: false,
+              credentialPreview: "",
+              credential: "",
+            },
+          ],
+        },
       });
+      setActiveSiteIndex(0);
       setInlineFeedback({
         status: "warning",
         message: "Conexão removida.",
@@ -513,14 +656,28 @@ export function AdminIntegrationsTab({
     }
   };
 
-  const SelectedIcon = getPlatformIcon(selectedPlatform.id);
   const selectedLastUpdateLabel = formatIntegrationDateTime(
     selectedRecord?.lastSyncedAt || selectedRecord?.updatedAt
   );
+  const isAttendanceChannel = isAttendanceMessagingIntegrationId(selectedPlatform.id);
+  const channelWebhookUrl =
+    isAttendanceChannel && activeClientId
+      ? buildWebhookUrlForChannel(selectedPlatform.id, activeClientId)
+      : null;
+
+  const handleCopyWebhookUrl = async () => {
+    if (!channelWebhookUrl) return;
+    try {
+      await navigator.clipboard?.writeText(channelWebhookUrl);
+      toast.success("URL do webhook copiada.");
+    } catch {
+      toast.info(channelWebhookUrl);
+    }
+  };
 
   return (
     <div data-testid="admin-integrations-page" className="space-y-3.5 animate-fade-in">
-      {/* Barra superior limpa e direta */}
+      {/* Cabeçalho simples e opcional (sem cobrança de "X de Y conectado(s)") */}
       <div className="rounded-2xl border border-border bg-card px-4 py-3 shadow-xs space-y-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -529,21 +686,14 @@ export function AdminIntegrationsTab({
             </div>
             <div className="min-w-0 flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-foreground">Integrações</h3>
-              <Badge
-                className={cn(
-                  "text-[11px] font-semibold",
-                  summary.active > 0
-                    ? "bg-emerald-500 text-white"
-                    : "bg-muted text-muted-foreground"
-                )}
-              >
-                {summary.active} de {summary.total} conectado(s)
-              </Badge>
               {activeCompanyLabel && (
                 <span className="text-xs text-muted-foreground truncate">
                   · {activeCompanyLabel}
                 </span>
               )}
+              <span className="text-[11px] text-muted-foreground hidden sm:inline">
+                Conecte apenas os canais que sua operação utiliza
+              </span>
             </div>
           </div>
 
@@ -596,7 +746,7 @@ export function AdminIntegrationsTab({
           </div>
         </div>
 
-        {/* Filtros de categoria discretos */}
+        {/* Filtros discretos por categoria */}
         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60">
           {INTEGRATION_CATEGORIES.map((category) => {
             const isActive = categoryFilter === category.id;
@@ -639,7 +789,7 @@ export function AdminIntegrationsTab({
         </div>
       )}
 
-      {/* Layout limpo estilo Typebot: 2 colunas pequenas à esquerda + faixa horizontal no centro sem scroll */}
+      {/* Layout limpo: 2 colunas compactas à esquerda + faixa horizontal central sem scroll */}
       {hasTrpcClient && activeListQuery?.isLoading && !initialSnapshot ? (
         <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs text-muted-foreground">
           <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2 text-blue-500" />
@@ -658,11 +808,8 @@ export function AdminIntegrationsTab({
           >
             <div className="flex items-center justify-between px-1">
               <h4 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Aplicativos
+                Canais &amp; Apps
               </h4>
-              <span className="text-[10px] text-muted-foreground">
-                {visibleItems.length} disponíveis
-              </span>
             </div>
 
             {visibleItems.length === 0 ? (
@@ -692,7 +839,6 @@ export function AdminIntegrationsTab({
                 className="grid grid-cols-1 sm:grid-cols-2 gap-1.5"
               >
                 {visibleItems.map(({ definition, record }) => {
-                  const Icon = getPlatformIcon(definition.id);
                   const isSelected = selectedPlatform.id === definition.id;
                   const statusLabel = getIntegrationStatusLabel(record.status);
 
@@ -717,7 +863,7 @@ export function AdminIntegrationsTab({
                           definition.accentClass
                         )}
                       >
-                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        <IntegrationPlatformIcon platformId={definition.id} className="h-4 w-4" />
                       </span>
 
                       <span className="min-w-0 flex-1 flex flex-col">
@@ -757,7 +903,7 @@ export function AdminIntegrationsTab({
             )}
           </aside>
 
-          {/* CENTRO: Faixa horizontal limpa e direta SEM barra de rolagem e SEM bloco de logs */}
+          {/* CENTRO: Faixa horizontal limpa e direta SEM barra de rolagem */}
           <section
             data-testid="integration-sync-bar"
             aria-label={`Configurar ${selectedPlatform.name}`}
@@ -772,7 +918,7 @@ export function AdminIntegrationsTab({
                     selectedPlatform.accentClass
                   )}
                 >
-                  <SelectedIcon className="h-4 w-4" aria-hidden="true" />
+                  <IntegrationPlatformIcon platformId={selectedPlatform.id} className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex flex-wrap items-center gap-2">
                   <h4 className="text-sm font-bold text-foreground">
@@ -792,6 +938,15 @@ export function AdminIntegrationsTab({
                         {selectedRecord?.publishedProductsCount ?? 0}
                       </strong>{" "}
                       produto(s) em ERP &gt; Produtos
+                    </span>
+                  )}
+                  {isAttendanceChannel && (
+                    <span
+                      data-testid="integration-attendance-channel-note"
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
+                    >
+                      <Info className="h-3 w-3 text-blue-500" />
+                      Mensagens entram no Atendimento
                     </span>
                   )}
                 </div>
@@ -836,51 +991,168 @@ export function AdminIntegrationsTab({
               </div>
             </div>
 
-            {/* Campos essenciais em faixa horizontal sem scroll interno */}
+            {/* Seletor de múltiplos sites (somente no canal Site) */}
+            {selectedPlatform.id === "client_website" && (
+              <div
+                data-testid="integration-sites-selector"
+                className="flex flex-wrap items-center justify-between gap-2"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {editableSites.map((site, idx) => {
+                    const isCurrent = idx === safeSiteIndex;
+                    return (
+                      <div
+                        key={site.id}
+                        className={cn(
+                          "inline-flex items-center rounded-lg border text-xs transition-colors",
+                          isCurrent
+                            ? "border-blue-500 bg-blue-50/80 text-blue-700 dark:border-blue-500/70 dark:bg-blue-950/40 dark:text-blue-200 font-semibold"
+                            : "border-border bg-background text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <button
+                          type="button"
+                          data-testid={`integration-site-tab-${idx}`}
+                          onClick={() => {
+                            setActiveSiteIndex(idx);
+                            setShowCredential(false);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 cursor-pointer"
+                        >
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 rounded-full",
+                              site.enabled && site.siteUrl.trim()
+                                ? "bg-emerald-500"
+                                : "bg-slate-400"
+                            )}
+                          />
+                          <span>{site.label || `Site ${idx + 1}`}</span>
+                        </button>
+                        {editableSites.length > 1 && (
+                          <button
+                            type="button"
+                            data-testid={`integration-remove-site-${idx}`}
+                            aria-label={`Remover ${site.label || `Site ${idx + 1}`}`}
+                            onClick={() => handleRemoveSite(idx)}
+                            className="pr-1.5 pl-0.5 text-muted-foreground hover:text-rose-600 cursor-pointer"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="integration-add-site-btn"
+                    onClick={handleAddSite}
+                    className="h-7 px-2 rounded-lg text-[11px] font-semibold gap-1 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Adicionar site</span>
+                  </Button>
+                </div>
+
+                {editableSites.length > 1 && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={currentSite?.enabled !== false}
+                      onChange={(e) => updateCurrentSite({ enabled: e.target.checked })}
+                      className="rounded border-border"
+                    />
+                    <span>Site ativo na sincronização</span>
+                  </label>
+                )}
+              </div>
+            )}
+
+            {/* Webhook de recebimento para canais de Atendimento (Facebook, Instagram, OLX) */}
+            {channelWebhookUrl && (
+              <div
+                data-testid="integration-channel-webhook-box"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/25 px-3 py-2 text-[11px]"
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  <span className="font-semibold text-foreground shrink-0">Webhook:</span>
+                  <code
+                    data-testid="integration-channel-webhook-url"
+                    className="truncate font-mono text-[11px] text-muted-foreground"
+                  >
+                    {channelWebhookUrl}
+                  </code>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void handleCopyWebhookUrl()}
+                  className="h-6 px-2 rounded-md text-[11px] gap-1 shrink-0 cursor-pointer"
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>Copiar</span>
+                </Button>
+              </div>
+            )}
+
+            {/* Campos essenciais em faixa horizontal sem barra de rolagem */}
             <form
               onSubmit={(e) => void handleSaveConfig(e)}
               autoComplete="off"
               className="space-y-3.5"
             >
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                {/* Identificador / URL */}
-                <div
-                  className={cn(
-                    "space-y-1",
-                    selectedPlatform.id === "client_website"
-                      ? "md:col-span-4"
-                      : "md:col-span-5"
-                  )}
-                >
-                  <Label
-                    htmlFor="integration-identifier"
-                    className="text-[11px] font-semibold text-foreground"
-                  >
-                    {selectedPlatform.identifierLabel}
-                  </Label>
-                  <Input
-                    id="integration-identifier"
-                    name={`megadesk_integration_identifier_${selectedPlatform.id}`}
-                    data-testid="integration-modal-identifier"
-                    type="text"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    data-lpignore="true"
-                    data-1p-ignore="true"
-                    data-form-type="other"
-                    value={draft.identifier}
-                    onChange={(e) =>
-                      setDraft((prev) => ({ ...prev, identifier: e.target.value }))
-                    }
-                    placeholder={selectedPlatform.identifierPlaceholder}
-                    className="h-9 text-xs rounded-xl bg-background border-border"
-                  />
-                </div>
+              {selectedPlatform.id === "client_website" ? (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className="space-y-1 md:col-span-2">
+                    <Label
+                      htmlFor="integration-site-label"
+                      className="text-[11px] font-semibold text-foreground"
+                    >
+                      Nome
+                    </Label>
+                    <Input
+                      id="integration-site-label"
+                      name={`megadesk_site_label_${currentSite?.id ?? "1"}`}
+                      data-testid="integration-site-label"
+                      type="text"
+                      autoComplete="off"
+                      value={currentSite?.label ?? ""}
+                      onChange={(e) => updateCurrentSite({ label: e.target.value })}
+                      placeholder="Site Principal"
+                      className="h-9 text-xs rounded-xl bg-background border-border"
+                    />
+                  </div>
 
-                {/* Endpoint (somente Site do Cliente) */}
-                {selectedPlatform.id === "client_website" && (
+                  <div className="space-y-1 md:col-span-3">
+                    <Label
+                      htmlFor="integration-identifier"
+                      className="text-[11px] font-semibold text-foreground"
+                    >
+                      URL do Site
+                    </Label>
+                    <Input
+                      id="integration-identifier"
+                      name={`megadesk_site_url_${currentSite?.id ?? "1"}`}
+                      data-testid="integration-modal-identifier"
+                      type="text"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
+                      value={currentSite?.siteUrl ?? ""}
+                      onChange={(e) => updateCurrentSite({ siteUrl: e.target.value })}
+                      placeholder="https://suaempresa.com.br"
+                      className="h-9 text-xs rounded-xl bg-background border-border"
+                    />
+                  </div>
+
                   <div className="space-y-1 md:col-span-4">
                     <Label
                       htmlFor="integration-website-endpoint"
@@ -890,7 +1162,7 @@ export function AdminIntegrationsTab({
                     </Label>
                     <Input
                       id="integration-website-endpoint"
-                      name="megadesk_integration_sync_endpoint_url"
+                      name={`megadesk_site_endpoint_${currentSite?.id ?? "1"}`}
                       data-testid="integration-modal-website-endpoint"
                       type="url"
                       autoComplete="off"
@@ -900,42 +1172,89 @@ export function AdminIntegrationsTab({
                       data-lpignore="true"
                       data-1p-ignore="true"
                       data-form-type="other"
-                      value={draft.websiteConfig.syncEndpointUrl}
-                      onChange={(e) =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          websiteConfig: {
-                            ...prev.websiteConfig,
-                            syncEndpointUrl: e.target.value,
-                          },
-                        }))
-                      }
+                      value={currentSite?.syncEndpointUrl ?? ""}
+                      onChange={(e) => updateCurrentSite({ syncEndpointUrl: e.target.value })}
                       placeholder="https://suaempresa.com.br/api/integrations/megadesk/catalog"
                       className="h-9 text-xs rounded-xl bg-background border-border font-mono"
                     />
                   </div>
-                )}
 
-                {/* Token / Chave (blindado contra autofill do navegador) */}
-                <div className="space-y-1 md:col-span-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label
-                      htmlFor="integration-credential"
-                      className="text-[11px] font-semibold text-foreground truncate"
-                    >
-                      {selectedPlatform.credentialLabel}
-                    </Label>
-                    {selectedRecord?.credentialConfigured && (
-                      <span className="text-[10px] font-mono font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
-                        Salva ({selectedRecord.credentialPreview || "••••"})
-                      </span>
-                    )}
+                  {/* Token / Chave do site (blindado contra autofill do navegador) */}
+                  <div className="space-y-1 md:col-span-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label
+                        htmlFor="integration-credential"
+                        className="text-[11px] font-semibold text-foreground truncate"
+                      >
+                        Token (opcional)
+                      </Label>
+                      {(currentSite?.credentialConfigured ||
+                        (safeSiteIndex === 0 && selectedRecord?.credentialConfigured)) && (
+                        <span className="text-[10px] font-mono font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
+                          Salva (
+                          {currentSite?.credentialPreview ||
+                            selectedRecord?.credentialPreview ||
+                            "••••"}
+                          )
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Input
+                        id="integration-credential"
+                        name={`megadesk_site_token_${currentSite?.id ?? "1"}`}
+                        data-testid="integration-modal-credential"
+                        type="text"
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-form-type="other"
+                        value={currentSite?.credential ?? ""}
+                        onChange={(e) => updateCurrentSite({ credential: e.target.value })}
+                        placeholder={
+                          currentSite?.credentialConfigured ||
+                          (safeSiteIndex === 0 && selectedRecord?.credentialConfigured)
+                            ? "Manter chave atual"
+                            : "Token Bearer / HMAC"
+                        }
+                        style={
+                          !showCredential
+                            ? ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                            : undefined
+                        }
+                        className="h-9 text-xs rounded-xl pr-9 bg-background border-border font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCredential((prev) => !prev)}
+                        aria-label={showCredential ? "Ocultar credencial" : "Mostrar credencial"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        {showCredential ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                  <div className="relative">
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                  <div className="space-y-1 md:col-span-5">
+                    <Label
+                      htmlFor="integration-identifier"
+                      className="text-[11px] font-semibold text-foreground"
+                    >
+                      {selectedPlatform.identifierLabel}
+                    </Label>
                     <Input
-                      id="integration-credential"
-                      name={`megadesk_integration_api_token_${selectedPlatform.id}`}
-                      data-testid="integration-modal-credential"
+                      id="integration-identifier"
+                      name={`megadesk_integration_identifier_${selectedPlatform.id}`}
+                      data-testid="integration-modal-identifier"
                       type="text"
                       autoComplete="off"
                       autoCapitalize="none"
@@ -944,39 +1263,74 @@ export function AdminIntegrationsTab({
                       data-lpignore="true"
                       data-1p-ignore="true"
                       data-form-type="other"
-                      value={draft.credential}
+                      value={draft.identifier}
                       onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, credential: e.target.value }))
+                        setDraft((prev) => ({ ...prev, identifier: e.target.value }))
                       }
-                      placeholder={
-                        selectedRecord?.credentialConfigured
-                          ? "Manter chave atual ou digitar nova"
-                          : selectedPlatform.credentialPlaceholder
-                      }
-                      style={
-                        !showCredential
-                          ? ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
-                          : undefined
-                      }
-                      className="h-9 text-xs rounded-xl pr-9 bg-background border-border font-mono"
+                      placeholder={selectedPlatform.identifierPlaceholder}
+                      className="h-9 text-xs rounded-xl bg-background border-border"
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowCredential((prev) => !prev)}
-                      aria-label={showCredential ? "Ocultar credencial" : "Mostrar credencial"}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                    >
-                      {showCredential ? (
-                        <EyeOff className="h-3.5 w-3.5" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
-                      )}
-                    </button>
                   </div>
-                </div>
 
-                {/* Observação curta em linha única para apps sem endpoint separado */}
-                {selectedPlatform.id !== "client_website" && (
+                  {/* Token / Chave (blindado contra autofill do navegador) */}
+                  <div className="space-y-1 md:col-span-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label
+                        htmlFor="integration-credential"
+                        className="text-[11px] font-semibold text-foreground truncate"
+                      >
+                        {selectedPlatform.credentialLabel}
+                      </Label>
+                      {selectedRecord?.credentialConfigured && (
+                        <span className="text-[10px] font-mono font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
+                          Salva ({selectedRecord.credentialPreview || "••••"})
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Input
+                        id="integration-credential"
+                        name={`megadesk_integration_api_token_${selectedPlatform.id}`}
+                        data-testid="integration-modal-credential"
+                        type="text"
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-form-type="other"
+                        value={draft.credential}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, credential: e.target.value }))
+                        }
+                        placeholder={
+                          selectedRecord?.credentialConfigured
+                            ? "Manter chave atual ou digitar nova"
+                            : selectedPlatform.credentialPlaceholder
+                        }
+                        style={
+                          !showCredential
+                            ? ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                            : undefined
+                        }
+                        className="h-9 text-xs rounded-xl pr-9 bg-background border-border font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCredential((prev) => !prev)}
+                        aria-label={showCredential ? "Ocultar credencial" : "Mostrar credencial"}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        {showCredential ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="space-y-1 md:col-span-3">
                     <Label
                       htmlFor="integration-notes"
@@ -997,8 +1351,8 @@ export function AdminIntegrationsTab({
                       className="h-9 text-xs rounded-xl bg-background border-border"
                     />
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* Feedback curto direto + botões Testar, Sincronizar e Salvar */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-border/60">
@@ -1028,7 +1382,7 @@ export function AdminIntegrationsTab({
                   ) : (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
                       <span className="truncate">
-                        {selectedRecord?.statusMessage || "Nenhuma conexão configurada."}
+                        {selectedRecord?.statusMessage || "Opcional — configure apenas se utilizar este canal."}
                       </span>
                       {selectedLastUpdateLabel && (
                         <span className="inline-flex items-center gap-1 shrink-0">

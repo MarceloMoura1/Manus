@@ -30,6 +30,9 @@ export type IntegrationSyncAction =
 
 export const INTEGRATION_PLATFORM_IDS = [
   "client_website",
+  "facebook",
+  "instagram",
+  "olx",
   "mercado_livre",
   "amazon",
   "shopee",
@@ -40,10 +43,30 @@ export const INTEGRATION_PLATFORM_IDS = [
   "99food",
   "google_sheets",
   "webhook_http",
-  "meta_social",
 ] as const;
 
 export type IntegrationPlatformId = (typeof INTEGRATION_PLATFORM_IDS)[number];
+
+/**
+ * Canais de mensageria externa integrados diretamente ao módulo de Atendimento.
+ */
+export const ATTENDANCE_MESSAGING_INTEGRATION_IDS = [
+  "facebook",
+  "instagram",
+  "olx",
+] as const;
+
+export type AttendanceMessagingIntegrationId =
+  (typeof ATTENDANCE_MESSAGING_INTEGRATION_IDS)[number];
+
+export function isAttendanceMessagingIntegrationId(
+  value: unknown
+): value is AttendanceMessagingIntegrationId {
+  return (
+    typeof value === "string" &&
+    (ATTENDANCE_MESSAGING_INTEGRATION_IDS as readonly string[]).includes(value)
+  );
+}
 
 /**
  * Canais/plataformas onde um produto do ERP pode ser publicado/sincronizado.
@@ -148,9 +171,22 @@ export interface IntegrationPlatformDefinition {
   nextStepHint: string;
 }
 
+export interface ClientWebsiteSiteEntry {
+  id: string;
+  label: string;
+  siteUrl: string;
+  syncEndpointUrl: string;
+  enabled: boolean;
+  credentialConfigured?: boolean;
+  credentialPreview?: string;
+  /** Usado apenas ao enviar nova chave/token do cliente para o backend (nunca persistido em claro nem retornado na leitura). */
+  credential?: string;
+}
+
 export interface ClientWebsiteSyncConfig {
   syncEndpointUrl: string;
   includeInactive: boolean;
+  sites?: ClientWebsiteSiteEntry[];
   /** @deprecated Seleção de itens agora é gerenciada por produto em ERP > Produtos. */
   syncScope?: "all_active" | "selected";
   /** @deprecated Seleção de itens agora é gerenciada por produto em ERP > Produtos. */
@@ -231,18 +267,63 @@ export const INTEGRATION_CATEGORIES: ReadonlyArray<{
 export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinition> = [
   {
     id: "client_website",
-    name: "Site do Cliente",
+    name: "Site",
     category: "web_messaging",
-    categoryLabel: "Web & Automação",
+    categoryLabel: "Web & Atendimento",
     description:
-      "Conecte seu site para verificar disponibilidade e enviar produtos marcados no ERP via HTTP/JSON.",
+      "Conecte um ou mais sites para verificar disponibilidade e enviar produtos marcados no ERP via HTTP/JSON.",
     identifierLabel: "URL do Site",
     identifierPlaceholder: "https://suaempresa.com.br",
     credentialLabel: "Token / Chave (opcional)",
     credentialPlaceholder: "Token Bearer / HMAC",
     accentClass:
       "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800/70",
-    nextStepHint: "Conector piloto ativo com envio HTTP/JSON idempotente.",
+    nextStepHint: "Suporta múltiplos sites com envio HTTP/JSON idempotente.",
+  },
+  {
+    id: "facebook",
+    name: "Facebook",
+    category: "web_messaging",
+    categoryLabel: "Web & Atendimento",
+    description:
+      "Receba e sincronize mensagens do Facebook Messenger diretamente no Atendimento.",
+    identifierLabel: "ID da Página / Conta",
+    identifierPlaceholder: "Ex.: 104928374655210",
+    credentialLabel: "Token da Página / Verify Token",
+    credentialPlaceholder: "Token de acesso ou verificação do webhook",
+    accentClass:
+      "text-[#1877F2] dark:text-[#60A5FA] bg-[#1877F2]/10 dark:bg-[#1877F2]/15 border-[#1877F2]/30 dark:border-[#1877F2]/40",
+    nextStepHint: "Mensagens do Messenger sincronizadas no Atendimento por tenant.",
+  },
+  {
+    id: "instagram",
+    name: "Instagram",
+    category: "web_messaging",
+    categoryLabel: "Web & Atendimento",
+    description:
+      "Centralize mensagens do Instagram Direct diretamente na caixa de Atendimento.",
+    identifierLabel: "Conta Comercial (@usuario ou ID)",
+    identifierPlaceholder: "Ex.: @suaempresaoficial",
+    credentialLabel: "Token da Conta / Verify Token",
+    credentialPlaceholder: "Token de acesso ou verificação do webhook",
+    accentClass:
+      "text-pink-600 dark:text-pink-400 bg-pink-50 dark:bg-pink-950/50 border-pink-200 dark:border-pink-800/70",
+    nextStepHint: "Mensagens do Direct sincronizadas no Atendimento por tenant.",
+  },
+  {
+    id: "olx",
+    name: "OLX",
+    category: "web_messaging",
+    categoryLabel: "Web & Atendimento",
+    description:
+      "Receba perguntas e chats dos seus anúncios OLX diretamente no Atendimento.",
+    identifierLabel: "ID da Conta / Loja OLX",
+    identifierPlaceholder: "Ex.: loja-olx-principal",
+    credentialLabel: "Token / Chave do Webhook",
+    credentialPlaceholder: "Chave de autenticação OLX",
+    accentClass:
+      "text-[#6E0AD6] dark:text-[#C084FC] bg-[#6E0AD6]/10 dark:bg-[#6E0AD6]/20 border-[#6E0AD6]/25 dark:border-[#6E0AD6]/40",
+    nextStepHint: "Chats de anúncios OLX sincronizados no Atendimento por tenant.",
   },
   {
     id: "mercado_livre",
@@ -256,7 +337,7 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     credentialLabel: "Token de aplicação",
     credentialPlaceholder: "Token OAuth ou chave da conta",
     accentClass:
-      "text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-950/50 border-yellow-200 dark:border-yellow-800/70",
+      "text-amber-700 dark:text-yellow-300 bg-yellow-100/90 dark:bg-yellow-950/50 border-yellow-300 dark:border-yellow-700/70",
     nextStepHint: "Canais de produto selecionados em ERP > Produtos.",
   },
   {
@@ -271,7 +352,7 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     credentialLabel: "Chave de integração",
     credentialPlaceholder: "Token de acesso do vendedor",
     accentClass:
-      "text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800/70",
+      "text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-300/80 dark:border-amber-700/70",
     nextStepHint: "Canais de produto selecionados em ERP > Produtos.",
   },
   {
@@ -286,7 +367,7 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     credentialLabel: "Partner Key / Token",
     credentialPlaceholder: "Chave de acesso da loja Shopee",
     accentClass:
-      "text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 border-orange-200 dark:border-orange-800/70",
+      "text-[#EE4D2D] dark:text-[#FF785A] bg-[#EE4D2D]/10 dark:bg-[#EE4D2D]/15 border-[#EE4D2D]/25 dark:border-[#EE4D2D]/40",
     nextStepHint: "Canais de produto selecionados em ERP > Produtos.",
   },
   {
@@ -331,7 +412,7 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     credentialLabel: "Access Token",
     credentialPlaceholder: "APP_USR-...",
     accentClass:
-      "text-cyan-600 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/50 border-cyan-200 dark:border-cyan-800/70",
+      "text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/50 border-sky-200 dark:border-sky-800/70",
     nextStepHint: "Pagamentos Pix, cartão e baixa automática.",
   },
   {
@@ -346,7 +427,7 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     credentialLabel: "Chave / Token",
     credentialPlaceholder: "Chave gerada no portal iFood",
     accentClass:
-      "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70",
+      "text-[#EA1D2C] dark:text-rose-400 bg-[#EA1D2C]/10 dark:bg-rose-950/50 border-[#EA1D2C]/25 dark:border-rose-800/70",
     nextStepHint: "Pedidos de delivery e status em tempo real.",
   },
   {
@@ -361,14 +442,14 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     credentialLabel: "Token da loja",
     credentialPlaceholder: "Token de autenticação da loja",
     accentClass:
-      "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70",
+      "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800/70",
     nextStepHint: "Recebimento de pedidos 99Food via webhook.",
   },
   {
     id: "google_sheets",
     name: "Google Sheets",
     category: "web_messaging",
-    categoryLabel: "Web & Automação",
+    categoryLabel: "Web & Atendimento",
     description:
       "Exporte vendas, leads e estoque automaticamente para planilhas Google.",
     identifierLabel: "ID ou URL da Planilha",
@@ -376,14 +457,14 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     credentialLabel: "Token / Chave da API",
     credentialPlaceholder: "Token OAuth ou Service Key",
     accentClass:
-      "text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-950/50 border-green-200 dark:border-green-800/70",
+      "text-[#0F9D58] dark:text-emerald-400 bg-[#0F9D58]/10 dark:bg-emerald-950/50 border-[#0F9D58]/25 dark:border-emerald-800/70",
     nextStepHint: "Sincronização de relatórios e planilhas do ERP.",
   },
   {
     id: "webhook_http",
     name: "Webhook / HTTP",
     category: "web_messaging",
-    categoryLabel: "Web & Automação",
+    categoryLabel: "Web & Atendimento",
     description:
       "Dispare eventos de pedidos, clientes e estoque para qualquer API externa.",
     identifierLabel: "URL do Webhook",
@@ -393,21 +474,6 @@ export const ADMIN_INTEGRATION_CATALOG: ReadonlyArray<IntegrationPlatformDefinit
     accentClass:
       "text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-950/50 border-violet-200 dark:border-violet-800/70",
     nextStepHint: "Integração flexível com Make, n8n ou APIs próprias.",
-  },
-  {
-    id: "meta_social",
-    name: "Facebook / Instagram",
-    category: "web_messaging",
-    categoryLabel: "Web & Automação",
-    description:
-      "Centralize mensagens do Instagram Direct, Messenger e interações comerciais.",
-    identifierLabel: "Conta / Página (@usuario)",
-    identifierPlaceholder: "@suaempresaoficial",
-    credentialLabel: "Token Comercial",
-    credentialPlaceholder: "Token de acesso da conta Meta",
-    accentClass:
-      "text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 border-indigo-200 dark:border-indigo-800/70",
-    nextStepHint: "Mensagens e catálogo comercial Meta.",
   },
 ];
 
@@ -458,19 +524,94 @@ export function resolveClientWebsiteEndpointUrl(
   return endpoint;
 }
 
+export function normalizeClientWebsiteSites(
+  rawSites: unknown,
+  fallbackSiteUrl?: string | null,
+  fallbackEndpointUrl?: string | null
+): ClientWebsiteSiteEntry[] {
+  const normalized: ClientWebsiteSiteEntry[] = [];
+  const seenIds = new Set<string>();
+
+  if (Array.isArray(rawSites)) {
+    for (let idx = 0; idx < rawSites.length && normalized.length < 20; idx += 1) {
+      const entry = rawSites[idx];
+      if (!entry || typeof entry !== "object") continue;
+      const obj = entry as Partial<ClientWebsiteSiteEntry>;
+      const rawId = typeof obj.id === "string" ? obj.id.trim().slice(0, 64) : "";
+      const id = rawId && !seenIds.has(rawId) ? rawId : `site-${idx + 1}`;
+      seenIds.add(id);
+
+      const siteUrl = typeof obj.siteUrl === "string" ? obj.siteUrl.trim().slice(0, 255) : "";
+      const syncEndpointUrl = resolveClientWebsiteEndpointUrl(
+        siteUrl,
+        typeof obj.syncEndpointUrl === "string" ? obj.syncEndpointUrl : ""
+      ).slice(0, 500);
+      const label =
+        typeof obj.label === "string" && obj.label.trim()
+          ? obj.label.trim().slice(0, 80)
+          : idx === 0
+            ? "Site Principal"
+            : `Site ${idx + 1}`;
+      const enabled = obj.enabled !== false;
+
+      normalized.push({
+        id,
+        label,
+        siteUrl,
+        syncEndpointUrl,
+        enabled,
+        ...(obj.credentialConfigured ? { credentialConfigured: true } : {}),
+        ...(typeof obj.credentialPreview === "string" && obj.credentialPreview
+          ? { credentialPreview: obj.credentialPreview.slice(0, 32) }
+          : {}),
+        ...(typeof obj.credential === "string" && obj.credential.trim()
+          ? { credential: obj.credential.trim().slice(0, 2048) }
+          : {}),
+      });
+    }
+  }
+
+  if (normalized.length === 0) {
+    const cleanUrl = String(fallbackSiteUrl ?? "").trim().slice(0, 255);
+    const cleanEndpoint = resolveClientWebsiteEndpointUrl(
+      cleanUrl,
+      fallbackEndpointUrl
+    ).slice(0, 500);
+    if (cleanUrl || cleanEndpoint) {
+      normalized.push({
+        id: "site-1",
+        label: "Site Principal",
+        siteUrl: cleanUrl,
+        syncEndpointUrl: cleanEndpoint,
+        enabled: true,
+      });
+    }
+  }
+
+  return normalized;
+}
+
 export function normalizeClientWebsiteSyncConfig(
   raw?: Partial<ClientWebsiteSyncConfig> | null,
   siteUrl?: string | null
 ): ClientWebsiteSyncConfig {
-  const syncEndpointUrl = resolveClientWebsiteEndpointUrl(
+  const sites = normalizeClientWebsiteSites(
+    raw?.sites,
     siteUrl,
     typeof raw?.syncEndpointUrl === "string" ? raw.syncEndpointUrl : ""
+  );
+  const primaryActive = sites.find((s) => s.enabled) ?? sites[0];
+  const syncEndpointUrl = resolveClientWebsiteEndpointUrl(
+    primaryActive?.siteUrl || siteUrl,
+    primaryActive?.syncEndpointUrl ||
+      (typeof raw?.syncEndpointUrl === "string" ? raw.syncEndpointUrl : "")
   ).slice(0, 500);
   const includeInactive = Boolean(raw?.includeInactive);
 
   return {
     syncEndpointUrl,
     includeInactive,
+    sites,
   };
 }
 
@@ -493,41 +634,77 @@ export function deriveIntegrationStatus(params: {
     };
   }
 
+  if (params.provider === "client_website") {
+    const normalized = normalizeClientWebsiteSyncConfig(
+      params.websiteConfig,
+      trimmedIdentifier
+    );
+    const configuredSites = (normalized.sites ?? []).filter(
+      (s) => s.enabled && s.siteUrl.trim().length > 0
+    );
+    const fallbackValid =
+      configuredSites.length === 0 && hasIdentifier
+        ? [
+            {
+              id: "site-1",
+              label: "Site Principal",
+              siteUrl: trimmedIdentifier,
+              syncEndpointUrl: normalized.syncEndpointUrl,
+              enabled: true,
+            },
+          ]
+        : configuredSites;
+
+    if (fallbackValid.length === 0) {
+      return {
+        status: "attention",
+        statusMessage: "Informe ao menos 1 URL de site válida para conectar.",
+      };
+    }
+
+    for (const site of fallbackValid) {
+      if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(site.siteUrl.trim())) {
+        return {
+          status: "attention",
+          statusMessage: `Informe uma URL válida para "${site.label}" iniciada por http:// ou https://.`,
+        };
+      }
+      const endpoint = resolveClientWebsiteEndpointUrl(
+        site.siteUrl,
+        site.syncEndpointUrl
+      );
+      if (endpoint && !/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(endpoint)) {
+        return {
+          status: "attention",
+          statusMessage: `Endpoint inválido em "${site.label}". Use http:// ou https://.`,
+        };
+      }
+    }
+
+    const withEndpoint = fallbackValid.filter((s) =>
+      Boolean(resolveClientWebsiteEndpointUrl(s.siteUrl, s.syncEndpointUrl))
+    );
+    if (withEndpoint.length === 0) {
+      return {
+        status: "attention",
+        statusMessage:
+          "Site configurado, mas sem endpoint/webhook de sincronização para envio do catálogo.",
+      };
+    }
+
+    return {
+      status: "active",
+      statusMessage:
+        fallbackValid.length > 1
+          ? `${fallbackValid.length} sites configurados e prontos para sincronização.`
+          : "Site e endpoint de sincronização configurados · pronto para envio de itens.",
+    };
+  }
+
   if (!hasIdentifier) {
     return {
       status: "attention",
       statusMessage: "Informe o identificador da conta para concluir a validação.",
-    };
-  }
-
-  if (params.provider === "client_website") {
-    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmedIdentifier)) {
-      return {
-        status: "attention",
-        statusMessage: "Informe uma URL válida iniciada por http:// ou https://.",
-      };
-    }
-    const endpoint = resolveClientWebsiteEndpointUrl(
-      trimmedIdentifier,
-      params.websiteConfig?.syncEndpointUrl
-    );
-    if (!endpoint) {
-      return {
-        status: "attention",
-        statusMessage:
-          "URL do site configurada, mas sem endpoint/webhook de sincronização para envio de catálogo/portfólio.",
-      };
-    }
-    if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(endpoint)) {
-      return {
-        status: "attention",
-        statusMessage:
-          "Informe um endpoint/webhook de sincronização válido iniciado por http:// ou https://.",
-      };
-    }
-    return {
-      status: "active",
-      statusMessage: "Site e endpoint de sincronização configurados · pronto para envio de itens.",
     };
   }
 
@@ -548,6 +725,13 @@ export function deriveIntegrationStatus(params: {
     return {
       status: "attention",
       statusMessage: "Credencial pendente para ativar a conexão completa.",
+    };
+  }
+
+  if (isAttendanceMessagingIntegrationId(params.provider)) {
+    return {
+      status: "active",
+      statusMessage: "Canal pronto para receber mensagens no Atendimento.",
     };
   }
 

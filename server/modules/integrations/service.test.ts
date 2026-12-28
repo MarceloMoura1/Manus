@@ -765,5 +765,116 @@ describe("Integrations backend service — isolamento por client_id, teste, fila
     expect(syncRes.job.resultStatus).toBe("warning");
     expect(syncRes.job.resultSummary).toContain("ERP > Produtos");
   });
+
+  it("suporta múltiplos sites no canal Site (client_website), cifrando tokens por site e sincronizando todos os sites ativos do client_id", async () => {
+    const { pool, products, productChannels } = createInMemoryIntegrationsPool();
+
+    products.push({
+      id: 301,
+      client_id: "tenant-multi",
+      public_id: "prod-m1",
+      sku: "SKU-M1",
+      name: "Projeto Palco Multi-Site",
+      description: "Publicado nos sites do tenant",
+      category_name: "Projetos",
+      sale_price_cents: 250000,
+      active: 1,
+      primary_media_id: null,
+      updated_at: "2026-12-28T19:00:00.000Z",
+    });
+    productChannels.push({
+      client_id: "tenant-multi",
+      product_id: 301,
+      channel: "client_website",
+    });
+
+    const saved = await saveTenantIntegration(
+      {
+        clientId: "tenant-multi",
+        provider: "client_website",
+        enabled: true,
+        identifier: "https://principal.empresa.com.br",
+        websiteConfig: {
+          syncEndpointUrl: "https://principal.empresa.com.br/api/catalog",
+          includeInactive: false,
+          sites: [
+            {
+              id: "site-1",
+              label: "Site Principal",
+              siteUrl: "https://principal.empresa.com.br",
+              syncEndpointUrl: "https://principal.empresa.com.br/api/catalog",
+              enabled: true,
+              credential: "secret-site-1-aaaa",
+            },
+            {
+              id: "site-2",
+              label: "Loja B2B",
+              siteUrl: "https://b2b.empresa.com.br",
+              syncEndpointUrl: "https://b2b.empresa.com.br/api/catalog",
+              enabled: true,
+              credential: "secret-site-2-bbbb",
+            },
+            {
+              id: "site-3",
+              label: "Site Pausado",
+              siteUrl: "https://pausado.empresa.com.br",
+              syncEndpointUrl: "https://pausado.empresa.com.br/api/catalog",
+              enabled: false,
+            },
+          ],
+        },
+        actor: "admin@multi.com",
+      },
+      pool
+    );
+
+    expect(saved.record.status).toBe("active");
+    expect(saved.record.websiteConfig?.sites).toHaveLength(3);
+    expect(saved.record.websiteConfig?.sites?.[0].credentialConfigured).toBe(true);
+    expect(saved.record.websiteConfig?.sites?.[0].credentialPreview).toBe("••••aaaa");
+    expect(saved.record.websiteConfig?.sites?.[1].credentialPreview).toBe("••••bbbb");
+    expect(JSON.stringify(saved.record)).not.toContain("secret-site-1");
+    expect(JSON.stringify(saved.record)).not.toContain("secret-site-2");
+
+    const dispatched: Array<{ url: string; auth: string | null; itemsCount: number }> = [];
+    const fakeFetch = async (url: any, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      const parsed = JSON.parse(String(init?.body ?? "{}"));
+      dispatched.push({
+        url: String(url),
+        auth: headers["Authorization"] ?? null,
+        itemsCount: Array.isArray(parsed.items) ? parsed.items.length : 0,
+      });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const syncRes = await enqueueIntegrationSync(
+      {
+        clientId: "tenant-multi",
+        provider: "client_website",
+        action: "manual_sync",
+        executeImmediately: true,
+        actor: "admin@multi.com",
+        fetchImpl: fakeFetch as any,
+      },
+      pool
+    );
+
+    expect(syncRes.job.status).toBe("completed");
+    expect(syncRes.job.resultStatus).toBe("success");
+    expect(syncRes.job.resultSummary).toContain("2 sites sincronizados");
+    expect(dispatched).toHaveLength(2);
+    expect(dispatched.map((d) => d.url)).toEqual([
+      "https://principal.empresa.com.br/api/catalog",
+      "https://b2b.empresa.com.br/api/catalog",
+    ]);
+    expect(dispatched[0].auth).toBe("Bearer secret-site-1-aaaa");
+    expect(dispatched[1].auth).toBe("Bearer secret-site-2-bbbb");
+    expect(dispatched[0].itemsCount).toBe(1);
+    expect(dispatched[1].itemsCount).toBe(1);
+  });
 });
 
