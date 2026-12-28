@@ -32,6 +32,10 @@ import {
   readLocalAttendanceShortcuts,
   writeLocalAttendanceShortcuts,
 } from "@/lib/attendance-shortcuts";
+import {
+  insertComposerLineBreak,
+  resolveComposerKeyAction,
+} from "@/lib/composer-keyboard";
 import { DEFAULT_CONVERSATION_BACKGROUND } from "@shared/user-personalization";
 
 function createMemoryStorage(): Storage {
@@ -240,8 +244,20 @@ describe("6 melhorias do Atendimento e Configurações", () => {
     expect(noteBubbleChunk).not.toMatch(/amber-|orange-/);
 
     const composerStart = homeSource.indexOf('data-testid="conversation-composer"');
-    const composerChunk = homeSource.slice(composerStart, composerStart + 9000);
+    const composerEnd = homeSource.indexOf("</button>", homeSource.indexOf("save-internal-note-button"));
+    const composerChunk = homeSource.slice(composerStart, composerEnd > composerStart ? composerEnd + 9 : composerStart + 9000);
     expect(composerChunk).not.toMatch(/amber-|orange-/);
+
+    // Garante exatamente 1 ícone de nota interna (<Lock) em todo o compositor (sem ícones redundantes)
+    const lockIconsInComposer = composerChunk.match(/<Lock\b/g) ?? [];
+    expect(lockIconsInComposer).toHaveLength(1);
+
+    // Garante que o botão de nota interna tem apenas o ícone de cadeado acompanhando o rótulo "Nota"
+    const noteToggleStart = composerChunk.indexOf('data-testid="composer-mode-internal-note"');
+    const noteToggleEnd = composerChunk.indexOf("</button>", noteToggleStart);
+    const noteToggleChunk = composerChunk.slice(noteToggleStart, noteToggleEnd);
+    expect(noteToggleChunk.match(/<Lock\b/g) ?? []).toHaveLength(1);
+    expect(noteToggleChunk).not.toContain("<X ");
 
     const historyNoteStart = detailsSource.indexOf('data-testid="history-internal-note"');
     expect(historyNoteStart).toBeGreaterThan(-1);
@@ -250,6 +266,80 @@ describe("6 melhorias do Atendimento e Configurações", () => {
     expect(historyNoteChunk).toContain("Não enviada ao WhatsApp");
     expect(historyNoteChunk).toContain("border-slate-200");
     expect(historyNoteChunk).not.toMatch(/amber-|orange-/);
+  });
+
+  it("4b) Shift + Enter insere quebra de linha na posição do cursor sem enviar, enquanto Enter envia ou aplica atalho", () => {
+    // Quebra de linha no meio do texto
+    expect(insertComposerLineBreak("Olá mundo", 3, 3)).toEqual({
+      nextText: "Olá\n mundo",
+      nextCursorPosition: 4,
+    });
+    // Substituindo seleção
+    expect(insertComposerLineBreak("Linha 1 XXX Linha 2", 8, 11)).toEqual({
+      nextText: "Linha 1 \n Linha 2",
+      nextCursorPosition: 9,
+    });
+    // No fim do texto quando seleção não informada
+    expect(insertComposerLineBreak("Primeira linha", null, null)).toEqual({
+      nextText: "Primeira linha\n",
+      nextCursorPosition: 15,
+    });
+
+    // Shift + Enter sempre insere quebra de linha, mesmo com popover de atalhos aberto
+    expect(
+      resolveComposerKeyAction({
+        key: "Enter",
+        shiftKey: true,
+        shortcutsPopoverOpen: true,
+        hasMatchingShortcuts: true,
+        isEditing: false,
+      })
+    ).toBe("insert_newline");
+
+    // Enter sem Shift aplica atalho quando popover está aberto
+    expect(
+      resolveComposerKeyAction({
+        key: "Enter",
+        shiftKey: false,
+        shortcutsPopoverOpen: true,
+        hasMatchingShortcuts: true,
+        isEditing: false,
+      })
+    ).toBe("shortcut_apply");
+
+    // Enter sem Shift envia normalmente quando popover está fechado
+    expect(
+      resolveComposerKeyAction({
+        key: "Enter",
+        shiftKey: false,
+        shortcutsPopoverOpen: false,
+        hasMatchingShortcuts: false,
+        isEditing: false,
+      })
+    ).toBe("submit");
+
+    // Composição IME não dispara ação prematura
+    expect(
+      resolveComposerKeyAction({
+        key: "Enter",
+        shiftKey: false,
+        isComposing: true,
+        shortcutsPopoverOpen: false,
+        hasMatchingShortcuts: false,
+        isEditing: false,
+      })
+    ).toBe("noop");
+
+    // Confirma que Home.tsx usa <textarea> multilinha com resolveComposerKeyAction e insertComposerLineBreak
+    const homeSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
+      "utf8"
+    );
+    expect(homeSource).toContain("<textarea");
+    expect(homeSource).toContain('data-testid="conversation-message-input"');
+    expect(homeSource).toContain("resolveComposerKeyAction");
+    expect(homeSource).toContain("insertComposerLineBreak");
+    expect(homeSource).toContain("action === 'insert_newline'");
   });
 
   it("5) exibe data e hora (DD/MM/YYYY HH:mm) nos marcadores de início e encerramento do atendimento", () => {

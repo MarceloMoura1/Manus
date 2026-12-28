@@ -76,6 +76,10 @@ import {
   writeLocalAttendanceShortcuts,
   type AttendanceShortcut,
 } from "@/lib/attendance-shortcuts";
+import {
+  insertComposerLineBreak,
+  resolveComposerKeyAction,
+} from "@/lib/composer-keyboard";
 import { useRealtimeNotificationsMonitor } from "@/hooks/useRealtimeNotificationsMonitor";
 import {
   NOTIFICATION_CAMPAIGN_INTENT_KEY,
@@ -2311,7 +2315,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
   );
   const [shortcutHighlightIndex, setShortcutHighlightIndex] = React.useState(0);
   const [dismissedShortcutToken, setDismissedShortcutToken] = React.useState<string | null>(null);
-  const messageInputRef = React.useRef<HTMLInputElement>(null);
+  const messageInputRef = React.useRef<HTMLTextAreaElement>(null);
 
   const attendanceSettingsQuery = trpc.megadeskSettings?.getAttendanceSettings?.useQuery?.(
     undefined,
@@ -2376,6 +2380,15 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
 
   React.useEffect(() => { replyTargetRef.current = replyTarget; }, [replyTarget]);
   React.useEffect(() => { setReplyTarget(null); setEditTarget(null); setAttachment(null); setComposerMode('message'); }, [selectedConversation]);
+  React.useEffect(() => {
+    const el = messageInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxHeight = 144;
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 44), maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [messageInput, selectedConversation, composerMode]);
 
   // Query para notas internas (exclusivo para equipe interna; nunca enviado ao WhatsApp)
   const internalNotesQuery = trpc.conversations.listInternalNotes?.useQuery?.(
@@ -3894,12 +3907,9 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                   data-testid="internal-note-mode-hint"
                   className="mb-2 flex items-center justify-between gap-2 px-1 text-[11px] text-slate-500 dark:text-slate-400 group-data-[theme=dark]:text-slate-400"
                 >
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <Lock className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500 group-data-[theme=dark]:text-slate-500" aria-hidden="true" />
-                    <span className="truncate">
-                      <strong className="font-medium text-slate-700 dark:text-slate-200 group-data-[theme=dark]:text-slate-200">Nota interna · Apenas equipe</strong>
-                      <span className="text-slate-400 dark:text-slate-500 group-data-[theme=dark]:text-slate-500"> · não enviada ao WhatsApp</span>
-                    </span>
+                  <span className="min-w-0 truncate">
+                    <strong className="font-medium text-slate-700 dark:text-slate-200 group-data-[theme=dark]:text-slate-200">Nota interna · Apenas equipe</strong>
+                    <span className="text-slate-400 dark:text-slate-500 group-data-[theme=dark]:text-slate-500"> · não enviada ao WhatsApp</span>
                   </span>
                   <button
                     type="button"
@@ -3956,7 +3966,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                   <button type="button" onClick={() => setAttachment(null)} className="rounded-full p-1 text-slate-500 hover:bg-white dark:text-slate-400 dark:hover:bg-slate-700 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:bg-slate-800"><X className="h-4 w-4" /></button>
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-2.5">
+              <div className="flex flex-wrap items-end gap-2 sm:flex-nowrap sm:gap-2.5">
                 {composerMode !== 'internal_note' && (
                   <>
                     <input ref={attachmentInputRef} type="file" className="hidden" accept={outboundAttachmentAccept} onChange={(e) => { const file = e.target.files?.[0]; if (file) prepareAttachment(file); e.currentTarget.value = ''; }} />
@@ -4009,9 +4019,8 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                         : 'border-slate-200/90 bg-transparent text-slate-500 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700/80 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200 group-data-[theme=dark]:border-slate-700/80 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:border-slate-600 group-data-[theme=dark]:hover:bg-slate-800 group-data-[theme=dark]:hover:text-slate-200'
                     )}
                   >
-                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span className="hidden sm:inline">Nota</span>
-                    {composerMode === 'internal_note' && <X className="h-3 w-3 opacity-60" />}
                   </button>
                 )}
                 <div className="relative min-w-0 flex-[1_1_10rem]">
@@ -4064,9 +4073,10 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                       )}
                     </div>
                   )}
-                  <input
+                  <textarea
                     ref={messageInputRef}
-                    type="text"
+                    rows={1}
+                    data-testid="conversation-message-input"
                     placeholder={
                       composerMode === 'internal_note'
                         ? 'Nota interna para a equipe (não vai para o WhatsApp)...'
@@ -4074,42 +4084,69 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                           ? 'WhatsApp desconectado...'
                           : editTarget
                             ? 'Edite sua mensagem e pressione Enter para salvar...'
-                            : 'Digite sua mensagem ou / para atalhos...'
+                            : 'Digite sua mensagem (Shift+Enter quebra linha) ou / para atalhos...'
                     }
                     value={messageInput}
                     disabled={(composerMode !== 'internal_note' && waConnected === false) || isAudioBusy || isRecordingAudio || isSavingEdit || isSavingInternalNote}
                     onChange={(e) => setMessageInput(e.target.value)}
                     onPaste={(e) => { if (editTarget || composerMode === 'internal_note') return; const file = Array.from(e.clipboardData.files).find(item => item.type.startsWith('image/')); if (file) { e.preventDefault(); prepareAttachment(file); } }}
                     onKeyDown={async (e) => {
-                      if (shortcutsPopoverOpen && matchingShortcuts.length > 0) {
-                        if (e.key === 'ArrowDown') {
-                          e.preventDefault();
-                          setShortcutHighlightIndex((prev) => (prev + 1) % matchingShortcuts.length);
-                          return;
-                        }
-                        if (e.key === 'ArrowUp') {
-                          e.preventDefault();
-                          setShortcutHighlightIndex((prev) => (prev - 1 + matchingShortcuts.length) % matchingShortcuts.length);
-                          return;
-                        }
-                        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-                          e.preventDefault();
-                          const chosen = matchingShortcuts[shortcutHighlightIndex] ?? matchingShortcuts[0];
-                          if (chosen) insertSelectedShortcut(chosen);
-                          return;
-                        }
-                        if (e.key === 'Escape') {
-                          e.preventDefault();
-                          setDismissedShortcutToken(activeSlashToken);
-                          return;
-                        }
+                      const action = resolveComposerKeyAction({
+                        key: e.key,
+                        shiftKey: e.shiftKey,
+                        isComposing: e.nativeEvent.isComposing,
+                        shortcutsPopoverOpen,
+                        hasMatchingShortcuts: matchingShortcuts.length > 0,
+                        isEditing: Boolean(editTarget),
+                      });
+
+                      if (action === 'insert_newline') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const target = e.currentTarget;
+                        const { nextText, nextCursorPosition } = insertComposerLineBreak(
+                          messageInput,
+                          target.selectionStart,
+                          target.selectionEnd
+                        );
+                        setMessageInput(nextText);
+                        window.requestAnimationFrame(() => {
+                          const el = messageInputRef.current;
+                          if (el) {
+                            el.setSelectionRange(nextCursorPosition, nextCursorPosition);
+                            el.scrollTop = el.scrollHeight;
+                          }
+                        });
+                        return;
                       }
-                      if (e.key === 'Escape' && editTarget) {
+
+                      if (action === 'shortcut_next') {
+                        e.preventDefault();
+                        setShortcutHighlightIndex((prev) => (prev + 1) % matchingShortcuts.length);
+                        return;
+                      }
+                      if (action === 'shortcut_prev') {
+                        e.preventDefault();
+                        setShortcutHighlightIndex((prev) => (prev - 1 + matchingShortcuts.length) % matchingShortcuts.length);
+                        return;
+                      }
+                      if (action === 'shortcut_apply') {
+                        e.preventDefault();
+                        const chosen = matchingShortcuts[shortcutHighlightIndex] ?? matchingShortcuts[0];
+                        if (chosen) insertSelectedShortcut(chosen);
+                        return;
+                      }
+                      if (action === 'shortcut_dismiss') {
+                        e.preventDefault();
+                        setDismissedShortcutToken(activeSlashToken);
+                        return;
+                      }
+                      if (action === 'cancel_edit') {
                         e.preventDefault();
                         cancelEditTarget();
                         return;
                       }
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (action === 'submit') {
                         e.preventDefault();
                         if (editTarget) {
                           await submitEditedMessage();
@@ -4121,7 +4158,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                       }
                     }}
                     className={cn(
-                      'w-full rounded-2xl border bg-slate-50 px-4 py-3 pr-12 text-sm transition-all placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:placeholder:text-slate-500 group-data-[theme=dark]:focus:bg-slate-800',
+                      'block min-h-[44px] max-h-36 w-full resize-none rounded-2xl border bg-slate-50 px-4 py-[11px] text-sm leading-5 transition-colors placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:placeholder:text-slate-500 group-data-[theme=dark]:focus:bg-slate-800',
                       composerMode === 'internal_note'
                         ? 'border-slate-300 bg-slate-100/75 text-slate-800 focus:border-slate-400 focus:bg-white focus:ring-slate-400/60 dark:border-slate-600 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:bg-slate-800 dark:focus:ring-slate-500/60 group-data-[theme=dark]:border-slate-600 group-data-[theme=dark]:bg-slate-800/90 group-data-[theme=dark]:focus:bg-slate-800 group-data-[theme=dark]:focus:ring-slate-500/60'
                         : waConnected === false
@@ -4161,7 +4198,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                           : 'bg-gradient-to-br from-blue-500 to-violet-600 text-white hover:shadow-lg hover:scale-105'
                   )}
                 >
-                  {isSavingEdit || isSavingInternalNote ? <Loader2 className="w-4 h-4 animate-spin" /> : editTarget ? <Check className="w-4 h-4" /> : composerMode === 'internal_note' ? <Lock className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+                  {isSavingEdit || isSavingInternalNote ? <Loader2 className="w-4 h-4 animate-spin" /> : editTarget || composerMode === 'internal_note' ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
                 </button>
               </div>
               <div className="flex items-center justify-between mt-2 ml-1">
