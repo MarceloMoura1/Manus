@@ -63,6 +63,15 @@ import {
   queueAttendanceLaunchIntent,
 } from "@/lib/attendance-launch-intent";
 import { useUserPersonalization } from "@/hooks/useUserPersonalization";
+import { useRealtimeNotificationsMonitor } from "@/hooks/useRealtimeNotificationsMonitor";
+import {
+  NOTIFICATION_CONVERSATION_INTENT_KEY,
+  markNotificationItemReadInState,
+  readNotificationCenterState,
+  setOpenConversationId,
+  writeNotificationCenterState,
+} from "@/lib/notification-center";
+import { resolveNotificationBadgeStyle } from "@shared/user-personalization";
 import {
   getConversationDraft,
   setConversationDraft,
@@ -2485,6 +2494,15 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
       },
     );
 
+    // Sincronizar leitura também na Central de Notificações e no badge lateral
+    const currentNotifState = readNotificationCenterState();
+    writeNotificationCenterState(
+      markNotificationItemReadInState(currentNotifState, {
+        id: `conv:${conversationId}`,
+        eventEpochMs: now,
+      }, now)
+    );
+
     // Cooldown anti-loop: nunca dispara mais de 1 RPC markAsRead a cada 3s para a mesma conversa
     const lastRpc = lastMarkAsReadRpcAtRef.current[conversationId] ?? 0;
     if (hadUnread && now - lastRpc >= 3000) {
@@ -2495,6 +2513,41 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
 
   const markConversationReadRef = React.useRef(markConversationRead);
   markConversationReadRef.current = markConversationRead;
+
+  React.useEffect(() => {
+    setOpenConversationId(selectedConversation);
+    return () => {
+      setOpenConversationId(null);
+    };
+  }, [selectedConversation]);
+
+  // Abrir automaticamente a conversa clicada na Central de Notificações
+  React.useEffect(() => {
+    if (!conversationsData || conversationsData.length === 0) return;
+    let targetConversationId: string | null = null;
+    try {
+      targetConversationId = sessionStorage.getItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
+    } catch {
+      targetConversationId = null;
+    }
+    if (!targetConversationId) return;
+    const found = conversationsData.find((c: any) => c.id === targetConversationId);
+    if (found) {
+      try {
+        sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
+      } catch {}
+      setSelectedConversation(found.id);
+      if (found.status === 'closed') setInboxView('closed');
+      else if (found.status === 'bot') setInboxView('bot');
+      else setInboxView('open');
+    } else {
+      // Ainda assim seleciona pelo ID caso esteja fora da aba/filtro atual
+      try {
+        sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
+      } catch {}
+      setSelectedConversation(targetConversationId);
+    }
+  }, [conversationsData]);
 
   React.useEffect(() => {
     if (!selectedConversation) {
@@ -2512,6 +2565,41 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
 
   const lastSyncedConvFingerprintRef = React.useRef<string | null>(null);
   const lastPreviewBehindRefetchKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    setOpenConversationId(selectedConversation);
+    return () => {
+      setOpenConversationId(null);
+    };
+  }, [selectedConversation]);
+
+  // Abrir automaticamente a conversa clicada na Central de Notificações
+  React.useEffect(() => {
+    if (!conversationsData || conversationsData.length === 0) return;
+    let targetConversationId: string | null = null;
+    try {
+      targetConversationId = sessionStorage.getItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
+    } catch {
+      targetConversationId = null;
+    }
+    if (!targetConversationId) return;
+    const found = conversationsData.find((c: any) => c.id === targetConversationId);
+    if (found) {
+      try {
+        sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
+      } catch {}
+      setSelectedConversation(found.id);
+      if (found.status === 'closed') setInboxView('closed');
+      else if (found.status === 'bot') setInboxView('bot');
+      else setInboxView('open');
+    } else {
+      // Ainda assim seleciona pelo ID caso esteja fora da aba/filtro atual
+      try {
+        sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
+      } catch {}
+      setSelectedConversation(targetConversationId);
+    }
+  }, [conversationsData]);
+
   React.useEffect(() => {
     if (!selectedConversation) {
       lastSyncedConvFingerprintRef.current = null;
@@ -7510,7 +7598,7 @@ export function AuthenticatedShell({
     setSidebarOpen(false);
     if (restoreFocus) window.setTimeout(() => sidebarTriggerRef.current?.focus(), 0);
   }, []);
-  const navigateToRoute = React.useCallback((route: RouteId, options?: { replace?: boolean; crmClientId?: string; salePublicId?: string }) => {
+  const navigateToRoute = React.useCallback((route: RouteId, options?: { replace?: boolean; crmClientId?: string; salePublicId?: string; settingsTab?: string }) => {
     const isLegacyAttendanceRoute = route === "active-attendance";
     const isLegacyClientsRoute = route === "erp-clients";
     const targetRoute: RouteId = isLegacyAttendanceRoute ? "conversations" : isLegacyClientsRoute ? "crm-clients" : route;
@@ -7562,11 +7650,18 @@ export function AuthenticatedShell({
                                           ? "/tickets"
                                           : targetRoute === "tickets-restaurant"
                                             ? "/tickets-restaurante"
-                                            : "/";
+                                            : targetRoute === "settings" && options?.settingsTab
+                                              ? `/?tab=${encodeURIComponent(options.settingsTab)}`
+                                              : "/";
     window.history[options?.replace ? "replaceState" : "pushState"](null, "", path);
     setActiveCrmClientId(targetRoute === "crm-clients" ? options?.crmClientId ?? null : null);
     setActiveSalePublicId(targetRoute === "erp-sales" || targetRoute === "crm-proposals" ? options?.salePublicId ?? null : null);
     setActive(targetRoute);
+    if (targetRoute === "settings" && options?.settingsTab) {
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("megadesk-settings-tab", { detail: { tab: options.settingsTab } }));
+      }, 0);
+    }
     if (window.innerWidth < 1024) {
       setSidebarOpen(false);
       setMobileDrawerOpen(false);
@@ -7680,7 +7775,16 @@ export function AuthenticatedShell({
             token: Date.now(),
           });
         }
-        navigateToRoute(route, { crmClientId: typeof detail.crmClientId === "string" ? detail.crmClientId : undefined });
+        if (route === "conversations" && typeof detail.conversationId === "string" && detail.conversationId.trim()) {
+          try {
+            sessionStorage.setItem(NOTIFICATION_CONVERSATION_INTENT_KEY, detail.conversationId.trim());
+          } catch {}
+        }
+        navigateToRoute(route, {
+          crmClientId: typeof detail.crmClientId === "string" ? detail.crmClientId : undefined,
+          salePublicId: typeof detail.salePublicId === "string" ? detail.salePublicId : undefined,
+          settingsTab: typeof detail.settingsTab === "string" ? detail.settingsTab : undefined,
+        });
       }
     };
     window.addEventListener('megadesk-navigate', handleNavigate);
@@ -7689,6 +7793,17 @@ export function AuthenticatedShell({
 
   const enabledModules = getEffectiveSessionModules(session);
   const isMotoboyMode = isRestaurantMotoboySession(session);
+  const { preference: shellPersonalization } = useUserPersonalization();
+  const sidebarNotificationBadgeStyle = resolveNotificationBadgeStyle(
+    shellPersonalization.notificationBadgeColor
+  );
+  const {
+    unreadCount: notificationUnreadCount,
+    showSidebarBadge: showNotificationSidebarBadge,
+  } = useRealtimeNotificationsMonitor({
+    clientId: session?.clientId,
+    enabled: !isMotoboyMode && Boolean(session?.clientId),
+  });
 
   React.useEffect(() => {
     if (isMotoboyMode) {
@@ -7977,9 +8092,24 @@ export function AuthenticatedShell({
                     {item.label}
                   </span>
                 )}
-                {/* Indicador de notificacoes */}
-                {item.id === "notifications" && (
-                  <span className="absolute top-2 right-2 w-2 h-2 bg-red-500 rounded-full"></span>
+                {/* Indicador real de notificações não lidas */}
+                {item.id === "notifications" && showNotificationSidebarBadge && (
+                  sidebarOpen ? (
+                    <span
+                      data-testid="sidebar-notifications-badge"
+                      className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                      style={sidebarNotificationBadgeStyle}
+                    >
+                      {notificationUnreadCount > 99 ? "99+" : notificationUnreadCount}
+                    </span>
+                  ) : (
+                    <span
+                      data-testid="sidebar-notifications-dot"
+                      className="absolute top-2 right-2 size-2.5 rounded-full bg-red-500 ring-2 ring-slate-950"
+                      style={sidebarNotificationBadgeStyle ? { backgroundColor: sidebarNotificationBadgeStyle.backgroundColor } : undefined}
+                      title={`${notificationUnreadCount} notificação${notificationUnreadCount === 1 ? "" : "ões"} não lida${notificationUnreadCount === 1 ? "" : "s"}`}
+                    />
+                  )
                 )}
                 {/* Indicador de status do WhatsApp no item Conversas */}
                 {item.id === "conversations" && (
@@ -8008,7 +8138,7 @@ export function AuthenticatedShell({
             return (
               <button
                 key={item.id}
-                onClick={() => setActive(item.id)}
+                onClick={() => navigateToRoute(item.id)}
                 className={cn(
                   "flex items-center py-3 rounded-lg transition-all duration-300 relative px-3 mx-2",
                   isActive
@@ -8024,9 +8154,24 @@ export function AuthenticatedShell({
                     {item.label}
                   </span>
                 )}
-                {/* Indicador de notificacoes */}
-                {item.id === "notifications" && (
-                  <span className="absolute top-2 right-2 w-2 h-2 bg-red-500 rounded-full"></span>
+                {/* Indicador real de notificações não lidas */}
+                {item.id === "notifications" && showNotificationSidebarBadge && (
+                  sidebarOpen ? (
+                    <span
+                      data-testid="sidebar-notifications-badge"
+                      className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs"
+                      style={sidebarNotificationBadgeStyle}
+                    >
+                      {notificationUnreadCount > 99 ? "99+" : notificationUnreadCount}
+                    </span>
+                  ) : (
+                    <span
+                      data-testid="sidebar-notifications-dot"
+                      className="absolute top-2 right-2 size-2.5 rounded-full bg-red-500 ring-2 ring-slate-950"
+                      style={sidebarNotificationBadgeStyle ? { backgroundColor: sidebarNotificationBadgeStyle.backgroundColor } : undefined}
+                      title={`${notificationUnreadCount} notificação${notificationUnreadCount === 1 ? "" : "ões"} não lida${notificationUnreadCount === 1 ? "" : "s"}`}
+                    />
+                  )
                 )}
               </button>
             );
@@ -8227,6 +8372,14 @@ export function AuthenticatedShell({
               >
                 <Icon className="w-5 h-5 shrink-0" />
                 <span className="flex-1 truncate">{item.label}</span>
+                {item.id === "notifications" && showNotificationSidebarBadge && (
+                  <span
+                    className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"
+                    style={sidebarNotificationBadgeStyle}
+                  >
+                    {notificationUnreadCount > 99 ? "99+" : notificationUnreadCount}
+                  </span>
+                )}
                 {item.id === "conversations" && (
                   <span
                     className={cn(
@@ -8309,6 +8462,14 @@ export function AuthenticatedShell({
             >
               <div className="relative">
                 <Icon className={cn("w-5 h-5 transition-transform", isActive && "scale-110")} />
+                {item.id === "notifications" && showNotificationSidebarBadge && (
+                  <span
+                    className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"
+                    style={sidebarNotificationBadgeStyle}
+                  >
+                    {notificationUnreadCount > 99 ? "99+" : notificationUnreadCount}
+                  </span>
+                )}
                 {item.id === "conversations" && (
                   <span
                     className={cn(

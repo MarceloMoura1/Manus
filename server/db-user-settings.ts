@@ -2,17 +2,16 @@
  * Helpers para gerenciar configurações de usuário (notificações, atalhos)
  * Isolamento de tenant garantido em todas as operações
  */
-import { getLazyDb } from "./db";
+import { getDb } from "./db";
 import { megadeskUserSettings, megadeskUserShortcuts } from "../drizzle/schema";
 import { eq, and } from "drizzle-orm";
 import { v4 as uuidv4 } from "uuid";
-
-const db = getLazyDb();
 
 /**
  * Buscar ou criar configurações padrão do usuário
  */
 export async function getUserSettings(clientId: string, userId: string) {
+  const db = getDb();
   const existing = await db
     .select()
     .from(megadeskUserSettings)
@@ -41,8 +40,6 @@ export async function getUserSettings(clientId: string, userId: string) {
     whatsappNotificationsEnabled: 1,
     ticketsNotificationsEnabled: 1,
     iaNotificationsEnabled: 1,
-    erpNotificationsEnabled: 1,
-    trackingNotificationsEnabled: 1,
     showMessagePreview: 1,
     autoResponseEnabled: 0,
   });
@@ -70,25 +67,36 @@ export async function updateUserNotificationSettings(
     notificationsEnabled: number | undefined; // tinyint
     soundEnabled: number | undefined; // tinyint
     soundVolume: number;
-    muteUntil: Date | null;
+    muteUntil: string | null;
     desktopNotificationsEnabled: number | undefined; // tinyint
     whatsappNotificationsEnabled: number | undefined; // tinyint
     ticketsNotificationsEnabled: number | undefined; // tinyint
     iaNotificationsEnabled: number | undefined; // tinyint
-    erpNotificationsEnabled: number | undefined; // tinyint
-    trackingNotificationsEnabled: number | undefined; // tinyint
     showMessagePreview: number | undefined; // tinyint
   }>
 ) {
-  await db
-    .update(megadeskUserSettings)
-    .set(updates as any)
-    .where(
-      and(
-        eq(megadeskUserSettings.clientId, clientId),
-        eq(megadeskUserSettings.userId, userId)
-      )
-    );
+  const db = getDb();
+  // Garante que o registro do usuário exista antes de atualizar
+  await getUserSettings(clientId, userId);
+
+  const sanitizedUpdates: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(updates)) {
+    if (value !== undefined) {
+      sanitizedUpdates[key] = value;
+    }
+  }
+
+  if (Object.keys(sanitizedUpdates).length > 0) {
+    await db
+      .update(megadeskUserSettings)
+      .set(sanitizedUpdates as any)
+      .where(
+        and(
+          eq(megadeskUserSettings.clientId, clientId),
+          eq(megadeskUserSettings.userId, userId)
+        )
+      );
+  }
 
   return await getUserSettings(clientId, userId);
 }
@@ -104,6 +112,8 @@ export async function updateUserAttendanceSettings(
     autoResponseMessage: string | null;
   }>
 ) {
+  const db = getDb();
+  await getUserSettings(clientId, userId);
   await db
     .update(megadeskUserSettings)
     .set(updates as any)
@@ -131,6 +141,7 @@ export async function updateUserConversationAppearance(
   userId: string,
   updates: UserConversationAppearanceUpdate
 ) {
+  const db = getDb();
   await getUserSettings(clientId, userId);
   await db
     .update(megadeskUserSettings)
@@ -153,6 +164,8 @@ export async function muteNotifications(
   userId: string,
   minutes: number
 ) {
+  const db = getDb();
+  await getUserSettings(clientId, userId);
   const muteUntil = new Date(Date.now() + minutes * 60 * 1000)
     .toISOString()
     .slice(0, 19)
@@ -175,6 +188,7 @@ export async function muteNotifications(
  * Listar todos os atalhos do usuário
  */
 export async function getUserShortcuts(clientId: string, userId: string) {
+  const db = getDb();
   return await db
     .select()
     .from(megadeskUserShortcuts)
@@ -196,6 +210,7 @@ export async function createUserShortcut(
   shortcutKey: string,
   shortcutMessage: string
 ) {
+  const db = getDb();
   const id = uuidv4();
 
   await db.insert(megadeskUserShortcuts).values({
@@ -223,6 +238,7 @@ export async function updateUserShortcut(
   shortcutKey: string,
   shortcutMessage: string
 ) {
+  const db = getDb();
   const normalizedKey = shortcutKey.toLowerCase().replace(/[^a-z0-9_]/g, "");
 
   await db
@@ -258,6 +274,7 @@ export async function deleteUserShortcut(
   userId: string,
   shortcutKey: string
 ) {
+  const db = getDb();
   const normalizedKey = shortcutKey.toLowerCase().replace(/[^a-z0-9_]/g, "");
 
   await db

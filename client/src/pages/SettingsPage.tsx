@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { UserPersonalizationTab } from '@/components/UserPersonalizationTab';
+import { NotificationSettingsTab } from '@/components/NotificationSettingsTab';
 import { BotConfigPage } from './BotConfigPage';
 import { TeamTab } from './settings/TeamTab';
 
@@ -1043,6 +1044,24 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
     }
   }, [isAdmin, activeTab]);
 
+  // Permitir seleção direta de aba via evento interno (ex.: "Configurar Alertas" da Central de Notificações)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleExternalTab = (event: Event) => {
+      const requested = (event as CustomEvent<{ tab?: string }>).detail?.tab ?? null;
+      const resolved = resolveTabAlias(requested);
+      if (!resolved) return;
+      const adminTabsList = ['whatsapp', 'geral', 'chamados', 'equipe', 'backup', 'bot-config'];
+      const targetTab = adminTabsList.includes(resolved) && !isAdmin ? 'notifications' : resolved;
+      setActiveTab(targetTab);
+      const params = new URLSearchParams(window.location.search);
+      params.set('tab', targetTab);
+      window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+    };
+    window.addEventListener('megadesk-settings-tab', handleExternalTab);
+    return () => window.removeEventListener('megadesk-settings-tab', handleExternalTab);
+  }, [isAdmin]);
+
   const handleSelectTab = (tabValue: string) => {
     const adminTabsList = ['whatsapp', 'geral', 'chamados', 'equipe', 'backup', 'bot-config'];
     if (adminTabsList.includes(tabValue) && !isAdmin) {
@@ -1242,19 +1261,6 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-
-  // ─── Aba: Notificações ────────────────────────────────────────────────────
-  const [notificationSettings, setNotificationSettings] = useState({
-    notificationsEnabled: true,
-    soundEnabled: true,
-    soundVolume: 70,
-    desktopNotificationsEnabled: true,
-    whatsappNotificationsEnabled: true,
-    ticketsNotificationsEnabled: true,
-    iaNotificationsEnabled: true,
-    erpNotificationsEnabled: true,
-    trackingNotificationsEnabled: true,
-  });
 
   // ─── Aba: Atendimento ─────────────────────────────────────────────────────
   const [attendanceSettings, setAttendanceSettings] = useState({
@@ -1639,62 +1645,7 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
           </div>}
 
           {/* ─── Aba: Notificações ─────────────────────────────────────────── */}
-          {activeTab === 'notifications' && <div className="space-y-6">
-            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 shadow-sm">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-lg text-slate-900 dark:text-slate-100">Notificações Gerais</CardTitle>
-                <CardDescription className="text-slate-500 dark:text-slate-400">Controle principal de notificações</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <StatusSwitch
-                  checked={notificationSettings.notificationsEnabled}
-                  onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, notificationsEnabled: v }))}
-                  label="Notificações Gerais"
-                  description="Ativar/desativar todas as notificações da plataforma"
-                  icon={Bell}
-                />
-              </CardContent>
-            </Card>
-            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 shadow-sm">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-lg text-slate-900 dark:text-slate-100">Som e Volume</CardTitle>
-                <CardDescription className="text-slate-500 dark:text-slate-400">Configure o som das notificações</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <StatusSwitch
-                  checked={notificationSettings.soundEnabled}
-                  onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, soundEnabled: v }))}
-                  label="Som de Notificação"
-                  description="Reproduzir som ao receber notificações"
-                  icon={Bell}
-                />
-                <div className="p-4 bg-slate-50 dark:bg-slate-900/70 rounded-lg border border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center justify-between mb-3">
-                    <p className="font-semibold text-slate-900 dark:text-slate-100">Volume do Som</p>
-                    <span className="text-sm font-medium text-slate-600 dark:text-slate-300">{notificationSettings.soundVolume}%</span>
-                  </div>
-                  <Slider
-                    value={[notificationSettings.soundVolume]}
-                    onValueChange={(v) => setNotificationSettings(p => ({ ...p, soundVolume: v[0] }))}
-                    max={100} step={1} className="w-full"
-                  />
-                </div>
-              </CardContent>
-            </Card>
-            <Card className="bg-white dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 shadow-sm">
-              <CardHeader className="pb-4">
-                <CardTitle className="text-lg text-slate-900 dark:text-slate-100">Tipos de Notificações</CardTitle>
-                <CardDescription className="text-slate-500 dark:text-slate-400">Escolha quais notificações deseja receber</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <StatusSwitch checked={notificationSettings.whatsappNotificationsEnabled} onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, whatsappNotificationsEnabled: v }))} label="WhatsApp" description="Notificações de mensagens" icon={MessageSquare} />
-                <StatusSwitch checked={notificationSettings.ticketsNotificationsEnabled} onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, ticketsNotificationsEnabled: v }))} label="Chamados" description="Notificações de tickets" icon={Bell} />
-                <StatusSwitch checked={notificationSettings.iaNotificationsEnabled} onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, iaNotificationsEnabled: v }))} label="Assistente IA" description="Notificações do assistente" icon={Wifi} />
-                <StatusSwitch checked={notificationSettings.erpNotificationsEnabled} onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, erpNotificationsEnabled: v }))} label="ERP" description="Notificações do sistema ERP" icon={Database} />
-                <StatusSwitch checked={notificationSettings.trackingNotificationsEnabled} onCheckedChange={(v) => setNotificationSettings(p => ({ ...p, trackingNotificationsEnabled: v }))} label="Rastreamento" description="Notificações de rastreio" icon={MapPin} />
-              </CardContent>
-            </Card>
-          </div>}
+          {activeTab === 'notifications' && <NotificationSettingsTab />}
 
           {/* ─── Aba: Atendimento ────────────────────────────────────────── */}
           {activeTab === 'attendance' && <div className="space-y-6">

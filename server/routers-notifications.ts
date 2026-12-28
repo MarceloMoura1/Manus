@@ -1,6 +1,6 @@
 import { router, megadeskProcedure } from "./_core/trpc";
 import { z } from "zod";
-import { getDb } from "./db";
+import * as dbModule from "./db";
 import { megadeskNotifications } from "../drizzle/schema";
 import { eq, and, desc, count, or, like } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
@@ -17,16 +17,70 @@ const notificationTypes = [
   "system",
 ] as const;
 
+const listV2CategoryValues = [
+  "all",
+  "messages",
+  "leads",
+  "tickets",
+  "ai",
+  "system",
+  "info",
+  "success",
+  "warning",
+  "error",
+] as const;
+
+export type NotificationFeedCategory =
+  | "messages"
+  | "leads"
+  | "tickets"
+  | "ai"
+  | "system";
+
+export interface NotificationFeedItemDto {
+  id: string;
+  source:
+    | "persisted"
+    | "conversation"
+    | "ticket"
+    | "opportunity"
+    | "lead"
+    | "sale"
+    | "campaign"
+    | "ai_routine"
+    | "ai_usage";
+  persistedNotificationId: string | null;
+  category: NotificationFeedCategory;
+  type: "info" | "success" | "warning" | "error" | "system";
+  title: string;
+  message: string;
+  isRead: boolean;
+  actionUrl: string | null;
+  metaLabel: string | null;
+  createdAt: string;
+  eventEpochMs: number;
+}
+
 const safeActionUrl = (value: string | null): string | null => {
   if (!value || !value.startsWith("/") || value.startsWith("//")) return null;
+  if (/%2f/i.test(value)) return null;
   const path = value.split("?")[0].replace(/\/+$/, "") || "/";
   const allowed = [
     "/",
     "/chamados",
+    "/tickets",
+    "/tickets-restaurante",
     "/conversas",
     "/notificacoes",
+    "/crm",
     "/crm/leads",
+    "/crm/funil",
     "/crm/quotes",
+    "/crm/propostas",
+    "/crm/campanhas",
+    "/crm/clientes",
+    "/crm/prospeccao",
+    "/crm/atividades",
     "/erp",
     "/erp/produtos",
     "/erp/estoque",
@@ -47,6 +101,93 @@ const safeActionUrl = (value: string | null): string | null => {
     : null;
 };
 
+function inferPersistedCategory(item: {
+  title?: string | null;
+  actionUrl?: string | null;
+  type?: string | null;
+}): NotificationFeedCategory {
+  const title = String(item.title ?? "").toLowerCase();
+  const url = String(item.actionUrl ?? "").toLowerCase();
+  if (
+    title.includes("whatsapp") ||
+    title.includes("mensagem") ||
+    url.includes("/conversas")
+  ) {
+    return "messages";
+  }
+  if (
+    title.includes("lead") ||
+    title.includes("orçamento") ||
+    title.includes("orcamento") ||
+    title.includes("venda") ||
+    title.includes("campanha") ||
+    url.includes("/crm") ||
+    url.includes("/erp/vendas")
+  ) {
+    return "leads";
+  }
+  if (
+    title.includes("chamado") ||
+    title.includes("ticket") ||
+    title.includes("sla") ||
+    title.includes("pedido") ||
+    url.includes("/chamados") ||
+    url.includes("/tickets")
+  ) {
+    return "tickets";
+  }
+  if (
+    title.includes("rotina") ||
+    title.includes("ia") ||
+    title.includes("assistente") ||
+    url.includes("/assistente-ia")
+  ) {
+    return "ai";
+  }
+  return "system";
+}
+
+function toIsoAndEpoch(raw: unknown): { iso: string; epoch: number } {
+  if (!raw) {
+    const now = new Date();
+    return { iso: now.toISOString(), epoch: now.getTime() };
+  }
+  const d = raw instanceof Date ? raw : new Date(String(raw));
+  if (Number.isNaN(d.getTime())) {
+    const now = new Date();
+    return { iso: now.toISOString(), epoch: now.getTime() };
+  }
+  return { iso: d.toISOString(), epoch: d.getTime() };
+}
+
+function formatBrlFromCents(cents: unknown): string | null {
+  const num = Number(cents);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return (num / 100).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function normalizeTicketStatusLabel(rawStatus: unknown): string {
+  const s = String(rawStatus ?? "").trim().toLowerCase();
+  if (s === "open" || s === "aberto") return "Aberto";
+  if (s === "novo" || s === "novo_pedido") return "Novo Pedido";
+  if (s === "in_progress" || s === "em_andamento" || s === "em_preparo")
+    return s === "em_preparo" ? "Em preparo" : "Em andamento";
+  if (s === "waiting" || s === "aguardando") return "Aguardando";
+  if (s === "em_rota" || s === "out_for_delivery") return "Em rota";
+  if (s === "delivered" || s === "entregue") return "Entregue";
+  if (s === "closed" || s === "fechado" || s === "resolvido" || s === "concluido")
+    return "Concluído";
+  return String(rawStatus ?? "Atualizado");
+}
+
+function isOpenTicketStatus(rawStatus: unknown): boolean {
+  const s = String(rawStatus ?? "").trim().toLowerCase();
+  return !["closed", "fechado", "resolvido", "concluido", "concluído", "entregue", "delivered", "cancelled", "cancelado"].includes(s);
+}
+
 function authoritativeIdentity(ctx: {
   tenantId?: string;
   operationalUserId?: string;
@@ -60,18 +201,398 @@ function authoritativeIdentity(ctx: {
 }
 
 export const notificationsRouter = router({
+  feedV2: megadeskProcedure
+    .input(
+      z
+        .object({
+          limit: z.number().int().min(10).max(120).default(60),
+        })
+        .optional()
+    )
+    .query(async ({ input, ctx }) => {
+      const { clientId, userId } = authoritativeIdentity(ctx);
+      const limit = input?.limit ?? 60;
+      const items: NotificationFeedItemDto[] = [];
+      let persistedUnreadCount = 0;
+
+      // 1. Notificações persistidas (megadesk_notifications)
+      try {
+        const db = dbModule.getDb();
+        const persistedRows = await db
+          .select()
+          .from(megadeskNotifications)
+          .where(
+            and(
+              eq(megadeskNotifications.clientId, clientId),
+              eq(megadeskNotifications.userId, userId)
+            )
+          )
+          .orderBy(
+            desc(megadeskNotifications.createdAt),
+            desc(megadeskNotifications.notificationId)
+          )
+          .limit(30);
+
+        for (const row of persistedRows) {
+          const { iso, epoch } = toIsoAndEpoch(row.createdAt);
+          if (!row.isRead) persistedUnreadCount += 1;
+          items.push({
+            id: `persisted:${row.notificationId}`,
+            source: "persisted",
+            persistedNotificationId: row.notificationId,
+            category: inferPersistedCategory(row),
+            type: (notificationTypes.includes(row.type as any)
+              ? row.type
+              : "info") as NotificationFeedItemDto["type"],
+            title: row.title,
+            message: row.message,
+            isRead: Boolean(row.isRead),
+            actionUrl: safeActionUrl(row.actionUrl),
+            metaLabel: "Alerta do sistema",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+      } catch (err) {
+        console.warn("[Notifications.feedV2] persisted query warning:", err);
+      }
+
+      // 2. Feed operacional real do tenant (escopo estrito por client_id / tenant_id)
+      let pool: any = null;
+      try {
+        if (typeof dbModule.getPool === "function") {
+          pool = dbModule.getPool();
+        }
+      } catch {
+        pool = null;
+      }
+
+      if (pool) {
+        const nowMs = Date.now();
+        const recent48hMs = nowMs - 48 * 60 * 60 * 1000;
+        const recent7dMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+        const altTenant = clientId.startsWith("cliente-")
+          ? clientId.replace(/^cliente-/, "")
+          : `cliente-${clientId}`;
+
+        const [
+          convRes,
+          ticketRes,
+          oppRes,
+          leadRes,
+          saleRes,
+          campaignRes,
+          routineLogRes,
+          aiUsageRes,
+        ] = await Promise.all([
+          pool
+            .execute(
+              `SELECT conversation_id, customer_name, phone, status, last_message, last_message_from, unread_count, updated_at, created_at
+               FROM megadesk_domain_conversations
+               WHERE client_id = ?
+               ORDER BY (CASE WHEN COALESCE(unread_count, 0) > 0 THEN 0 ELSE 1 END) ASC, COALESCE(updated_at, created_at) DESC
+               LIMIT 14`,
+              [clientId]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
+              `SELECT chamadoId, chamadoNumber, customerName, title, status, priority, ticket_mode, updatedAt, createdAt
+               FROM megadesk_domain_chamados
+               WHERE clientId = ?
+               ORDER BY COALESCE(updatedAt, createdAt) DESC
+               LIMIT 12`,
+              [clientId]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
+              `SELECT id, public_id, title, status, value_cents, updated_at, created_at
+               FROM megadesk_crm_opportunities
+               WHERE client_id = ?
+               ORDER BY COALESCE(updated_at, created_at) DESC
+               LIMIT 8`,
+              [clientId]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
+              `SELECT crm_client_id, company_name, responsible_name, phone, status, origin, created_at, updated_at
+               FROM megadesk_crm_clients
+               WHERE client_id = ? AND status = 'lead' AND (lifecycle_state IS NULL OR lifecycle_state <> 'archived')
+               ORDER BY COALESCE(updated_at, created_at) DESC
+               LIMIT 6`,
+              [clientId]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
+              `SELECT public_id, order_number, document_type, customer_name_snapshot, status, current_stage, total_cents, updated_at, created_at
+               FROM erp_sale_orders
+               WHERE client_id = ? AND archived_at IS NULL
+               ORDER BY COALESCE(updated_at, created_at) DESC
+               LIMIT 8`,
+              [clientId]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
+              `SELECT public_id, name, status, total_recipients, sent_count, failed_count, updated_at, created_at
+               FROM megadesk_crm_campaigns
+               WHERE client_id = ?
+               ORDER BY COALESCE(updated_at, created_at) DESC
+               LIMIT 5`,
+              [clientId]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
+              `SELECT l.id, l.routine_id, l.status, l.output_summary, l.created_at, r.title AS routine_title
+               FROM megadesk_ai_routine_logs l
+               LEFT JOIN megadesk_ai_routines r ON r.id = l.routine_id
+               WHERE l.tenant_id IN (?, ?)
+               ORDER BY l.created_at DESC
+               LIMIT 6`,
+              [clientId, altTenant]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
+              `SELECT id, feature_source, activity_type, total_tokens, created_at
+               FROM megadesk_ai_usage_logs
+               WHERE tenant_id IN (?, ?)
+               ORDER BY created_at DESC
+               LIMIT 6`,
+              [clientId, altTenant]
+            )
+            .catch(() => [[]]),
+        ]);
+
+        // Mensagens & WhatsApp
+        for (const c of (convRes?.[0] as any[]) || []) {
+          const unread = Number(c.unread_count ?? 0);
+          const { iso, epoch } = toIsoAndEpoch(c.updated_at || c.created_at);
+          const contactLabel = String(c.customer_name || c.phone || "Contato");
+          const preview = String(c.last_message || "").trim();
+          const fromCustomer = String(c.last_message_from || "").toLowerCase() === "customer";
+          items.push({
+            id: `conv:${c.conversation_id}`,
+            source: "conversation",
+            persistedNotificationId: null,
+            category: "messages",
+            type: unread > 0 ? "warning" : "info",
+            title:
+              unread > 0
+                ? `${contactLabel} • ${unread} mensagem${unread === 1 ? "" : "ns"} não lida${unread === 1 ? "" : "s"}`
+                : `Conversa WhatsApp: ${contactLabel}`,
+            message: preview
+              ? preview.slice(0, 180)
+              : fromCustomer
+                ? "Nova interação recebida pelo WhatsApp."
+                : `Atendimento ${c.status === "bot" ? "em triagem do bot" : c.status === "closed" ? "encerrado" : "em aberto"}.`,
+            isRead: unread <= 0,
+            actionUrl: safeActionUrl(
+              `/conversas?conversationId=${encodeURIComponent(String(c.conversation_id))}`
+            ),
+            metaLabel: c.phone ? `WhatsApp • ${c.phone}` : "WhatsApp",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Chamados & SLA / Pedidos Restaurante
+        for (const t of (ticketRes?.[0] as any[]) || []) {
+          const { iso, epoch } = toIsoAndEpoch(t.updatedAt || t.createdAt);
+          const priority = String(t.priority || "media").toLowerCase();
+          const isUrgent = ["critica", "crítica", "urgent", "urgente", "alta", "high"].includes(priority);
+          const isRestaurant = String(t.ticket_mode || "").toLowerCase() === "restaurant";
+          const statusLabel = normalizeTicketStatusLabel(t.status);
+          const openStatus = isOpenTicketStatus(t.status);
+          items.push({
+            id: `ticket:${t.chamadoId}`,
+            source: "ticket",
+            persistedNotificationId: null,
+            category: "tickets",
+            type: isUrgent && openStatus ? "error" : openStatus ? "warning" : "success",
+            title: `${isRestaurant ? "Pedido" : "Chamado"} #${t.chamadoNumber || t.chamadoId}: ${t.title || "Sem título"}`,
+            message: `${t.customerName ? `${t.customerName} • ` : ""}Status: ${statusLabel} • Prioridade: ${t.priority || "média"}`,
+            isRead: !openStatus || epoch < recent7dMs,
+            actionUrl: safeActionUrl(isRestaurant ? "/tickets-restaurante" : "/tickets"),
+            metaLabel: isRestaurant ? "Tickets • Restaurante" : "Chamados & SLA",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Oportunidades CRM (Leads & Vendas)
+        for (const o of (oppRes?.[0] as any[]) || []) {
+          const { iso, epoch } = toIsoAndEpoch(o.updated_at || o.created_at);
+          const valueStr = formatBrlFromCents(o.value_cents);
+          const statusStr = String(o.status || "open").toLowerCase();
+          items.push({
+            id: `opp:${o.id || o.public_id}`,
+            source: "opportunity",
+            persistedNotificationId: null,
+            category: "leads",
+            type: statusStr === "won" ? "success" : statusStr === "lost" ? "warning" : "info",
+            title: `Oportunidade no Funil: ${o.title || "Negócio"}`,
+            message: `${statusStr === "won" ? "Ganha" : statusStr === "lost" ? "Perdida" : "Em negociação"}${valueStr ? ` • ${valueStr}` : ""}`,
+            isRead: epoch < recent48hMs,
+            actionUrl: safeActionUrl("/crm/funil"),
+            metaLabel: "CRM • Funil",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Leads recentes
+        for (const l of (leadRes?.[0] as any[]) || []) {
+          const { iso, epoch } = toIsoAndEpoch(l.updated_at || l.created_at);
+          const label = String(l.company_name || l.responsible_name || l.phone || "Novo lead");
+          items.push({
+            id: `lead:${l.crm_client_id}`,
+            source: "lead",
+            persistedNotificationId: null,
+            category: "leads",
+            type: "info",
+            title: `Lead no CRM: ${label}`,
+            message: `${l.origin ? `Origem: ${l.origin}` : "Lead cadastrado no funil comercial"}${l.phone ? ` • ${l.phone}` : ""}`,
+            isRead: epoch < recent48hMs,
+            actionUrl: safeActionUrl(`/crm/clientes?crmClientId=${encodeURIComponent(String(l.crm_client_id))}`),
+            metaLabel: "CRM • Leads",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Vendas & Orçamentos (ERP / Comercial)
+        for (const s of (saleRes?.[0] as any[]) || []) {
+          const { iso, epoch } = toIsoAndEpoch(s.updated_at || s.created_at);
+          const isQuote = String(s.document_type || "").toLowerCase() === "quote";
+          const valueStr = formatBrlFromCents(s.total_cents);
+          const isCancelled = String(s.status || "").toLowerCase() === "cancelled";
+          items.push({
+            id: `sale:${s.public_id}`,
+            source: "sale",
+            persistedNotificationId: null,
+            category: isQuote ? "leads" : "system",
+            type: isCancelled ? "warning" : "success",
+            title: `${isQuote ? "Proposta" : "Venda"} ${s.order_number || ""}`.trim(),
+            message: `${s.customer_name_snapshot || "Cliente"}${valueStr ? ` • ${valueStr}` : ""} • Etapa: ${s.current_stage || s.status || "registrada"}`,
+            isRead: epoch < recent48hMs,
+            actionUrl: safeActionUrl(
+              isQuote
+                ? `/crm/propostas?salePublicId=${encodeURIComponent(String(s.public_id))}`
+                : `/erp/vendas?salePublicId=${encodeURIComponent(String(s.public_id))}`
+            ),
+            metaLabel: isQuote ? "CRM • Propostas" : "ERP • Vendas",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Campanhas CRM
+        for (const camp of (campaignRes?.[0] as any[]) || []) {
+          const { iso, epoch } = toIsoAndEpoch(camp.updated_at || camp.created_at);
+          const st = String(camp.status || "draft").toLowerCase();
+          const stLabel =
+            st === "running"
+              ? "Em andamento"
+              : st === "scheduled"
+                ? "Agendada"
+                : st === "completed"
+                  ? "Concluída"
+                  : st === "paused"
+                    ? "Pausada"
+                    : "Rascunho";
+          items.push({
+            id: `campaign:${camp.public_id}`,
+            source: "campaign",
+            persistedNotificationId: null,
+            category: "leads",
+            type: Number(camp.failed_count ?? 0) > 0 ? "warning" : st === "completed" ? "success" : "info",
+            title: `Campanha CRM: ${camp.name || "Sem nome"}`,
+            message: `Status: ${stLabel} • ${Number(camp.sent_count ?? 0)}/${Number(camp.total_recipients ?? 0)} envios`,
+            isRead: epoch < recent48hMs,
+            actionUrl: safeActionUrl("/crm/campanhas"),
+            metaLabel: "CRM • Campanhas",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Rotinas IA (logs reais)
+        for (const rl of (routineLogRes?.[0] as any[]) || []) {
+          const { iso, epoch } = toIsoAndEpoch(rl.created_at);
+          const isError = String(rl.status || "").toLowerCase() === "error";
+          items.push({
+            id: `ai-routine:${rl.id}`,
+            source: "ai_routine",
+            persistedNotificationId: null,
+            category: "ai",
+            type: isError ? "error" : "success",
+            title: `Rotina IA: ${rl.routine_title || "Execução automática"}`,
+            message: String(rl.output_summary || (isError ? "Falha na execução da rotina." : "Rotina concluída com sucesso.")).slice(0, 180),
+            isRead: !isError && epoch < recent48hMs,
+            actionUrl: safeActionUrl("/assistente-ia"),
+            metaLabel: "Rotinas IA",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Execuções recentes da IA (quando houver atividade de IA/Assistente)
+        for (const u of (aiUsageRes?.[0] as any[]) || []) {
+          const { iso, epoch } = toIsoAndEpoch(u.created_at);
+          const src = String(u.feature_source || "");
+          const srcLabel =
+            src === "whatsapp_bot"
+              ? "Triagem WhatsApp"
+              : src === "assistant_chat"
+                ? "Assistente IA"
+                : src === "voice_shortcut"
+                  ? "Atalho de Voz"
+                  : src === "prospecting"
+                    ? "Bot de Prospecção"
+                    : "Automação IA";
+          items.push({
+            id: `ai-usage:${u.id}`,
+            source: "ai_usage",
+            persistedNotificationId: null,
+            category: "ai",
+            type: "info",
+            title: `Atividade IA • ${srcLabel}`,
+            message: `${Number(u.total_tokens ?? 0).toLocaleString("pt-BR")} tokens processados${u.activity_type ? ` (${u.activity_type})` : ""}.`,
+            isRead: true,
+            actionUrl: safeActionUrl("/assistente-ia"),
+            metaLabel: "Assistente IA",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+      }
+
+      items.sort((a, b) => b.eventEpochMs - a.eventEpochMs || b.id.localeCompare(a.id));
+
+      return {
+        items: items.slice(0, limit),
+        persistedUnreadCount,
+        generatedAt: new Date().toISOString(),
+      };
+    }),
+
   listV2: megadeskProcedure
     .input(
       z.object({
         page: z.number().int().min(1).default(1),
         pageSize: z.number().int().min(10).max(50).default(20),
         unreadOnly: z.boolean().default(false),
-        category: z.string().optional(),
+        category: z.enum(listV2CategoryValues).optional(),
       })
     )
     .query(async ({ input, ctx }) => {
       try {
-        const db = getDb();
+        const db = dbModule.getDb();
         const { clientId, userId } = authoritativeIdentity(ctx);
         const base = [
           eq(megadeskNotifications.clientId, clientId),
@@ -109,7 +630,8 @@ export const notificationsRouter = router({
                 like(megadeskNotifications.title, "%Chamado%"),
                 like(megadeskNotifications.title, "%Ticket%"),
                 like(megadeskNotifications.title, "%SLA%"),
-                like(megadeskNotifications.actionUrl, "%/chamados%")
+                like(megadeskNotifications.actionUrl, "%/chamados%"),
+                like(megadeskNotifications.actionUrl, "%/tickets%")
               ),
             ];
           }
@@ -178,7 +700,7 @@ export const notificationsRouter = router({
   markAsReadV2: megadeskProcedure
     .input(z.object({ notificationId: z.string().min(1).max(80) }))
     .mutation(async ({ input, ctx }) => {
-      const db = getDb();
+      const db = dbModule.getDb();
       const { clientId, userId } = authoritativeIdentity(ctx);
       const scoped = and(
         eq(megadeskNotifications.notificationId, input.notificationId),
@@ -206,7 +728,7 @@ export const notificationsRouter = router({
     }),
 
   markAllAsReadV2: megadeskProcedure.mutation(async ({ ctx }) => {
-    const db = getDb();
+    const db = dbModule.getDb();
     const { clientId, userId } = authoritativeIdentity(ctx);
     await db
       .update(megadeskNotifications)
@@ -225,7 +747,7 @@ export const notificationsRouter = router({
   }),
 
   deleteReadV2: megadeskProcedure.mutation(async ({ ctx }) => {
-    const db = getDb();
+    const db = dbModule.getDb();
     const { clientId, userId } = authoritativeIdentity(ctx);
     await db
       .delete(megadeskNotifications)
@@ -243,24 +765,23 @@ export const notificationsRouter = router({
     const { clientId, userId } = authoritativeIdentity(ctx);
     const settings = await getUserSettings(clientId, userId);
     return {
-      notificationsEnabled: Boolean(settings.notificationsEnabled),
-      soundEnabled: Boolean(settings.soundEnabled),
-      soundVolume: settings.soundVolume,
+      notificationsEnabled: Boolean(settings?.notificationsEnabled ?? 1),
+      soundEnabled: Boolean(settings?.soundEnabled ?? 1),
+      soundVolume: Number(settings?.soundVolume ?? 70),
       desktopNotificationsEnabled: Boolean(
-        settings.desktopNotificationsEnabled
+        settings?.desktopNotificationsEnabled ?? 1
       ),
       whatsappNotificationsEnabled: Boolean(
-        settings.whatsappNotificationsEnabled
+        settings?.whatsappNotificationsEnabled ?? 1
       ),
       ticketsNotificationsEnabled: Boolean(
-        settings.ticketsNotificationsEnabled
+        settings?.ticketsNotificationsEnabled ?? 1
       ),
-      iaNotificationsEnabled: Boolean(settings.iaNotificationsEnabled),
-      erpNotificationsEnabled: Boolean(settings.erpNotificationsEnabled),
-      trackingNotificationsEnabled: Boolean(
-        settings.trackingNotificationsEnabled
-      ),
-      showMessagePreview: Boolean(settings.showMessagePreview),
+      iaNotificationsEnabled: Boolean(settings?.iaNotificationsEnabled ?? 1),
+      erpNotificationsEnabled: true,
+      trackingNotificationsEnabled: true,
+      showMessagePreview: Boolean(settings?.showMessagePreview ?? 1),
+      muteUntil: settings?.muteUntil ?? null,
     };
   }),
 
@@ -277,11 +798,12 @@ export const notificationsRouter = router({
         erpNotificationsEnabled: z.boolean().optional(),
         trackingNotificationsEnabled: z.boolean().optional(),
         showMessagePreview: z.boolean().optional(),
+        muteUntil: z.string().nullable().optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
       const { clientId, userId } = authoritativeIdentity(ctx);
-      const updates: any = {};
+      const updates: Parameters<typeof updateUserNotificationSettings>[2] = {};
       if (input.notificationsEnabled !== undefined)
         updates.notificationsEnabled = input.notificationsEnabled ? 1 : 0;
       if (input.soundEnabled !== undefined)
@@ -302,13 +824,10 @@ export const notificationsRouter = router({
           : 0;
       if (input.iaNotificationsEnabled !== undefined)
         updates.iaNotificationsEnabled = input.iaNotificationsEnabled ? 1 : 0;
-      if (input.erpNotificationsEnabled !== undefined)
-        updates.erpNotificationsEnabled = input.erpNotificationsEnabled ? 1 : 0;
-      if (input.trackingNotificationsEnabled !== undefined)
-        updates.trackingNotificationsEnabled =
-          input.trackingNotificationsEnabled ? 1 : 0;
       if (input.showMessagePreview !== undefined)
         updates.showMessagePreview = input.showMessagePreview ? 1 : 0;
+      if (input.muteUntil !== undefined)
+        updates.muteUntil = input.muteUntil;
 
       await updateUserNotificationSettings(clientId, userId, updates);
       return { success: true };
@@ -326,7 +845,7 @@ export const notificationsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       try {
-        const dbInstance = getDb();
+        const dbInstance = dbModule.getDb();
         const userId = ctx.operationalUserId;
         if (!userId)
           throw new TRPCError({
@@ -416,7 +935,7 @@ export const notificationsRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       try {
-        const dbInstance = getDb();
+        const dbInstance = dbModule.getDb();
         const userIdStr = ctx.operationalUserId;
         if (!userIdStr)
           throw new TRPCError({
@@ -472,7 +991,7 @@ export const notificationsRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       try {
-        const dbInstance = getDb();
+        const dbInstance = dbModule.getDb();
         const userIdStr = ctx.operationalUserId;
         if (!userIdStr)
           throw new TRPCError({
