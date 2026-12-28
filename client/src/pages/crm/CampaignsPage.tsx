@@ -228,6 +228,225 @@ const SOURCE_LABELS: Record<CampaignSource, string> = {
   tickets: "Tickets",
 };
 
+const RECIPIENT_STATUS_META: Record<
+  CampaignRecipient["status"],
+  { label: string; className: string }
+> = {
+  pending: {
+    label: "Pendente",
+    className: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  },
+  sending: {
+    label: "Enviando",
+    className: "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300",
+  },
+  sent: {
+    label: "Enviado",
+    className: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
+  },
+  replied: {
+    label: "Respondeu",
+    className: "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300",
+  },
+  failed: {
+    label: "Falha",
+    className: "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300",
+  },
+  skipped: {
+    label: "Ignorado",
+    className: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300",
+  },
+  cancelled: {
+    label: "Cancelado",
+    className: "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400",
+  },
+};
+
+export interface CampaignPreviewCardModel {
+  rawTemplate: string;
+  resolvedExampleText: string;
+  sampleLabel: string;
+  isIllustrativeSample: boolean;
+  hasImage: boolean;
+  mediaUrl: string | null;
+  mediaFileName: string | null;
+  mediaMimeType: string | null;
+  detectedVariables: string[];
+}
+
+export function buildCampaignPreviewCardModel(input: {
+  messageTemplate: string;
+  mediaUrl?: string | null;
+  mediaMimeType?: string | null;
+  mediaFileName?: string | null;
+  sampleContact?: Pick<AudienceContact, "name" | "lastService" | "lastPurchaseDate"> | null;
+}): CampaignPreviewCardModel {
+  const rawTemplate = String(input.messageTemplate || "").trim();
+  const hasRealSample = Boolean(input.sampleContact?.name?.trim());
+  const sampleForRender: AudienceContact | null = hasRealSample
+    ? {
+        crmClientId: null,
+        sourceRecordId: "sample",
+        name: input.sampleContact!.name,
+        phone: "",
+        phoneNormalized: "",
+        source: "clients",
+        lastService: input.sampleContact!.lastService || "Pedido / Serviço recente",
+        lastPurchaseDate: input.sampleContact!.lastPurchaseDate || "12/11/2026",
+        valueCents: 0,
+        stageOrStatus: "ativo",
+      }
+    : null;
+
+  const resolvedExampleText = rawTemplate
+    ? renderClientPreviewMessage(rawTemplate, sampleForRender)
+    : "Nenhuma mensagem escrita ainda.";
+
+  const detectedVariables = Array.from(
+    new Set(
+      (rawTemplate.match(/\{\s*(?:nome|ultimo_servico|data_ultima_compra)\s*\}/gi) || []).map((v) =>
+        v.replace(/\s+/g, "").toLowerCase()
+      )
+    )
+  );
+
+  const cleanMediaUrl = input.mediaUrl && input.mediaUrl.trim() ? input.mediaUrl.trim() : null;
+
+  return {
+    rawTemplate,
+    resolvedExampleText,
+    sampleLabel: hasRealSample
+      ? input.sampleContact!.name
+      : "Maria Silva (exemplo ilustrativo)",
+    isIllustrativeSample: !hasRealSample,
+    hasImage: Boolean(cleanMediaUrl),
+    mediaUrl: cleanMediaUrl,
+    mediaFileName: input.mediaFileName?.trim() || null,
+    mediaMimeType: input.mediaMimeType?.trim() || null,
+    detectedVariables,
+  };
+}
+
+function CampaignMessagePreviewPanel({
+  model,
+  onEditMessage,
+}: {
+  model: CampaignPreviewCardModel;
+  onEditMessage?: () => void;
+}) {
+  return (
+    <div className="space-y-4">
+      {/* Card 1: Exemplo pronto estilo WhatsApp */}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+            <MessageSquare className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            Exemplo de mensagem pronta (WhatsApp)
+          </div>
+          <span
+            className={`truncate rounded-full px-2 py-0.5 text-[11px] font-medium ${
+              model.isIllustrativeSample
+                ? "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+            }`}
+          >
+            {model.sampleLabel}
+          </span>
+        </div>
+
+        <div className="bg-[#efeae2] p-4 dark:bg-[#0b141a]">
+          <div className="ml-auto max-w-[95%] overflow-hidden rounded-2xl rounded-tr-sm bg-[#d9fdd3] p-2.5 text-slate-900 shadow-sm dark:bg-[#005c4b] dark:text-slate-50">
+            {model.hasImage && model.mediaUrl && (
+              <div className="mb-2.5 overflow-hidden rounded-xl bg-black/5 dark:bg-black/20">
+                <img
+                  src={model.mediaUrl}
+                  alt={model.mediaFileName || "Imagem da campanha"}
+                  className="max-h-64 w-full object-cover"
+                />
+              </div>
+            )}
+            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">
+              {model.resolvedExampleText}
+            </p>
+            <div className="mt-1.5 flex items-center justify-end gap-1 text-[10px] opacity-75">
+              <span>14:32</span>
+              <CheckCheck className="h-3.5 w-3.5 text-sky-500" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Card 2: Mensagem completa escrita + Mídia anexada */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Mensagem configurada & Mídia
+          </div>
+          {onEditMessage && (
+            <button
+              type="button"
+              onClick={onEditMessage}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-blue-600 transition hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/10"
+            >
+              <Edit3 className="h-3 w-3" />
+              Editar
+            </button>
+          )}
+        </div>
+
+        <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-xs leading-relaxed text-slate-800 whitespace-pre-wrap break-words dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200">
+          {model.rawTemplate || "Nenhuma mensagem preenchida."}
+        </div>
+
+        {model.detectedVariables.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">Variáveis usadas:</span>
+            {model.detectedVariables.map((v) => (
+              <span
+                key={v}
+                className="rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
+              >
+                {v}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+          {model.hasImage && model.mediaUrl ? (
+            <div className="flex items-center gap-3">
+              <img
+                src={model.mediaUrl}
+                alt={model.mediaFileName || "Miniatura da mídia"}
+                className="h-14 w-14 shrink-0 rounded-xl border border-slate-200 object-cover dark:border-slate-700"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-700 dark:bg-purple-500/15 dark:text-purple-300">
+                    <ImageIcon className="h-3 w-3" />
+                    Imagem anexada
+                  </span>
+                  {model.mediaMimeType && (
+                    <span className="text-[11px] text-slate-400">{model.mediaMimeType}</span>
+                  )}
+                </div>
+                <div className="mt-1 truncate text-xs font-medium text-slate-800 dark:text-slate-200">
+                  {model.mediaFileName || "Imagem da campanha"}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <ImageIcon className="h-3.5 w-3.5 opacity-60" />
+              <span>Somente texto (nenhuma imagem anexada)</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function toggleSelectedPhone(current: string[], phone: string): string[] {
   return current.includes(phone)
     ? current.filter((p) => p !== phone)
@@ -546,6 +765,10 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     setDailyLimit(item.dailyLimit);
     setStep(initialStep);
     setViewMode("wizard");
+    // Carrega o detalhe completo (destinatários + métricas atualizadas) para o painel de acompanhamento do Passo 5
+    apiJson<CampaignDetail>(`/api/campaigns/${encodeURIComponent(item.publicId)}`)
+      .then((detail) => setActiveDetail(detail))
+      .catch(() => {});
   };
 
   const openCampaignDetail = async (publicId: string) => {
@@ -791,6 +1014,36 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     () => renderClientPreviewMessage(messageTemplate, sampleContact),
     [messageTemplate, sampleContact]
   );
+
+  const wizardPreviewModel = useMemo(
+    () =>
+      buildCampaignPreviewCardModel({
+        messageTemplate,
+        mediaUrl,
+        mediaMimeType,
+        mediaFileName,
+        sampleContact,
+      }),
+    [messageTemplate, mediaUrl, mediaMimeType, mediaFileName, sampleContact]
+  );
+
+  const detailPreviewModel = useMemo(() => {
+    if (!activeDetail) return null;
+    const firstRec = activeDetail.recipients?.[0];
+    return buildCampaignPreviewCardModel({
+      messageTemplate: activeDetail.messageTemplate,
+      mediaUrl: activeDetail.mediaUrl,
+      mediaMimeType: activeDetail.mediaMimeType,
+      mediaFileName: activeDetail.mediaFileName,
+      sampleContact: firstRec
+        ? {
+            name: firstRec.contactName,
+            lastService: firstRec.lastServiceLabel || "Pedido / Serviço recente",
+            lastPurchaseDate: firstRec.lastPurchaseDate,
+          }
+        : null,
+    });
+  }, [activeDetail]);
 
   return (
     <div className="space-y-6 pb-8">
@@ -1907,108 +2160,297 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
               </div>
             )}
 
-            {/* PASSO 5: RESUMO & LANÇAMENTO */}
+            {/* PASSO 5: RESUMO & ACOMPANHAMENTO (2 COLUNAS COM PREVIEW REAL AO LADO) */}
             {step === 5 && (
-              <div className="space-y-5">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    Passo 5 — Resumo e Confirmação
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Revise todos os parâmetros antes de salvar como rascunho ou iniciar o disparo na fila segura.
-                  </p>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm dark:border-slate-800 dark:bg-slate-950/60">
-                    <div className="text-xs font-semibold uppercase text-slate-500">Campanha & Público</div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Nome:</span>
-                      <span className="font-semibold text-slate-900 dark:text-white">{name}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Objetivo:</span>
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {OBJECTIVES.find((o) => o.id === objective)?.title}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Origem:</span>
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {SOURCE_LABELS[filter.source]}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Contatos selecionados:</span>
-                      <span className="font-bold text-blue-600 dark:text-blue-400">
-                        {selectedCount} de {preview?.summary.validCount ?? 0} válido(s)
-                      </span>
-                    </div>
+              <div className="space-y-6">
+                <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                      Passo 5 — Resumo & Acompanhamento
+                    </h2>
+                    <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
+                      Revise público, cadência e a prévia real da mensagem com imagem antes de salvar ou iniciar o disparo.
+                    </p>
                   </div>
-
-                  <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm dark:border-slate-800 dark:bg-slate-950/60">
-                    <div className="text-xs font-semibold uppercase text-slate-500">Cadência & Envio</div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Modo:</span>
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {scheduleMode === "now" ? "Enviar agora (fila segura)" : `Agendado (${scheduledFor || "definir"})`}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Janela de envio:</span>
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {ignoreBusinessWindow
-                          ? "Imediato / livre (24h)"
-                          : `${windowStart} às ${windowEnd} (${allowWeekends ? "seg–dom" : "seg–sex"})`}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Intervalo:</span>
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {minIntervalSeconds}s – {maxIntervalSeconds}s (teto {dailyLimit}/dia)
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Mídia anexada:</span>
-                      <span className="font-semibold text-slate-900 dark:text-white">
-                        {mediaFileName || (mediaUrl ? "Imagem anexada" : "Somente texto")}
-                      </span>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleSaveCampaign(false)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {editingId ? "Salvar Alterações" : "Salvar Rascunho"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving || selectedCount === 0}
+                      onClick={() => handleSaveCampaign(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                      {scheduleMode === "now"
+                        ? `Iniciar Campanha (${selectedCount})`
+                        : `Agendar Campanha (${selectedCount})`}
+                    </button>
                   </div>
                 </div>
 
                 {selectedCount === 0 && (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-                    <span>Nenhum contato selecionado para envio. Volte ao Passo 2 e marque ao menos 1 contato.</span>
+                  <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
+                    <span>
+                      <strong>Atenção:</strong> nenhum contato selecionado para envio. Volte ao Passo 2 e marque ao menos 1 contato.
+                    </span>
                     <button
                       type="button"
                       onClick={() => setStep(2)}
-                      className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+                      className="shrink-0 self-start rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700 sm:self-auto"
                     >
                       Ir para Passo 2
                     </button>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => handleSaveCampaign(false)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-                    {editingId ? "Salvar Alterações" : "Salvar Rascunho"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving || selectedCount === 0}
-                    onClick={() => handleSaveCampaign(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                    {scheduleMode === "now" ? `Iniciar Campanha (${selectedCount})` : `Agendar Campanha (${selectedCount})`}
-                  </button>
+                <div className="grid items-start gap-6 lg:grid-cols-12">
+                  {/* Coluna Esquerda: Parâmetros & Acompanhamento */}
+                  <div className="space-y-4 lg:col-span-7">
+                    {/* Bloco Campanha & Público */}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                          <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                          Campanha & Público
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setStep(1)}
+                            className="rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            Objetivo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setStep(2)}
+                            className="rounded-lg px-2 py-1 text-[11px] font-semibold text-blue-600 transition hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/10"
+                          >
+                            Editar público
+                          </button>
+                        </div>
+                      </div>
+
+                      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Nome da campanha</dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">{name || "—"}</dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Objetivo</dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                            {OBJECTIVES.find((o) => o.id === objective)?.title}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Origem dos dados</dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                            {SOURCE_LABELS[filter.source]}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Período / Filtro</dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                            {PERIOD_OPTIONS.find((p) => p.value === filter.period)?.label || filter.period}
+                            {filter.search.trim() ? ` • Busca "${filter.search.trim()}"` : ""}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Contatos selecionados</dt>
+                          <dd className="mt-0.5 font-bold text-blue-600 dark:text-blue-400">
+                            {selectedCount} selecionado{selectedCount === 1 ? "" : "s"}{" "}
+                            <span className="font-normal text-slate-500 dark:text-slate-400">
+                              (de {preview?.summary.validCount ?? selectedCount} válido{(preview?.summary.validCount ?? selectedCount) === 1 ? "" : "s"})
+                            </span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Travas de proteção</dt>
+                          <dd className="mt-0.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                            {filter.excludeOptOut ? "Opt-out bloqueado" : "Sem trava opt-out"} • Cooldown {filter.cooldownDays}d
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    {/* Bloco Agendamento & Cadência */}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-800">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                          <CalendarClock className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                          Agendamento & Cadência
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setStep(4)}
+                          className="rounded-lg px-2 py-1 text-[11px] font-semibold text-blue-600 transition hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/10"
+                        >
+                          Editar data / cadência
+                        </button>
+                      </div>
+
+                      <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Modo de disparo</dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                            {scheduleMode === "now" ? "Enviar agora (fila segura)" : "Agendado"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {scheduleMode === "scheduled" ? "Data / hora agendada" : "Próximo envio previsto"}
+                          </dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                            {scheduleMode === "scheduled"
+                              ? scheduledFor
+                                ? formatDateTimePtBr(datetimeLocalToIso(scheduledFor))
+                                : "Não definida"
+                              : activeDetail?.scheduledFor && editingId === activeDetail.publicId
+                                ? formatDateTimePtBr(activeDetail.scheduledFor)
+                                : ignoreBusinessWindow
+                                  ? "Imediato ao iniciar"
+                                  : `Dentro da janela (${windowStart}–${windowEnd})`}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Janela & Dias</dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                            {ignoreBusinessWindow
+                              ? "Livre 24h (ignora janela comercial)"
+                              : `${windowStart} às ${windowEnd} BRT (${allowWeekends ? "seg–dom" : "seg–sex"})`}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Intervalo & Limite diário</dt>
+                          <dd className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                            {minIntervalSeconds}s – {Math.max(minIntervalSeconds, maxIntervalSeconds)}s • Teto {dailyLimit}/dia
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    {/* Painel inline de Acompanhamento quando editando campanha já existente */}
+                    {editingId && activeDetail && activeDetail.publicId === editingId && (
+                      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                              Acompanhamento atual
+                            </span>
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                (STATUS_META[activeDetail.status] || STATUS_META.draft).className
+                              }`}
+                            >
+                              {(STATUS_META[activeDetail.status] || STATUS_META.draft).label}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {(activeDetail.status === "running" || activeDetail.status === "scheduled") && (
+                              <button
+                                type="button"
+                                disabled={togglingId === activeDetail.publicId}
+                                onClick={() => handleTogglePauseResume(activeDetail)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                              >
+                                <Pause className="h-3.5 w-3.5" />
+                                Pausar
+                              </button>
+                            )}
+                            {(activeDetail.status === "paused" || activeDetail.status === "draft") && (
+                              <button
+                                type="button"
+                                disabled={togglingId === activeDetail.publicId}
+                                onClick={() => handleTogglePauseResume(activeDetail)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                              >
+                                <Play className="h-3.5 w-3.5" />
+                                Retomar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                          <div className="rounded-xl border border-slate-200 p-2.5 text-center dark:border-slate-800">
+                            <div className="text-base font-bold text-slate-900 dark:text-white">{activeDetail.metrics.totalRecipients}</div>
+                            <div className="text-[10px] text-slate-500">Total</div>
+                          </div>
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 text-center dark:border-emerald-500/20 dark:bg-emerald-500/10">
+                            <div className="text-base font-bold text-emerald-700 dark:text-emerald-300">{activeDetail.metrics.sent}</div>
+                            <div className="text-[10px] text-emerald-700 dark:text-emerald-300">Enviados</div>
+                          </div>
+                          <div className="rounded-xl border border-slate-200 p-2.5 text-center dark:border-slate-800">
+                            <div className="text-base font-bold text-slate-700 dark:text-slate-300">{activeDetail.metrics.pending}</div>
+                            <div className="text-[10px] text-slate-500">Pendentes</div>
+                          </div>
+                          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-2.5 text-center dark:border-rose-500/20 dark:bg-rose-500/10">
+                            <div className="text-base font-bold text-rose-700 dark:text-rose-300">
+                              {activeDetail.metrics.failed + activeDetail.metrics.skipped}
+                            </div>
+                            <div className="text-[10px] text-rose-700 dark:text-rose-300">Falhas / Ign.</div>
+                          </div>
+                          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 text-center dark:border-blue-500/20 dark:bg-blue-500/10">
+                            <div className="text-base font-bold text-blue-700 dark:text-blue-300">{activeDetail.metrics.replied}</div>
+                            <div className="text-[10px] text-blue-700 dark:text-blue-300">Respostas</div>
+                          </div>
+                        </div>
+
+                        {activeDetail.recipients.length > 0 && (
+                          <div className="mt-3 max-h-56 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                            <table className="w-full text-left text-xs">
+                              <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                                <tr>
+                                  <th className="px-3 py-2 font-semibold">Contato</th>
+                                  <th className="px-3 py-2 font-semibold">Status</th>
+                                  <th className="px-3 py-2 font-semibold">Horário</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                {activeDetail.recipients.map((rec) => {
+                                  const rm = RECIPIENT_STATUS_META[rec.status] || RECIPIENT_STATUS_META.pending;
+                                  return (
+                                    <tr key={rec.id}>
+                                      <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">
+                                        {rec.contactName}
+                                        <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                                          {rec.phoneNormalized}
+                                        </span>
+                                      </td>
+                                      <td className="px-3 py-2">
+                                        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${rm.className}`}>
+                                          {rm.label}
+                                        </span>
+                                      </td>
+                                      <td className="px-3 py-2 text-slate-500">
+                                        {formatDateTimePtBr(rec.sentAt || rec.scheduledFor)}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Coluna Direita: Prévia Real da Mensagem & Imagem (Estilo WhatsApp) */}
+                  <div className="lg:sticky lg:top-4 lg:col-span-5">
+                    <CampaignMessagePreviewPanel
+                      model={wizardPreviewModel}
+                      onEditMessage={() => setStep(3)}
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -2039,154 +2481,174 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
         </div>
       )}
 
-      {/* ==================== MODO ACOMPANHAMENTO / DETALHE ==================== */}
+      {/* ==================== MODO ACOMPANHAMENTO / DETALHE (2 COLUNAS COM PREVIEW REAL) ==================== */}
       {viewMode === "detail" && activeDetail && (
-        <div className="space-y-5">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">{activeDetail.name}</h2>
-                  <span
-                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                      (STATUS_META[activeDetail.status] || STATUS_META.draft).className
-                    }`}
-                  >
-                    {(STATUS_META[activeDetail.status] || STATUS_META.draft).label}
-                  </span>
-                </div>
-                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                  <span>Origem: {SOURCE_LABELS[activeDetail.source]}</span>
-                  <span>
-                    Janela:{" "}
-                    {activeDetail.ignoreBusinessWindow
-                      ? "Livre (24h)"
-                      : `${activeDetail.windowStart}–${activeDetail.windowEnd} (${activeDetail.allowWeekends ? "seg–dom" : "seg–sex"})`}
-                  </span>
-                  <span>Cadência: {activeDetail.minIntervalSeconds}s–{activeDetail.maxIntervalSeconds}s</span>
-                  {activeDetail.scheduledFor && (
-                    <span className="font-medium text-blue-600 dark:text-blue-400">
-                      Próximo envio: {formatDateTimePtBr(activeDetail.scheduledFor)}
+        <div className="grid items-start gap-6 lg:grid-cols-12">
+          {/* Coluna Esquerda: Resumo, Métricas, Ações & Destinatários */}
+          <div className="space-y-5 lg:col-span-7">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">{activeDetail.name}</h2>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                        (STATUS_META[activeDetail.status] || STATUS_META.draft).className
+                      }`}
+                    >
+                      {(STATUS_META[activeDetail.status] || STATUS_META.draft).label}
                     </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span>Origem: <strong>{SOURCE_LABELS[activeDetail.source]}</strong></span>
+                    <span>
+                      Janela:{" "}
+                      <strong>
+                        {activeDetail.ignoreBusinessWindow
+                          ? "Livre (24h)"
+                          : `${activeDetail.windowStart}–${activeDetail.windowEnd} (${activeDetail.allowWeekends ? "seg–dom" : "seg–sex"})`}
+                      </strong>
+                    </span>
+                    <span>Cadência: <strong>{activeDetail.minIntervalSeconds}s–{activeDetail.maxIntervalSeconds}s</strong></span>
+                    {activeDetail.scheduledFor && (
+                      <span className="font-semibold text-blue-600 dark:text-blue-400">
+                        Próximo envio: {formatDateTimePtBr(activeDetail.scheduledFor)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeDetail.status !== "completed" && activeDetail.status !== "cancelled" && (
+                    <button
+                      type="button"
+                      onClick={() => openEditCampaign(activeDetail, 4)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
+                    >
+                      <CalendarClock className="h-3.5 w-3.5" />
+                      Editar Data / Cadência
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openCampaignDetail(activeDetail.publicId)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Atualizar
+                  </button>
+                  {(activeDetail.status === "running" || activeDetail.status === "scheduled") && (
+                    <button
+                      type="button"
+                      disabled={togglingId === activeDetail.publicId}
+                      onClick={() => handleTogglePauseResume(activeDetail)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+                    >
+                      <Pause className="h-3.5 w-3.5" />
+                      Pausar
+                    </button>
+                  )}
+                  {(activeDetail.status === "paused" || activeDetail.status === "draft") && (
+                    <button
+                      type="button"
+                      disabled={togglingId === activeDetail.publicId}
+                      onClick={() => handleTogglePauseResume(activeDetail)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      {activeDetail.status === "draft" ? "Iniciar Agora" : "Retomar"}
+                    </button>
                   )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {activeDetail.status !== "completed" && activeDetail.status !== "cancelled" && (
-                  <button
-                    type="button"
-                    onClick={() => openEditCampaign(activeDetail, 4)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-300"
-                  >
-                    <CalendarClock className="h-3.5 w-3.5" />
-                    Editar Data / Cadência
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => openCampaignDetail(activeDetail.publicId)}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Atualizar
-                </button>
-                {(activeDetail.status === "running" || activeDetail.status === "scheduled") && (
-                  <button
-                    type="button"
-                    disabled={togglingId === activeDetail.publicId}
-                    onClick={() => handleTogglePauseResume(activeDetail)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700"
-                  >
-                    <Pause className="h-3.5 w-3.5" />
-                    Pausar Campanha
-                  </button>
-                )}
-                {(activeDetail.status === "paused" || activeDetail.status === "draft") && (
-                  <button
-                    type="button"
-                    disabled={togglingId === activeDetail.publicId}
-                    onClick={() => handleTogglePauseResume(activeDetail)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    {activeDetail.status === "draft" ? "Iniciar Agora" : "Retomar Campanha"}
-                  </button>
-                )}
+              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
+                <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <div className="text-[11px] text-slate-500">Total na fila</div>
+                  <div className="text-xl font-bold text-slate-900 dark:text-white">{activeDetail.metrics.totalRecipients}</div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
+                  <div className="text-[11px] text-emerald-700 dark:text-emerald-300">Enviados</div>
+                  <div className="text-xl font-bold text-emerald-700 dark:text-emerald-300">{activeDetail.metrics.sent}</div>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <div className="text-[11px] text-slate-500">Pendentes</div>
+                  <div className="text-xl font-bold text-slate-700 dark:text-slate-300">{activeDetail.metrics.pending}</div>
+                </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 dark:border-rose-500/20 dark:bg-rose-500/10">
+                  <div className="text-[11px] text-rose-700 dark:text-rose-300">Falhas / Ign.</div>
+                  <div className="text-xl font-bold text-rose-700 dark:text-rose-300">
+                    {activeDetail.metrics.failed + activeDetail.metrics.skipped}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-500/20 dark:bg-blue-500/10">
+                  <div className="text-[11px] text-blue-700 dark:text-blue-300">Respostas</div>
+                  <div className="text-xl font-bold text-blue-700 dark:text-blue-300">{activeDetail.metrics.replied}</div>
+                </div>
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
-              <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                <div className="text-[11px] text-slate-500">Total na fila</div>
-                <div className="text-xl font-bold text-slate-900 dark:text-white">{activeDetail.metrics.totalRecipients}</div>
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="border-b border-slate-200 px-5 py-3.5 text-sm font-semibold text-slate-900 dark:border-slate-800 dark:text-white">
+                Destinatários ({activeDetail.recipients.length})
               </div>
-              <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                <div className="text-[11px] text-slate-500">Pendentes</div>
-                <div className="text-xl font-bold text-slate-700 dark:text-slate-300">{activeDetail.metrics.pending}</div>
-              </div>
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
-                <div className="text-[11px] text-emerald-700 dark:text-emerald-300">Enviados</div>
-                <div className="text-xl font-bold text-emerald-700 dark:text-emerald-300">{activeDetail.metrics.sent}</div>
-              </div>
-              <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-500/20 dark:bg-blue-500/10">
-                <div className="text-[11px] text-blue-700 dark:text-blue-300">Respostas</div>
-                <div className="text-xl font-bold text-blue-700 dark:text-blue-300">{activeDetail.metrics.replied}</div>
-              </div>
-              <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-3 dark:border-rose-500/20 dark:bg-rose-500/10">
-                <div className="text-[11px] text-rose-700 dark:text-rose-300">Falhas</div>
-                <div className="text-xl font-bold text-rose-700 dark:text-rose-300">{activeDetail.metrics.failed}</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="border-b border-slate-200 px-5 py-3.5 text-sm font-semibold text-slate-900 dark:border-slate-800 dark:text-white">
-              Destinatários ({activeDetail.recipients.length})
-            </div>
-            {activeDetail.recipients.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-500">
-                Os destinatários serão materializados na fila assim que a campanha for iniciada ou agendada.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
-                    <tr>
-                      <th className="px-4 py-2.5 font-semibold">Contato</th>
-                      <th className="px-4 py-2.5 font-semibold">WhatsApp</th>
-                      <th className="px-4 py-2.5 font-semibold">Status</th>
-                      <th className="px-4 py-2.5 font-semibold">Previsto / Enviado</th>
-                      <th className="px-4 py-2.5 font-semibold">Mensagem renderizada</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {activeDetail.recipients.map((rec) => (
-                      <tr key={rec.id}>
-                        <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-white">{rec.contactName}</td>
-                        <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{rec.phoneNormalized}</td>
-                        <td className="px-4 py-2.5">
-                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            <Clock className="h-3 w-3" />
-                            {rec.status}
-                          </span>
-                          {rec.lastError && (
-                            <div className="mt-0.5 text-[11px] text-rose-500">{rec.lastError}</div>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 text-slate-500">
-                          {formatDateTimePtBr(rec.sentAt || rec.scheduledFor)}
-                        </td>
-                        <td className="max-w-sm truncate px-4 py-2.5 text-slate-600 dark:text-slate-300">
-                          {rec.renderedMessage}
-                        </td>
+              {activeDetail.recipients.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500">
+                  Os destinatários serão materializados na fila assim que a campanha for iniciada ou agendada.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5 font-semibold">Contato</th>
+                        <th className="px-4 py-2.5 font-semibold">WhatsApp</th>
+                        <th className="px-4 py-2.5 font-semibold">Status</th>
+                        <th className="px-4 py-2.5 font-semibold">Previsto / Enviado</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {activeDetail.recipients.map((rec) => {
+                        const rm = RECIPIENT_STATUS_META[rec.status] || RECIPIENT_STATUS_META.pending;
+                        return (
+                          <tr key={rec.id}>
+                            <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-white">{rec.contactName}</td>
+                            <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{rec.phoneNormalized}</td>
+                            <td className="px-4 py-2.5">
+                              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${rm.className}`}>
+                                <Clock className="h-3 w-3" />
+                                {rm.label}
+                              </span>
+                              {rec.lastError && (
+                                <div className="mt-0.5 text-[11px] text-rose-500">{rec.lastError}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-slate-500">
+                              {formatDateTimePtBr(rec.sentAt || rec.scheduledFor)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
+
+          {/* Coluna Direita: Prévia Real da Mensagem & Imagem */}
+          {detailPreviewModel && (
+            <div className="lg:sticky lg:top-4 lg:col-span-5">
+              <CampaignMessagePreviewPanel
+                model={detailPreviewModel}
+                onEditMessage={
+                  activeDetail.status !== "completed" && activeDetail.status !== "cancelled"
+                    ? () => openEditCampaign(activeDetail, 3)
+                    : undefined
+                }
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

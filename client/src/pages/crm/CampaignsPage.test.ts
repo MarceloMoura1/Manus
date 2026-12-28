@@ -7,6 +7,7 @@ import {
 } from "@shared/tenant-modules";
 import { resolveApiUrl } from "@/lib/trpc-url";
 import {
+  buildCampaignPreviewCardModel,
   clearSelectedPhones,
   datetimeLocalToIso,
   isoToDatetimeLocal,
@@ -97,6 +98,46 @@ describe("CRM Campanhas V1 — visibilidade em CRM, permissões MegaAdmin e pré
     expect(iso).toBeTruthy();
     const roundTrip = isoToDatetimeLocal(iso);
     expect(roundTrip).toBe(localInput);
+  });
+
+  it("monta modelo do Resumo & Acompanhamento (Passo 5) com texto original, imagem real anexada e exemplo resolvido", () => {
+    const withImageAndRealContact = buildCampaignPreviewCardModel({
+      messageTemplate:
+        "Olá {nome}! Sua compra ({ultimo_servico}) em {data_ultima_compra} ganhou cupom VIP.",
+      mediaUrl: "data:image/png;base64,iVBORw0KGgo=",
+      mediaMimeType: "image/png",
+      mediaFileName: "oferta-vip.png",
+      sampleContact: {
+        name: "Marcelo Moura",
+        lastService: "Combo Artesanal",
+        lastPurchaseDate: "20/12/2026",
+      },
+    });
+
+    expect(withImageAndRealContact.rawTemplate).toContain("{nome}");
+    expect(withImageAndRealContact.resolvedExampleText).toBe(
+      "Olá Marcelo! Sua compra (Combo Artesanal) em 20/12/2026 ganhou cupom VIP."
+    );
+    expect(withImageAndRealContact.hasImage).toBe(true);
+    expect(withImageAndRealContact.mediaUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(withImageAndRealContact.mediaFileName).toBe("oferta-vip.png");
+    expect(withImageAndRealContact.isIllustrativeSample).toBe(false);
+    expect(withImageAndRealContact.sampleLabel).toBe("Marcelo Moura");
+    expect(withImageAndRealContact.detectedVariables).toEqual([
+      "{nome}",
+      "{ultimo_servico}",
+      "{data_ultima_compra}",
+    ]);
+
+    const illustrativeNoImage = buildCampaignPreviewCardModel({
+      messageTemplate: "Oi {nome}, confira nossa novidade!",
+      mediaUrl: null,
+      sampleContact: null,
+    });
+    expect(illustrativeNoImage.hasImage).toBe(false);
+    expect(illustrativeNoImage.isIllustrativeSample).toBe(true);
+    expect(illustrativeNoImage.sampleLabel).toContain("ilustrativo");
+    expect(illustrativeNoImage.resolvedExampleText).toBe("Oi Maria, confira nossa novidade!");
   });
 });
 
