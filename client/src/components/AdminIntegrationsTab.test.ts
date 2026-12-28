@@ -294,17 +294,18 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(html.match(/data-testid="integration-item-ifood"/g)).toHaveLength(1);
     expect(html).not.toContain('data-testid="integrations-grid"');
     expect(html).not.toContain('data-testid="integrations-status-list"');
+    // Sem bloco poluído de logs/histórico para o cliente
+    expect(html).not.toContain('data-testid="integrations-sync-activity-panel"');
+    expect(html).not.toContain("Fila &amp; Histórico de Sincronização");
     expect(html).toContain("Conectado");
     expect(html).toContain("Sem conexão");
+    expect(html).toContain('data-testid="integration-modal-test-btn"');
     expect(html).toContain('data-testid="integration-modal-sync-btn"');
+    expect(html).toContain('data-testid="integration-modal-save-btn"');
     expect(html).toContain("Sincronizar");
-    expect(html).toContain('data-testid="integrations-sync-activity-panel"');
-    expect(html).toContain("Fila &amp; Histórico de Sincronização");
-    expect(html).toContain("Sincronização base de iFood concluída com sucesso.");
-    expect(html).toContain("Sucesso");
   });
 
-  it("garante layout 2 colunas à esquerda sem duplicação, faixa horizontal central sem scroll, sem WhatsApp API e com blindagem anti-autofill", () => {
+  it("garante tela limpa estilo Typebot: 2 colunas à esquerda sem WhatsApp API, faixa horizontal sem scroll, sem bloco de logs e com blindagem anti-autofill", () => {
     const erpSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/erp/ERPWorkspace.tsx"),
       "utf8"
@@ -328,9 +329,11 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
     expect(tabSource).not.toContain("integration-website-scope-all");
     expect(tabSource).not.toContain("integration-website-scope-selected");
     expect(tabSource).not.toContain("Itens do catálogo/portfólio para sincronizar");
-    // Sem modal alto com scroll interno e sem lista duplicada
+    // Sem modal alto com scroll interno, sem lista duplicada e sem bloco poluído de logs/histórico
     expect(tabSource).not.toContain("DialogContent");
     expect(tabSource).not.toContain("overflow-y-auto");
+    expect(tabSource).not.toContain("integrations-sync-activity-panel");
+    expect(tabSource).not.toContain("Fila &amp; Histórico");
     expect(tabSource).toContain('data-testid="integrations-two-col-list"');
     expect(tabSource).toContain('data-testid="integration-sync-bar"');
     expect(tabSource).toContain("overflow-visible");
@@ -341,8 +344,7 @@ describe("Administração > Integrações (Passos 1 e 2)", () => {
 
     // Blindagem contra autofill do navegador na faixa horizontal: sem type="password", com autoComplete="off" e WebkitTextSecurity
     const barStart = tabSource.indexOf('data-testid="integration-sync-bar"');
-    const barEnd = tabSource.indexOf('data-testid="integrations-sync-activity-panel"');
-    const barChunk = tabSource.slice(barStart, barEnd);
+    const barChunk = tabSource.slice(barStart);
     expect(barChunk).toContain('autoComplete="off"');
     expect(barChunk).toContain('data-lpignore="true"');
     expect(barChunk).toContain('data-1p-ignore="true"');

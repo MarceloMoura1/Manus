@@ -10,9 +10,7 @@ import {
   EyeOff,
   FileSpreadsheet,
   Globe,
-  History,
   Info,
-  ListChecks,
   Loader2,
   Play,
   Plug,
@@ -50,8 +48,6 @@ import {
   createDefaultTenantIntegrations,
   filterAdminIntegrations,
   formatIntegrationDateTime,
-  formatIntegrationJobStatusLabel,
-  formatIntegrationSyncActionLabel,
   isProductPublicationChannelId,
   normalizeClientWebsiteSyncConfig,
   summarizeTenantIntegrations,
@@ -117,7 +113,7 @@ function getPlatformIcon(platformId: IntegrationPlatformId) {
 /**
  * Rótulo direto de conexão em tempo real:
  * - active -> "Conectado"
- * - attention (falha/perda de conexão/pendência) ou disconnected -> "Sem conexão"
+ * - attention (perda de conexão / falha / pendência) ou disconnected -> "Sem conexão"
  */
 export function getIntegrationStatusLabel(status: IntegrationConnectionStatus): string {
   return status === "active" ? "Conectado" : "Sem conexão";
@@ -162,31 +158,6 @@ function StatusBadge({
     >
       <span className="h-1.5 w-1.5 rounded-full bg-slate-400 dark:bg-slate-500" aria-hidden="true" />
       Sem conexão
-    </span>
-  );
-}
-
-function SyncResultBadge({ status }: { status: IntegrationSyncResultStatus }) {
-  if (status === "success") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-        <CheckCircle2 className="h-3 w-3" />
-        Sucesso
-      </span>
-    );
-  }
-  if (status === "error") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/12 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
-        <XCircle className="h-3 w-3" />
-        Erro
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-      <AlertTriangle className="h-3 w-3" />
-      Atenção
     </span>
   );
 }
@@ -274,8 +245,6 @@ export function AdminIntegrationsTab({
 
   const [categoryFilter, setCategoryFilter] = useState<"all" | IntegrationCategoryId>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [historyProviderFilter, setHistoryProviderFilter] = useState<"all" | IntegrationPlatformId>("all");
-  const [activityTab, setActivityTab] = useState<"history" | "queue">("history");
   const [syncingProviderId, setSyncingProviderId] = useState<IntegrationPlatformId | null>(null);
 
   const records: Record<IntegrationPlatformId, TenantIntegrationRecord> = useMemo(() => {
@@ -288,23 +257,13 @@ export function AdminIntegrationsTab({
     };
   }, [initialSnapshot?.items, activeListQuery?.data?.items]);
 
-  const queueJobs: IntegrationSyncJobRecord[] = useMemo(() => {
-    if (initialSnapshot?.queue) return initialSnapshot.queue;
-    return activeListQuery?.data?.queue ?? [];
-  }, [initialSnapshot?.queue, activeListQuery?.data?.queue]);
-
-  const historyEntries: IntegrationSyncHistoryRecord[] = useMemo(() => {
-    if (initialSnapshot?.history) return initialSnapshot.history;
-    return activeListQuery?.data?.history ?? [];
-  }, [initialSnapshot?.history, activeListQuery?.data?.history]);
-
   const [selectedPlatformId, setSelectedPlatformId] =
     useState<IntegrationPlatformId>("client_website");
   const [draft, setDraft] = useState<IntegrationConfigDraft>(() =>
     buildDraftFromRecord(records["client_website"])
   );
   const [showCredential, setShowCredential] = useState(false);
-  const [testFeedback, setTestFeedback] = useState<{
+  const [inlineFeedback, setInlineFeedback] = useState<{
     status: IntegrationSyncResultStatus;
     message: string;
   } | null>(null);
@@ -318,12 +277,8 @@ export function AdminIntegrationsTab({
   useEffect(() => {
     setDraft(buildDraftFromRecord(records[selectedPlatform.id]));
     setShowCredential(false);
-    setTestFeedback(null);
+    setInlineFeedback(null);
   }, [selectedRecordSyncKey]);
-
-  useEffect(() => {
-    setHistoryProviderFilter("all");
-  }, [activeClientId]);
 
   const summary = useMemo(() => summarizeTenantIntegrations(records), [records]);
 
@@ -336,22 +291,6 @@ export function AdminIntegrationsTab({
         search: searchQuery,
       }),
     [records, categoryFilter, searchQuery]
-  );
-
-  const filteredHistory = useMemo(
-    () =>
-      historyProviderFilter === "all"
-        ? historyEntries
-        : historyEntries.filter((entry) => entry.provider === historyProviderFilter),
-    [historyEntries, historyProviderFilter]
-  );
-
-  const filteredQueue = useMemo(
-    () =>
-      historyProviderFilter === "all"
-        ? queueJobs
-        : queueJobs.filter((job) => job.provider === historyProviderFilter),
-    [queueJobs, historyProviderFilter]
   );
 
   const refetchCurrentTenant = async () => {
@@ -376,7 +315,7 @@ export function AdminIntegrationsTab({
     setSelectedPlatformId(platform.id);
     setDraft(buildDraftFromRecord(records[platform.id]));
     setShowCredential(false);
-    setTestFeedback(null);
+    setInlineFeedback(null);
   };
 
   const handleRefreshAllStatus = async () => {
@@ -414,7 +353,7 @@ export function AdminIntegrationsTab({
         ? await adminTestMut.mutateAsync({ clientId: activeClientId, ...testPayload })
         : await tenantTestMut.mutateAsync(testPayload);
 
-      setTestFeedback({
+      setInlineFeedback({
         status: result.resultStatus,
         message: result.message,
       });
@@ -428,7 +367,9 @@ export function AdminIntegrationsTab({
         toast.warning(result.message);
       }
     } catch (error: any) {
-      toast.error(error?.message || `Erro ao testar conexão de ${selectedPlatform.name}.`);
+      const errMsg = error?.message || `Erro ao testar conexão de ${selectedPlatform.name}.`;
+      setInlineFeedback({ status: "error", message: errMsg });
+      toast.error(errMsg);
     }
   };
 
@@ -481,7 +422,7 @@ export function AdminIntegrationsTab({
       const outcome = result.job.resultStatus ?? "warning";
       const summaryMsg =
         result.job.resultSummary || `Sincronização de ${selectedPlatform.name} concluída.`;
-      setTestFeedback({
+      setInlineFeedback({
         status: outcome,
         message: summaryMsg,
       });
@@ -494,7 +435,9 @@ export function AdminIntegrationsTab({
         toast.warning(summaryMsg);
       }
     } catch (error: any) {
-      toast.error(error?.message || `Não foi possível sincronizar ${selectedPlatform.name}.`);
+      const errMsg = error?.message || `Não foi possível sincronizar ${selectedPlatform.name}.`;
+      setInlineFeedback({ status: "error", message: errMsg });
+      toast.error(errMsg);
     } finally {
       setSyncingProviderId(null);
     }
@@ -522,7 +465,7 @@ export function AdminIntegrationsTab({
         : await tenantSaveMut.mutateAsync(payload);
       await refetchCurrentTenant();
       setDraft((prev) => ({ ...prev, credential: "" }));
-      setTestFeedback({
+      setInlineFeedback({
         status: result.record.status === "active" ? "success" : "warning",
         message: result.record.statusMessage,
       });
@@ -535,7 +478,9 @@ export function AdminIntegrationsTab({
         toast.success(`Configuração de ${selectedPlatform.name} salva.`);
       }
     } catch (error: any) {
-      toast.error(error?.message || `Não foi possível salvar ${selectedPlatform.name}.`);
+      const errMsg = error?.message || `Não foi possível salvar ${selectedPlatform.name}.`;
+      setInlineFeedback({ status: "error", message: errMsg });
+      toast.error(errMsg);
     }
   };
 
@@ -558,7 +503,10 @@ export function AdminIntegrationsTab({
         notes: "",
         websiteConfig: normalizeClientWebsiteSyncConfig(null),
       });
-      setTestFeedback(null);
+      setInlineFeedback({
+        status: "warning",
+        message: "Conexão removida.",
+      });
       toast.info(`Conexão de ${selectedPlatform.name} removida.`);
     } catch (error: any) {
       toast.error(error?.message || `Não foi possível limpar ${selectedPlatform.name}.`);
@@ -566,40 +514,36 @@ export function AdminIntegrationsTab({
   };
 
   const SelectedIcon = getPlatformIcon(selectedPlatform.id);
-  const selectedLastSyncLabel = formatIntegrationDateTime(selectedRecord?.lastSyncedAt);
+  const selectedLastUpdateLabel = formatIntegrationDateTime(
+    selectedRecord?.lastSyncedAt || selectedRecord?.updatedAt
+  );
 
   return (
-    <div data-testid="admin-integrations-page" className="space-y-4 animate-fade-in">
-      {/* Cabeçalho compacto único */}
-      <div className="rounded-2xl border border-border bg-card px-4 py-3 sm:px-5 shadow-xs space-y-2.5">
+    <div data-testid="admin-integrations-page" className="space-y-3.5 animate-fade-in">
+      {/* Barra superior limpa e direta */}
+      <div className="rounded-2xl border border-border bg-card px-4 py-3 shadow-xs space-y-2.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-blue-200/80 bg-blue-50 text-blue-600 dark:border-blue-800/70 dark:bg-blue-950/50 dark:text-blue-400">
               <Plug className="h-4 w-4" />
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-bold text-foreground">Integrações</h3>
-                <Badge
-                  className={cn(
-                    "text-[11px] font-semibold",
-                    summary.active > 0
-                      ? "bg-emerald-500 text-white"
-                      : "bg-muted text-muted-foreground"
-                  )}
-                >
-                  {summary.active} de {summary.total} conectado(s)
-                </Badge>
-                {activeCompanyLabel && (
-                  <span className="text-xs text-muted-foreground truncate">
-                    · {activeCompanyLabel}
-                  </span>
+            <div className="min-w-0 flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-bold text-foreground">Integrações</h3>
+              <Badge
+                className={cn(
+                  "text-[11px] font-semibold",
+                  summary.active > 0
+                    ? "bg-emerald-500 text-white"
+                    : "bg-muted text-muted-foreground"
                 )}
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Escolha um app à esquerda para configurar e sincronizar. Produtos por canal são selecionados em{" "}
-                <strong className="font-semibold text-foreground">ERP &gt; Produtos</strong>.
-              </p>
+              >
+                {summary.active} de {summary.total} conectado(s)
+              </Badge>
+              {activeCompanyLabel && (
+                <span className="text-xs text-muted-foreground truncate">
+                  · {activeCompanyLabel}
+                </span>
+              )}
             </div>
           </div>
 
@@ -626,13 +570,13 @@ export function AdminIntegrationsTab({
               </div>
             )}
 
-            <div className="relative w-44 sm:w-48">
+            <div className="relative w-44">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <Input
                 data-testid="integrations-search-input"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filtrar app..."
+                placeholder="Buscar app..."
                 className="h-8 pl-8 rounded-xl text-xs bg-background border-border"
               />
             </div>
@@ -652,8 +596,8 @@ export function AdminIntegrationsTab({
           </div>
         </div>
 
-        {/* Categorias em linha limpa */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/70">
+        {/* Filtros de categoria discretos */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60">
           {INTEGRATION_CATEGORIES.map((category) => {
             const isActive = categoryFilter === category.id;
             return (
@@ -680,7 +624,7 @@ export function AdminIntegrationsTab({
       {activeListQuery?.isError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-200"
+          className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-200"
         >
           <span>Não foi possível carregar as integrações desta empresa.</span>
           <Button
@@ -695,7 +639,7 @@ export function AdminIntegrationsTab({
         </div>
       )}
 
-      {/* Layout Principal SEM duplicação: 2 colunas pequenas à esquerda + Painel horizontal no centro */}
+      {/* Layout limpo estilo Typebot: 2 colunas pequenas à esquerda + faixa horizontal no centro sem scroll */}
       {hasTrpcClient && activeListQuery?.isLoading && !initialSnapshot ? (
         <div className="rounded-2xl border border-border bg-card p-8 text-center text-xs text-muted-foreground">
           <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2 text-blue-500" />
@@ -704,20 +648,20 @@ export function AdminIntegrationsTab({
       ) : (
         <div
           data-testid="integrations-split-layout"
-          className="grid grid-cols-1 xl:grid-cols-[440px_minmax(0,1fr)] gap-4 items-start"
+          className="grid grid-cols-1 xl:grid-cols-[400px_minmax(0,1fr)] gap-4 items-start"
         >
-          {/* ESQUERDA: Lista única minimalista em 2 colunas pequenas (App --- Conectado / Sem conexão) */}
+          {/* ESQUERDA: Lista única compacta em 2 colunas pequenas */}
           <aside
             data-testid="integrations-left-list"
             aria-label="Lista de aplicativos e status de conexão"
-            className="rounded-2xl border border-border bg-card p-3 shadow-xs space-y-2.5"
+            className="rounded-2xl border border-border bg-card p-3 shadow-xs space-y-2"
           >
             <div className="flex items-center justify-between px-1">
               <h4 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Aplicativos ({visibleItems.length})
+                Aplicativos
               </h4>
               <span className="text-[10px] text-muted-foreground">
-                Status em tempo real
+                {visibleItems.length} disponíveis
               </span>
             </div>
 
@@ -727,7 +671,7 @@ export function AdminIntegrationsTab({
                 className="rounded-xl border border-dashed border-border bg-muted/20 p-5 text-center space-y-2"
               >
                 <p className="text-xs font-medium text-muted-foreground">
-                  Nenhum app encontrado para o filtro atual.
+                  Nenhum app encontrado.
                 </p>
                 <Button
                   type="button"
@@ -758,7 +702,7 @@ export function AdminIntegrationsTab({
                       type="button"
                       data-testid={`integration-item-${definition.id}`}
                       aria-pressed={isSelected}
-                      title={`${definition.name} --- ${statusLabel}${record.statusMessage ? ` (${record.statusMessage})` : ""}`}
+                      title={`${definition.name} — ${statusLabel}`}
                       onClick={() => selectPlatform(definition)}
                       className={cn(
                         "group flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all cursor-pointer min-w-0",
@@ -781,12 +725,6 @@ export function AdminIntegrationsTab({
                           {definition.name}
                         </span>
                         <span className="flex items-center gap-1 mt-0.5 text-[10px] leading-tight">
-                          <span
-                            className="text-muted-foreground/50 select-none"
-                            aria-hidden="true"
-                          >
-                            ---
-                          </span>
                           <span
                             className={cn(
                               "h-1.5 w-1.5 shrink-0 rounded-full",
@@ -819,114 +757,185 @@ export function AdminIntegrationsTab({
             )}
           </aside>
 
-          {/* CENTRO / PRINCIPAL: Faixa horizontal de sincronia SEM barra de rolagem + Histórico/Fila */}
-          <div className="min-w-0 space-y-4">
-            <section
-              data-testid="integration-sync-bar"
-              aria-label={`Configurar ${selectedPlatform.name}`}
-              className="rounded-2xl border border-border bg-card p-4 sm:px-5 shadow-xs space-y-3.5 overflow-visible"
-            >
-              {/* Linha superior: App selecionado + status real + contagem ERP + toggle + limpar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border/70">
-                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                  <span
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border",
-                      selectedPlatform.accentClass
-                    )}
-                  >
-                    <SelectedIcon className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="text-sm font-bold text-foreground">
-                        {selectedPlatform.name}
-                      </h4>
-                      <StatusBadge
-                        status={selectedRecord?.status ?? "disconnected"}
-                        statusMessage={selectedRecord?.statusMessage}
-                      />
-                      {isProductPublicationChannelId(selectedPlatform.id) && (
-                        <span
-                          data-testid="integration-modal-products-origin-note"
-                          className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
-                        >
-                          <Info className="h-3 w-3 text-blue-500" />
-                          <strong className="font-semibold text-foreground tabular-nums">
-                            {selectedRecord?.publishedProductsCount ?? 0}
-                          </strong>{" "}
-                          produto(s) em ERP &gt; Produtos
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="flex items-center gap-2">
-                    <Switch
-                      variant="status"
-                      checked={draft.enabled}
-                      onCheckedChange={(checked) =>
-                        setDraft((prev) => ({ ...prev, enabled: checked }))
-                      }
-                      aria-label={`Ativar ${selectedPlatform.name}`}
-                      data-testid="integration-modal-enabled-switch"
-                    />
+          {/* CENTRO: Faixa horizontal limpa e direta SEM barra de rolagem e SEM bloco de logs */}
+          <section
+            data-testid="integration-sync-bar"
+            aria-label={`Configurar ${selectedPlatform.name}`}
+            className="rounded-2xl border border-border bg-card p-4 sm:px-5 shadow-xs space-y-3.5 overflow-visible"
+          >
+            {/* Cabeçalho do app selecionado */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-border/70">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <span
+                  className={cn(
+                    "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border",
+                    selectedPlatform.accentClass
+                  )}
+                >
+                  <SelectedIcon className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-bold text-foreground">
+                    {selectedPlatform.name}
+                  </h4>
+                  <StatusBadge
+                    status={selectedRecord?.status ?? "disconnected"}
+                    statusMessage={selectedRecord?.statusMessage}
+                  />
+                  {isProductPublicationChannelId(selectedPlatform.id) && (
                     <span
-                      className={cn(
-                        "text-xs font-semibold",
-                        draft.enabled
-                          ? "text-emerald-600 dark:text-emerald-400"
-                          : "text-muted-foreground"
-                      )}
+                      data-testid="integration-modal-products-origin-note"
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
                     >
-                      {draft.enabled ? "Ativado" : "Desativado"}
+                      <Info className="h-3 w-3 text-blue-500" />
+                      <strong className="font-semibold text-foreground tabular-nums">
+                        {selectedRecord?.publishedProductsCount ?? 0}
+                      </strong>{" "}
+                      produto(s) em ERP &gt; Produtos
                     </span>
-                  </div>
-
-                  {(selectedRecord?.identifier || selectedRecord?.credentialConfigured) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={isClearing}
-                      onClick={() => void handleClearConfig()}
-                      className="h-7 px-2 rounded-lg text-[11px] text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40 gap-1 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Limpar</span>
-                    </Button>
                   )}
                 </div>
               </div>
 
-              {/* Formulário horizontal direto (sem barra de rolagem e blindado contra autofill) */}
-              <form
-                onSubmit={(e) => void handleSaveConfig(e)}
-                autoComplete="off"
-                className="space-y-3"
-              >
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                  {/* Campo 1: Identificador / URL */}
-                  <div
+              <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    variant="status"
+                    checked={draft.enabled}
+                    onCheckedChange={(checked) =>
+                      setDraft((prev) => ({ ...prev, enabled: checked }))
+                    }
+                    aria-label={`Ativar ${selectedPlatform.name}`}
+                    data-testid="integration-modal-enabled-switch"
+                  />
+                  <span
                     className={cn(
-                      "space-y-1",
-                      selectedPlatform.id === "client_website"
-                        ? "md:col-span-4"
-                        : "md:col-span-5"
+                      "text-xs font-semibold",
+                      draft.enabled
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-muted-foreground"
                     )}
                   >
+                    {draft.enabled ? "Ativado" : "Desativado"}
+                  </span>
+                </div>
+
+                {(selectedRecord?.identifier || selectedRecord?.credentialConfigured) && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={isClearing}
+                    onClick={() => void handleClearConfig()}
+                    className="h-7 px-2 rounded-lg text-[11px] text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40 gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Limpar</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Campos essenciais em faixa horizontal sem scroll interno */}
+            <form
+              onSubmit={(e) => void handleSaveConfig(e)}
+              autoComplete="off"
+              className="space-y-3.5"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                {/* Identificador / URL */}
+                <div
+                  className={cn(
+                    "space-y-1",
+                    selectedPlatform.id === "client_website"
+                      ? "md:col-span-4"
+                      : "md:col-span-5"
+                  )}
+                >
+                  <Label
+                    htmlFor="integration-identifier"
+                    className="text-[11px] font-semibold text-foreground"
+                  >
+                    {selectedPlatform.identifierLabel}
+                  </Label>
+                  <Input
+                    id="integration-identifier"
+                    name={`megadesk_integration_identifier_${selectedPlatform.id}`}
+                    data-testid="integration-modal-identifier"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-form-type="other"
+                    value={draft.identifier}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, identifier: e.target.value }))
+                    }
+                    placeholder={selectedPlatform.identifierPlaceholder}
+                    className="h-9 text-xs rounded-xl bg-background border-border"
+                  />
+                </div>
+
+                {/* Endpoint (somente Site do Cliente) */}
+                {selectedPlatform.id === "client_website" && (
+                  <div className="space-y-1 md:col-span-4">
                     <Label
-                      htmlFor="integration-identifier"
+                      htmlFor="integration-website-endpoint"
                       className="text-[11px] font-semibold text-foreground"
                     >
-                      {selectedPlatform.identifierLabel}
+                      Endpoint / Webhook de Sincronização
                     </Label>
                     <Input
-                      id="integration-identifier"
-                      name={`megadesk_integration_identifier_${selectedPlatform.id}`}
-                      data-testid="integration-modal-identifier"
+                      id="integration-website-endpoint"
+                      name="megadesk_integration_sync_endpoint_url"
+                      data-testid="integration-modal-website-endpoint"
+                      type="url"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
+                      value={draft.websiteConfig.syncEndpointUrl}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          websiteConfig: {
+                            ...prev.websiteConfig,
+                            syncEndpointUrl: e.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="https://suaempresa.com.br/api/integrations/megadesk/catalog"
+                      className="h-9 text-xs rounded-xl bg-background border-border font-mono"
+                    />
+                  </div>
+                )}
+
+                {/* Token / Chave (blindado contra autofill do navegador) */}
+                <div className="space-y-1 md:col-span-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label
+                      htmlFor="integration-credential"
+                      className="text-[11px] font-semibold text-foreground truncate"
+                    >
+                      {selectedPlatform.credentialLabel}
+                    </Label>
+                    {selectedRecord?.credentialConfigured && (
+                      <span className="text-[10px] font-mono font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
+                        Salva ({selectedRecord.credentialPreview || "••••"})
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Input
+                      id="integration-credential"
+                      name={`megadesk_integration_api_token_${selectedPlatform.id}`}
+                      data-testid="integration-modal-credential"
                       type="text"
                       autoComplete="off"
                       autoCapitalize="none"
@@ -935,401 +944,157 @@ export function AdminIntegrationsTab({
                       data-lpignore="true"
                       data-1p-ignore="true"
                       data-form-type="other"
-                      value={draft.identifier}
+                      value={draft.credential}
                       onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, identifier: e.target.value }))
+                        setDraft((prev) => ({ ...prev, credential: e.target.value }))
                       }
-                      placeholder={selectedPlatform.identifierPlaceholder}
+                      placeholder={
+                        selectedRecord?.credentialConfigured
+                          ? "Manter chave atual ou digitar nova"
+                          : selectedPlatform.credentialPlaceholder
+                      }
+                      style={
+                        !showCredential
+                          ? ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
+                          : undefined
+                      }
+                      className="h-9 text-xs rounded-xl pr-9 bg-background border-border font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCredential((prev) => !prev)}
+                      aria-label={showCredential ? "Ocultar credencial" : "Mostrar credencial"}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {showCredential ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Observação curta em linha única para apps sem endpoint separado */}
+                {selectedPlatform.id !== "client_website" && (
+                  <div className="space-y-1 md:col-span-3">
+                    <Label
+                      htmlFor="integration-notes"
+                      className="text-[11px] font-semibold text-foreground"
+                    >
+                      Observação (opcional)
+                    </Label>
+                    <Input
+                      id="integration-notes"
+                      name={`megadesk_integration_notes_${selectedPlatform.id}`}
+                      type="text"
+                      autoComplete="off"
+                      value={draft.notes}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, notes: e.target.value }))
+                      }
+                      placeholder="Ex.: Conta principal"
                       className="h-9 text-xs rounded-xl bg-background border-border"
                     />
                   </div>
-
-                  {/* Campo 2: Endpoint (somente Site do Cliente) */}
-                  {selectedPlatform.id === "client_website" && (
-                    <div className="space-y-1 md:col-span-4">
-                      <Label
-                        htmlFor="integration-website-endpoint"
-                        className="text-[11px] font-semibold text-foreground"
-                      >
-                        Endpoint / Webhook de Sincronização
-                      </Label>
-                      <Input
-                        id="integration-website-endpoint"
-                        name="megadesk_integration_sync_endpoint_url"
-                        data-testid="integration-modal-website-endpoint"
-                        type="url"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        data-lpignore="true"
-                        data-1p-ignore="true"
-                        data-form-type="other"
-                        value={draft.websiteConfig.syncEndpointUrl}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            websiteConfig: {
-                              ...prev.websiteConfig,
-                              syncEndpointUrl: e.target.value,
-                            },
-                          }))
-                        }
-                        placeholder="https://suaempresa.com.br/api/integrations/megadesk/catalog"
-                        className="h-9 text-xs rounded-xl bg-background border-border font-mono"
-                      />
-                    </div>
-                  )}
-
-                  {/* Campo Token / Chave (blindado contra autofill do navegador) */}
-                  <div className="space-y-1 md:col-span-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label
-                        htmlFor="integration-credential"
-                        className="text-[11px] font-semibold text-foreground truncate"
-                      >
-                        {selectedPlatform.credentialLabel}
-                      </Label>
-                      {selectedRecord?.credentialConfigured && (
-                        <span className="text-[10px] font-mono font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
-                          Salva ({selectedRecord.credentialPreview || "••••"})
-                        </span>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <Input
-                        id="integration-credential"
-                        name={`megadesk_integration_api_token_${selectedPlatform.id}`}
-                        data-testid="integration-modal-credential"
-                        type="text"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        data-lpignore="true"
-                        data-1p-ignore="true"
-                        data-form-type="other"
-                        value={draft.credential}
-                        onChange={(e) =>
-                          setDraft((prev) => ({ ...prev, credential: e.target.value }))
-                        }
-                        placeholder={
-                          selectedRecord?.credentialConfigured
-                            ? "Manter chave atual ou digitar nova"
-                            : selectedPlatform.credentialPlaceholder
-                        }
-                        style={
-                          !showCredential
-                            ? ({ WebkitTextSecurity: "disc" } as React.CSSProperties)
-                            : undefined
-                        }
-                        className="h-9 text-xs rounded-xl pr-9 bg-background border-border font-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowCredential((prev) => !prev)}
-                        aria-label={showCredential ? "Ocultar credencial" : "Mostrar credencial"}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                      >
-                        {showCredential ? (
-                          <EyeOff className="h-3.5 w-3.5" />
-                        ) : (
-                          <Eye className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Observação em linha única para apps sem endpoint separado */}
-                  {selectedPlatform.id !== "client_website" && (
-                    <div className="space-y-1 md:col-span-3">
-                      <Label
-                        htmlFor="integration-notes"
-                        className="text-[11px] font-semibold text-foreground"
-                      >
-                        Observação (opcional)
-                      </Label>
-                      <Input
-                        id="integration-notes"
-                        name={`megadesk_integration_notes_${selectedPlatform.id}`}
-                        type="text"
-                        autoComplete="off"
-                        value={draft.notes}
-                        onChange={(e) =>
-                          setDraft((prev) => ({ ...prev, notes: e.target.value }))
-                        }
-                        placeholder="Ex.: Conta matriz"
-                        className="h-9 text-xs rounded-xl bg-background border-border"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Linha inferior: feedback inline + botões Testar, Sincronizar e Salvar */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-border/60">
-                  <div className="min-w-0 flex-1">
-                    {testFeedback ? (
-                      <div
-                        role="status"
-                        data-testid="integration-modal-test-feedback"
-                        className={cn(
-                          "inline-flex items-center gap-1.5 text-xs font-medium",
-                          testFeedback.status === "success"
-                            ? "text-emerald-700 dark:text-emerald-300"
-                            : testFeedback.status === "error"
-                              ? "text-rose-700 dark:text-rose-300"
-                              : "text-amber-700 dark:text-amber-300"
-                        )}
-                      >
-                        {testFeedback.status === "success" ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        ) : testFeedback.status === "error" ? (
-                          <XCircle className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span className="truncate">{testFeedback.message}</span>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-                        <span className="truncate">
-                          {selectedRecord?.statusMessage || "Nenhuma conexão configurada."}
-                        </span>
-                        {selectedLastSyncLabel && (
-                          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 shrink-0">
-                            <Clock className="h-3 w-3" />
-                            Última sincronia: {selectedLastSyncLabel}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      data-testid="integration-modal-test-btn"
-                      onClick={() => void handleTestConnection()}
-                      disabled={isTestingConnection || !activeClientId}
-                      className="h-8 rounded-xl text-xs font-semibold gap-1.5 cursor-pointer"
-                    >
-                      {isTestingConnection ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Zap className="h-3.5 w-3.5 text-blue-500" />
-                      )}
-                      <span>{isTestingConnection ? "Testando..." : "Testar"}</span>
-                    </Button>
-
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      data-testid="integration-modal-sync-btn"
-                      onClick={() => void handleSyncBarNow()}
-                      disabled={
-                        syncingProviderId === selectedPlatform.id || isSaving || !activeClientId
-                      }
-                      className="h-8 rounded-xl text-xs font-semibold gap-1.5 cursor-pointer"
-                    >
-                      {syncingProviderId === selectedPlatform.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Play className="h-3 w-3 text-emerald-500" />
-                      )}
-                      <span>Sincronizar</span>
-                    </Button>
-
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={isSaving || !activeClientId}
-                      data-testid="integration-modal-save-btn"
-                      className="h-8 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl gap-1.5 cursor-pointer"
-                    >
-                      {isSaving ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Save className="h-3.5 w-3.5" />
-                      )}
-                      <span>Salvar</span>
-                    </Button>
-                  </div>
-                </div>
-              </form>
-            </section>
-
-            {/* Histórico e Fila logo abaixo, sem duplicar lista de apps */}
-            <section
-              data-testid="integrations-sync-activity-panel"
-              className="rounded-2xl border border-border bg-card p-4 sm:px-5 shadow-xs space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <History className="h-4 w-4 text-blue-500" />
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    Fila &amp; Histórico de Sincronização
-                  </h4>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
-                    <button
-                      type="button"
-                      data-testid="integrations-activity-tab-history"
-                      onClick={() => setActivityTab("history")}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer",
-                        activityTab === "history"
-                          ? "bg-card text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <History className="h-3 w-3" />
-                      <span>Histórico ({filteredHistory.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="integrations-activity-tab-queue"
-                      onClick={() => setActivityTab("queue")}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer",
-                        activityTab === "queue"
-                          ? "bg-card text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      <ListChecks className="h-3 w-3" />
-                      <span>Fila ({filteredQueue.length})</span>
-                    </button>
-                  </div>
-
-                  <Select
-                    value={historyProviderFilter}
-                    onValueChange={(value) =>
-                      setHistoryProviderFilter(value as "all" | IntegrationPlatformId)
-                    }
-                  >
-                    <SelectTrigger
-                      data-testid="integrations-history-provider-filter"
-                      aria-label="Filtrar histórico por plataforma"
-                      className="h-7 w-[165px] rounded-lg text-[11px] bg-background border-border"
-                    >
-                      <SelectValue placeholder="Todas as plataformas" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all" className="text-xs">
-                        Todas as plataformas
-                      </SelectItem>
-                      {ADMIN_INTEGRATION_CATALOG.map((item) => (
-                        <SelectItem key={item.id} value={item.id} className="text-xs">
-                          {item.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                )}
               </div>
 
-              {activityTab === "history" ? (
-                filteredHistory.length === 0 ? (
-                  <div
-                    data-testid="integrations-history-empty"
-                    className="rounded-xl border border-dashed border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground"
-                  >
-                    Nenhum evento de sincronização registrado ainda para esta empresa.
-                  </div>
-                ) : (
-                  <div
-                    data-testid="integrations-history-list"
-                    className="divide-y divide-border rounded-xl border border-border overflow-hidden"
-                  >
-                    {filteredHistory.slice(0, 6).map((entry) => {
-                      const platformName =
-                        INTEGRATION_CATALOG_BY_ID[entry.provider]?.name ?? entry.provider;
-                      return (
-                        <div
-                          key={entry.eventId}
-                          data-testid="integrations-history-row"
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-card px-3.5 py-2 text-xs hover:bg-muted/30 transition-colors"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-semibold text-foreground">{platformName}</span>
-                              <span className="text-[11px] text-muted-foreground">
-                                {formatIntegrationSyncActionLabel(entry.action)}
-                              </span>
-                              <SyncResultBadge status={entry.status} />
-                            </div>
-                            <p className="text-[11px] text-muted-foreground leading-snug">
-                              {entry.summary}
-                            </p>
-                          </div>
-                          <div className="flex sm:flex-col items-center sm:items-end gap-2 sm:gap-0.5 shrink-0 text-[11px] text-muted-foreground">
-                            <span className="tabular-nums">
-                              {formatIntegrationDateTime(entry.createdAt) ?? "Agora"}
-                            </span>
-                            {entry.triggeredBy && (
-                              <span className="truncate max-w-[150px] text-[10px]">
-                                {entry.triggeredBy}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )
-              ) : filteredQueue.length === 0 ? (
-                <div
-                  data-testid="integrations-queue-empty"
-                  className="rounded-xl border border-dashed border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground"
-                >
-                  Nenhum job na fila ainda. Use &ldquo;Sincronizar&rdquo; para executar uma sincronização.
+              {/* Feedback curto direto + botões Testar, Sincronizar e Salvar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-border/60">
+                <div className="min-w-0 flex-1">
+                  {inlineFeedback ? (
+                    <div
+                      role="status"
+                      data-testid="integration-inline-feedback"
+                      className={cn(
+                        "inline-flex items-center gap-1.5 text-xs font-medium",
+                        inlineFeedback.status === "success"
+                          ? "text-emerald-700 dark:text-emerald-300"
+                          : inlineFeedback.status === "error"
+                            ? "text-rose-700 dark:text-rose-300"
+                            : "text-amber-700 dark:text-amber-300"
+                      )}
+                    >
+                      {inlineFeedback.status === "success" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : inlineFeedback.status === "error" ? (
+                        <XCircle className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">{inlineFeedback.message}</span>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                      <span className="truncate">
+                        {selectedRecord?.statusMessage || "Nenhuma conexão configurada."}
+                      </span>
+                      {selectedLastUpdateLabel && (
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          <Clock className="h-3 w-3" />
+                          Atualizado em {selectedLastUpdateLabel}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div
-                  data-testid="integrations-queue-list"
-                  className="divide-y divide-border rounded-xl border border-border overflow-hidden"
-                >
-                  {filteredQueue.slice(0, 6).map((job) => {
-                    const platformName =
-                      INTEGRATION_CATALOG_BY_ID[job.provider]?.name ?? job.provider;
-                    return (
-                      <div
-                        key={job.jobId}
-                        data-testid="integrations-queue-row"
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-card px-3.5 py-2 text-xs hover:bg-muted/30 transition-colors"
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-semibold text-foreground">{platformName}</span>
-                            <Badge variant="outline" className="text-[10px] font-semibold">
-                              {formatIntegrationJobStatusLabel(job.status)}
-                            </Badge>
-                            {job.resultStatus && <SyncResultBadge status={job.resultStatus} />}
-                          </div>
-                          <p className="text-[11px] text-muted-foreground leading-snug">
-                            {job.resultSummary || "Aguardando processamento na fila segura."}
-                          </p>
-                        </div>
-                        <div className="flex sm:flex-col items-center sm:items-end gap-2 sm:gap-0.5 shrink-0 text-[11px] text-muted-foreground">
-                          <span className="tabular-nums">
-                            {formatIntegrationDateTime(job.finishedAt || job.createdAt) ?? "Agora"}
-                          </span>
-                          <span className="text-[10px]">
-                            Tentativas: {job.attempts}/{job.maxAttempts}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="integration-modal-test-btn"
+                    onClick={() => void handleTestConnection()}
+                    disabled={isTestingConnection || !activeClientId}
+                    className="h-8 rounded-xl text-xs font-semibold gap-1.5 cursor-pointer"
+                  >
+                    {isTestingConnection ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Zap className="h-3.5 w-3.5 text-blue-500" />
+                    )}
+                    <span>{isTestingConnection ? "Testando..." : "Testar"}</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="integration-modal-sync-btn"
+                    onClick={() => void handleSyncBarNow()}
+                    disabled={
+                      syncingProviderId === selectedPlatform.id || isSaving || !activeClientId
+                    }
+                    className="h-8 rounded-xl text-xs font-semibold gap-1.5 cursor-pointer"
+                  >
+                    {syncingProviderId === selectedPlatform.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Play className="h-3 w-3 text-emerald-500" />
+                    )}
+                    <span>Sincronizar</span>
+                  </Button>
+
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isSaving || !activeClientId}
+                    data-testid="integration-modal-save-btn"
+                    className="h-8 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl gap-1.5 cursor-pointer"
+                  >
+                    {isSaving ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Save className="h-3.5 w-3.5" />
+                    )}
+                    <span>Salvar</span>
+                  </Button>
                 </div>
-              )}
-            </section>
-          </div>
+              </div>
+            </form>
+          </section>
         </div>
       )}
     </div>
