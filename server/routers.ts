@@ -69,6 +69,7 @@ import {
   recordGeminiUsage,
 } from "./modules/ai-usage/ai-usage.service";
 import { botTrpcRouter } from "./modules/bot/bot.router";
+import { adminIntegrationsRouter, integrationsRouter } from "./modules/integrations/router";
 import { executeHermesTicketAction } from "./hermes-ticket-actions";
 import { executeHermesCrmAction } from "./hermes-crm-actions";
 import { executeHermesErpAction } from "./hermes-erp-actions";
@@ -639,9 +640,11 @@ export const appRouter = router({
   assistantThreads: assistantThreadsRouter,
   assistantRoutines: assistantRoutinesRouter,
   aiUsage: aiUsageRouter,
+  integrations: integrationsRouter,
   admin: router({
     hermes: hermesRouter,
     infra: adminInfraRouter,
+    integrations: adminIntegrationsRouter,
     clientProspectingUsage: adminProcedure
       .input(
         z.object({

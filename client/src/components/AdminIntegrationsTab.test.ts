@@ -3,6 +3,39 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/trpc", () => {
+  const emptyQuery = () => ({
+    data: undefined,
+    isLoading: false,
+    isFetching: false,
+    isError: false,
+    refetch: vi.fn(),
+  });
+  const emptyMutation = () => ({
+    isPending: false,
+    mutateAsync: vi.fn(),
+  });
+  const integrationsMocks = {
+    list: { useQuery: emptyQuery },
+    saveConfig: { useMutation: emptyMutation },
+    toggleEnabled: { useMutation: emptyMutation },
+    clearConfig: { useMutation: emptyMutation },
+    testConnection: { useMutation: emptyMutation },
+    recheckAll: { useMutation: emptyMutation },
+    enqueueSync: { useMutation: emptyMutation },
+    history: { useQuery: emptyQuery },
+  };
+  return {
+    trpc: {
+      integrations: integrationsMocks,
+      admin: {
+        integrations: integrationsMocks,
+      },
+    },
+  };
+});
+
 import {
   ADMIN_INTEGRATION_CATALOG,
   applyIntegrationConfigUpdate,
@@ -10,6 +43,8 @@ import {
   createDefaultTenantIntegrations,
   deriveIntegrationStatus,
   filterAdminIntegrations,
+  formatIntegrationJobStatusLabel,
+  formatIntegrationSyncActionLabel,
   maskCredentialPreview,
   readTenantIntegrations,
   summarizeTenantIntegrations,
@@ -42,7 +77,7 @@ function createMemoryStorage(): Storage {
   };
 }
 
-describe("Administração > Integrações (Passo 1)", () => {
+describe("Administração > Integrações (Passos 1 e 2)", () => {
   beforeEach(() => {
     vi.stubGlobal("React", React);
     const storage = createMemoryStorage();
@@ -81,7 +116,7 @@ describe("Administração > Integrações (Passo 1)", () => {
     expect(summary.disconnected).toBe(ADMIN_INTEGRATION_CATALOG.length);
   });
 
-  it("alterna status entre Sem conexão, Atenção e Ativo e isola persistência por client_id", () => {
+  it("alterna status entre Sem conexão, Atenção e Ativo e formata ações/status da fila e histórico", () => {
     expect(maskCredentialPreview("secret-token-9876")).toBe("••••9876");
     expect(
       deriveIntegrationStatus({ enabled: false, identifier: "", credentialConfigured: false }).status
@@ -93,12 +128,15 @@ describe("Administração > Integrações (Passo 1)", () => {
       deriveIntegrationStatus({ enabled: true, identifier: "merchant-1", credentialConfigured: true }).status
     ).toBe("active");
 
+    expect(formatIntegrationSyncActionLabel("health_check")).toBe("Teste de conexão");
+    expect(formatIntegrationSyncActionLabel("manual_sync")).toBe("Sincronização manual");
+    expect(formatIntegrationJobStatusLabel("pending")).toBe("Na fila");
+    expect(formatIntegrationJobStatusLabel("completed")).toBe("Concluído");
+
     const tenantA = readTenantIntegrations("tenant-a");
-    // Ativar sem credencial -> Atenção
     tenantA.ifood = toggleIntegrationEnabled(tenantA.ifood, true, "2026-12-28T07:00:00.000Z");
     expect(tenantA.ifood.status).toBe("attention");
 
-    // Salvar identificador + credencial -> Ativo
     tenantA.ifood = applyIntegrationConfigUpdate(
       tenantA.ifood,
       {
@@ -114,12 +152,10 @@ describe("Administração > Integrações (Passo 1)", () => {
 
     writeTenantIntegrations("tenant-a", tenantA);
 
-    // Tenant B permanece completamente isolado
     const tenantB = readTenantIntegrations("tenant-b");
     expect(tenantB.ifood.status).toBe("disconnected");
     expect(tenantB.ifood.identifier).toBe("");
 
-    // Limpar configuração volta para Sem conexão
     const cleared = clearIntegrationRecord("ifood", "2026-12-28T07:10:00.000Z");
     expect(cleared.status).toBe("disconnected");
     expect(cleared.credentialConfigured).toBe(false);
@@ -168,7 +204,20 @@ describe("Administração > Integrações (Passo 1)", () => {
     expect(searchShopee.map((i) => i.definition.id)).toEqual(["shopee"]);
   });
 
-  it("renderiza a tela Integrações na Administração com KPIs, busca, plataformas e botão de revalidação", () => {
+  it("renderiza status persistido, histórico e botão Sincronizar na tela Integrações sem quebrar quando há ou não integrações ativas", () => {
+    const snapshotItems = createDefaultTenantIntegrations();
+    snapshotItems.ifood = {
+      ...snapshotItems.ifood,
+      enabled: true,
+      identifier: "loja-fayers-matriz",
+      credentialConfigured: true,
+      credentialPreview: "••••4321",
+      status: "active",
+      statusMessage: "Configuração validada e ativa · pronta para sincronização.",
+      lastCheckedAt: "2026-12-28T13:10:00.000Z",
+      lastSyncedAt: "2026-12-28T13:12:00.000Z",
+    };
+
     const html = renderToStaticMarkup(
       createElement(AdminIntegrationsTab, {
         tenantKey: "cliente-teste-1",
@@ -177,6 +226,42 @@ describe("Administração > Integrações (Passo 1)", () => {
           { clientId: "cliente-teste-1", company: "Empresa Demo" },
           { clientId: "cliente-teste-2", company: "Filial Sul" },
         ],
+        initialSnapshot: {
+          items: snapshotItems,
+          checkedAt: "2026-12-28T13:12:00.000Z",
+          queue: [
+            {
+              jobId: "job-1",
+              clientId: "cliente-teste-1",
+              provider: "ifood",
+              action: "manual_sync",
+              status: "completed",
+              attempts: 1,
+              maxAttempts: 3,
+              requestedBy: "admin@demo.com",
+              resultStatus: "success",
+              resultSummary: "Sincronização base de iFood concluída com sucesso.",
+              scheduledFor: "2026-12-28T13:12:00.000Z",
+              startedAt: "2026-12-28T13:12:00.000Z",
+              finishedAt: "2026-12-28T13:12:01.000Z",
+              createdAt: "2026-12-28T13:12:00.000Z",
+            },
+          ],
+          history: [
+            {
+              eventId: "ev-1",
+              clientId: "cliente-teste-1",
+              provider: "ifood",
+              jobId: "job-1",
+              action: "manual_sync",
+              status: "success",
+              summary: "Sincronização base de iFood concluída com sucesso.",
+              triggeredBy: "admin@demo.com",
+              durationMs: 12,
+              createdAt: "2026-12-28T13:12:01.000Z",
+            },
+          ],
+        },
       })
     );
 
@@ -184,26 +269,35 @@ describe("Administração > Integrações (Passo 1)", () => {
     expect(html).toContain("Central de Integrações");
     expect(html).toContain("Atualizar / Verificar status");
     expect(html).toContain('data-testid="integrations-tenant-selector"');
-    expect(html).toContain('data-testid="integrations-search-input"');
-    expect(html).toContain("iFood");
-    expect(html).toContain("99Food");
-    expect(html).toContain("Mercado Livre");
-    expect(html).toContain("Shopee");
-    expect(html).toContain("Amazon");
-    expect(html).toContain("Bling");
-    expect(html).toContain("Site do Cliente");
-    expect(html).toContain("Facebook / Instagram");
-    expect(html).toContain("Sem conexão");
-    expect(html).toContain("Configurar");
+    expect(html).toContain("1 de 9 ativa(s)");
+    expect(html).toContain("loja-fayers-matriz");
+    expect(html).toContain("Chave ••••4321");
+    expect(html).toContain('data-testid="integration-sync-ifood"');
+    expect(html).toContain("Sincronizar");
+    expect(html).toContain('data-testid="integrations-sync-activity-panel"');
+    expect(html).toContain("Fila &amp; Histórico de Sincronização");
+    expect(html).toContain("Sincronização base de iFood concluída com sucesso.");
+    expect(html).toContain("Sucesso");
   });
 
-  it("expõe a aba Integrações no AdminUnifiedHub e no MegaAdmin, removendo a aba inativa do ERPWorkspace", () => {
+  it("conecta AdminIntegrationsTab aos endpoints reais do backend tRPC (MegaDesk Admin e MegaAdmin) mantendo ERP limpo", () => {
     const erpSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/erp/ERPWorkspace.tsx"),
       "utf8"
     );
     expect(erpSource).not.toContain('const planned = ["Integrações"]');
     expect(erpSource).not.toContain("planned-");
+
+    const tabSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/AdminIntegrationsTab.tsx"),
+      "utf8"
+    );
+    expect(tabSource).toContain("trpc.integrations?.list?.useQuery");
+    expect(tabSource).toContain("trpc.admin?.integrations?.list?.useQuery");
+    expect(tabSource).toContain("trpc.integrations?.saveConfig?.useMutation");
+    expect(tabSource).toContain("trpc.integrations?.testConnection?.useMutation");
+    expect(tabSource).toContain("trpc.integrations?.enqueueSync?.useMutation");
+    expect(tabSource).toContain("trpc.integrations?.recheckAll?.useMutation");
 
     const hubSource = readFileSync(
       path.resolve(process.cwd(), "client/src/components/AdminUnifiedHub.tsx"),
@@ -218,7 +312,7 @@ describe("Administração > Integrações (Passo 1)", () => {
       "utf8"
     );
     expect(adminPanelSource).toContain('key: "integrations"');
+    expect(adminPanelSource).toContain('scope="megaadmin"');
     expect(adminPanelSource).toContain("<AdminIntegrationsTab");
   });
 });
-

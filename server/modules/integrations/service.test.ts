@@ -1,0 +1,566 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  clearTenantIntegration,
+  encryptIntegrationCredential,
+  enqueueIntegrationSync,
+  executeIntegrationSyncJob,
+  listIntegrationSyncHistory,
+  listTenantIntegrations,
+  recheckAllTenantIntegrations,
+  resetEnsureIntegrationTablesCacheForTests,
+  saveTenantIntegration,
+  testTenantIntegrationConnection,
+  toggleTenantIntegration,
+  verifyEncryptedIntegrationCredential,
+  type QueryExecutor,
+} from "./service";
+import { runIntegrationSyncQueueTick } from "./sync-queue-worker";
+
+/**
+ * In-memory SQL mock tailored to the exact queries executed by `server/modules/integrations/service.ts`
+ * so we can assert strict multi-tenant (`client_id`) isolation, encryption, queue & history end-to-end.
+ */
+function createInMemoryIntegrationsPool(): {
+  pool: QueryExecutor;
+  integrations: Map<string, any>;
+  queue: any[];
+  history: any[];
+} {
+  const integrations = new Map<string, any>();
+  const queue: any[] = [];
+  const history: any[] = [];
+  let seq = 1;
+
+  const pool: QueryExecutor = {
+    async execute(sql: string, params: any[] = []) {
+      const normalized = sql.replace(/\s+/g, " ").trim();
+
+      if (normalized.startsWith("CREATE TABLE IF NOT EXISTS")) {
+        return [[] as any, [] as any];
+      }
+
+      // SELECT single integration by client_id & provider
+      if (
+        normalized.startsWith(
+          "SELECT * FROM megadesk_tenant_integrations WHERE client_id = ? AND provider = ?"
+        )
+      ) {
+        const [clientId, provider] = params;
+        const found = integrations.get(`${clientId}::${provider}`);
+        return [found ? [{ ...found }] : [], []] as any;
+      }
+
+      // SELECT all integrations by client_id
+      if (
+        normalized.startsWith(
+          "SELECT * FROM megadesk_tenant_integrations WHERE client_id = ?"
+        )
+      ) {
+        const [clientId] = params;
+        const rows = Array.from(integrations.values())
+          .filter((r) => r.client_id === clientId)
+          .map((r) => ({ ...r }));
+        return [rows, []] as any;
+      }
+
+      // INSERT ... ON DUPLICATE KEY UPDATE megadesk_tenant_integrations
+      if (normalized.startsWith("INSERT INTO megadesk_tenant_integrations")) {
+        const isClear = normalized.includes("VALUES (?, ?, 0, 'disconnected'");
+        if (isClear) {
+          const [clientId, provider, configJson, lastCheckedAt, updatedBy] = params;
+          const key = `${clientId}::${provider}`;
+          const prev = integrations.get(key);
+          integrations.set(key, {
+            id: prev?.id ?? seq++,
+            client_id: clientId,
+            provider,
+            enabled: 0,
+            status: "disconnected",
+            status_message: "Nenhuma conexão configurada.",
+            identifier: "",
+            credential_encrypted: null,
+            credential_preview: "",
+            config_json: configJson,
+            last_checked_at: lastCheckedAt,
+            last_synced_at: prev?.last_synced_at ?? null,
+            updated_by: updatedBy,
+            updated_at: lastCheckedAt,
+          });
+          return [{ affectedRows: 1 }, []] as any;
+        }
+
+        const [
+          clientId,
+          provider,
+          enabled,
+          status,
+          statusMessage,
+          identifier,
+          credEnc,
+          credPreview,
+          configJson,
+          lastCheckedAt,
+          updatedBy,
+        ] = params;
+        const key = `${clientId}::${provider}`;
+        const prev = integrations.get(key);
+        const isToggleOnly =
+          normalized.includes("ON DUPLICATE KEY UPDATE enabled = VALUES(enabled)") &&
+          !normalized.includes("identifier = VALUES(identifier)");
+        integrations.set(key, {
+          id: prev?.id ?? seq++,
+          client_id: clientId,
+          provider,
+          enabled,
+          status,
+          status_message: statusMessage,
+          identifier: isToggleOnly && prev ? prev.identifier : identifier,
+          credential_encrypted: isToggleOnly && prev ? prev.credential_encrypted : credEnc,
+          credential_preview: isToggleOnly && prev ? prev.credential_preview : credPreview,
+          config_json: isToggleOnly && prev ? prev.config_json : configJson,
+          last_checked_at: lastCheckedAt,
+          last_synced_at: prev?.last_synced_at ?? null,
+          updated_by: updatedBy,
+          updated_at: lastCheckedAt,
+        });
+        return [{ affectedRows: 1 }, []] as any;
+      }
+
+      // UPDATE megadesk_tenant_integrations
+      if (normalized.startsWith("UPDATE megadesk_tenant_integrations")) {
+        if (normalized.includes("last_synced_at = ?")) {
+          const [statusMessage, lastCheckedAt, lastSyncedAt, clientId, provider] = params;
+          const key = `${clientId}::${provider}`;
+          const prev = integrations.get(key);
+          if (prev) {
+            prev.status = "active";
+            prev.status_message = statusMessage;
+            prev.last_checked_at = lastCheckedAt;
+            prev.last_synced_at = lastSyncedAt;
+            prev.updated_at = lastCheckedAt;
+          }
+          return [{ affectedRows: prev ? 1 : 0 }, []] as any;
+        }
+        if (normalized.includes("updated_by = COALESCE(?, updated_by)")) {
+          const [status, statusMessage, lastCheckedAt, actor, clientId, provider] = params;
+          const key = `${clientId}::${provider}`;
+          const prev = integrations.get(key);
+          if (prev) {
+            prev.status = status;
+            prev.status_message = statusMessage;
+            prev.last_checked_at = lastCheckedAt;
+            if (actor) prev.updated_by = actor;
+            prev.updated_at = lastCheckedAt;
+          }
+          return [{ affectedRows: prev ? 1 : 0 }, []] as any;
+        }
+        if (normalized.includes("SET status = ?")) {
+          const [status, statusMessage, lastCheckedAt, clientId, provider] = params;
+          const key = `${clientId}::${provider}`;
+          const prev = integrations.get(key);
+          if (prev) {
+            prev.status = status;
+            prev.status_message = statusMessage;
+            prev.last_checked_at = lastCheckedAt;
+            prev.updated_at = lastCheckedAt;
+          }
+          return [{ affectedRows: prev ? 1 : 0 }, []] as any;
+        }
+        // literal status = 'attention' | 'disconnected'
+        const statusMatch = /SET status = '(\w+)'/.exec(normalized);
+        const [statusMessage, lastCheckedAt, clientId, provider] = params;
+        const key = `${clientId}::${provider}`;
+        const prev = integrations.get(key);
+        if (prev && statusMatch) {
+          prev.status = statusMatch[1];
+          prev.status_message = statusMessage;
+          prev.last_checked_at = lastCheckedAt;
+          prev.updated_at = lastCheckedAt;
+        }
+        return [{ affectedRows: prev ? 1 : 0 }, []] as any;
+      }
+
+      // Queue queries
+      if (normalized.startsWith("SELECT job_id, client_id FROM megadesk_integration_sync_queue")) {
+        const pending = queue
+          .filter((j) => j.status === "pending")
+          .map((j) => ({ job_id: j.job_id, client_id: j.client_id }));
+        return [pending, []] as any;
+      }
+
+      if (normalized.startsWith("SELECT * FROM megadesk_integration_sync_queue")) {
+        if (normalized.includes("WHERE job_id = ? AND client_id = ?")) {
+          const [jobId, clientId] = params;
+          const found = queue.find((j) => j.job_id === jobId && j.client_id === clientId);
+          return [found ? [{ ...found }] : [], []] as any;
+        }
+        if (normalized.includes("WHERE job_id = ?")) {
+          const [jobId] = params;
+          const found = queue.find((j) => j.job_id === jobId);
+          return [found ? [{ ...found }] : [], []] as any;
+        }
+        if (normalized.includes("status IN ('pending', 'running')")) {
+          const [clientId, provider] = params;
+          const found = queue.find(
+            (j) =>
+              j.client_id === clientId &&
+              j.provider === provider &&
+              (j.status === "pending" || j.status === "running")
+          );
+          return [found ? [{ ...found }] : [], []] as any;
+        }
+        if (normalized.includes("WHERE client_id = ? AND provider = ?")) {
+          const [clientId, provider] = params;
+          const rows = queue
+            .filter((j) => j.client_id === clientId && j.provider === provider)
+            .slice()
+            .reverse()
+            .map((j) => ({ ...j }));
+          return [rows, []] as any;
+        }
+        const [clientId] = params;
+        const rows = queue
+          .filter((j) => j.client_id === clientId)
+          .slice()
+          .reverse()
+          .map((j) => ({ ...j }));
+        return [rows, []] as any;
+      }
+
+      if (normalized.startsWith("INSERT INTO megadesk_integration_sync_queue")) {
+        const [jobId, clientId, provider, action, requestedBy, scheduledFor, createdAt] = params;
+        queue.push({
+          id: seq++,
+          job_id: jobId,
+          client_id: clientId,
+          provider,
+          action,
+          status: "pending",
+          attempts: 0,
+          max_attempts: 3,
+          requested_by: requestedBy,
+          result_status: null,
+          result_summary: null,
+          scheduled_for: scheduledFor,
+          started_at: null,
+          finished_at: null,
+          created_at: createdAt,
+        });
+        return [{ affectedRows: 1 }, []] as any;
+      }
+
+      if (normalized.startsWith("UPDATE megadesk_integration_sync_queue")) {
+        if (normalized.includes("SET status = 'running'")) {
+          const [attempts, startedAt, jobId, clientId] = params;
+          const job = queue.find((j) => j.job_id === jobId && j.client_id === clientId);
+          if (job) {
+            job.status = "running";
+            job.attempts = attempts;
+            job.started_at = startedAt;
+          }
+          return [{ affectedRows: job ? 1 : 0 }, []] as any;
+        }
+        if (normalized.includes("SET status = 'failed'")) {
+          const [resultSummary, finishedAt, jobId, clientId] = params;
+          const job = queue.find((j) => j.job_id === jobId && j.client_id === clientId);
+          if (job) {
+            job.status = "failed";
+            job.result_status = "error";
+            job.result_summary = resultSummary;
+            job.finished_at = finishedAt;
+          }
+          return [{ affectedRows: job ? 1 : 0 }, []] as any;
+        }
+        const [status, resultStatus, resultSummary, finishedAt, jobId, clientId] = params;
+        const job = queue.find((j) => j.job_id === jobId && j.client_id === clientId);
+        if (job) {
+          job.status = status;
+          job.result_status = resultStatus;
+          job.result_summary = resultSummary;
+          job.finished_at = finishedAt;
+        }
+        return [{ affectedRows: job ? 1 : 0 }, []] as any;
+      }
+
+      // History queries
+      if (normalized.startsWith("INSERT INTO megadesk_integration_sync_history")) {
+        const [
+          eventId,
+          clientId,
+          provider,
+          jobId,
+          action,
+          status,
+          summary,
+          triggeredBy,
+          durationMs,
+          createdAt,
+        ] = params;
+        history.push({
+          id: seq++,
+          event_id: eventId,
+          client_id: clientId,
+          provider,
+          job_id: jobId,
+          action,
+          status,
+          summary,
+          triggered_by: triggeredBy,
+          duration_ms: durationMs,
+          created_at: createdAt,
+        });
+        return [{ affectedRows: 1 }, []] as any;
+      }
+
+      if (normalized.startsWith("SELECT * FROM megadesk_integration_sync_history")) {
+        if (normalized.includes("WHERE client_id = ? AND provider = ?")) {
+          const [clientId, provider] = params;
+          const rows = history
+            .filter((h) => h.client_id === clientId && h.provider === provider)
+            .slice()
+            .reverse()
+            .map((h) => ({ ...h }));
+          return [rows, []] as any;
+        }
+        const [clientId] = params;
+        const rows = history
+          .filter((h) => h.client_id === clientId)
+          .slice()
+          .reverse()
+          .map((h) => ({ ...h }));
+        return [rows, []] as any;
+      }
+
+      throw new Error(`Unhandled SQL in test mock: ${normalized}`);
+    },
+  };
+
+  return { pool, integrations, queue, history };
+}
+
+describe("Integrations backend service — isolamento por client_id, teste, fila e histórico", () => {
+  beforeEach(() => {
+    resetEnsureIntegrationTablesCacheForTests();
+  });
+
+  it("cifra e valida credenciais sem jamais expor segredo em claro na leitura", async () => {
+    const encrypted = encryptIntegrationCredential("super-secret-ifood-token-9988");
+    expect(encrypted).toMatch(/^v1:/);
+    expect(encrypted).not.toContain("super-secret");
+    expect(verifyEncryptedIntegrationCredential(encrypted)).toBe(true);
+    expect(verifyEncryptedIntegrationCredential("v1:bad:payload:here")).toBe(false);
+
+    const { pool } = createInMemoryIntegrationsPool();
+    const saved = await saveTenantIntegration(
+      {
+        clientId: "tenant-alpha",
+        provider: "ifood",
+        enabled: true,
+        identifier: "merchant-alpha-01",
+        credential: "super-secret-ifood-token-9988",
+        notes: "Loja matriz",
+        actor: "admin@alpha.com",
+      },
+      pool
+    );
+
+    expect(saved.record.status).toBe("active");
+    expect(saved.record.credentialConfigured).toBe(true);
+    expect(saved.record.credentialPreview).toBe("••••9988");
+    expect(JSON.stringify(saved.record)).not.toContain("super-secret");
+
+    const listed = await listTenantIntegrations("tenant-alpha", pool);
+    expect(listed.items.ifood.status).toBe("active");
+    expect(listed.items.ifood.credentialPreview).toBe("••••9988");
+    expect(JSON.stringify(listed)).not.toContain("super-secret");
+  });
+
+  it("garante isolamento estrito por client_id em leitura, escrita, teste de conexão e histórico/fila", async () => {
+    const { pool } = createInMemoryIntegrationsPool();
+
+    // Configura e sincroniza iFood apenas no tenant-a
+    await saveTenantIntegration(
+      {
+        clientId: "tenant-a",
+        provider: "ifood",
+        enabled: true,
+        identifier: "merchant-a",
+        credential: "token-a-1234",
+        actor: "admin@a.com",
+      },
+      pool
+    );
+    await enqueueIntegrationSync(
+      {
+        clientId: "tenant-a",
+        provider: "ifood",
+        action: "manual_sync",
+        executeImmediately: true,
+        actor: "admin@a.com",
+      },
+      pool
+    );
+
+    // Configura Bling apenas no tenant-b
+    await saveTenantIntegration(
+      {
+        clientId: "tenant-b",
+        provider: "bling",
+        enabled: true,
+        identifier: "bling-b",
+        credential: "token-b-5678",
+        actor: "admin@b.com",
+      },
+      pool
+    );
+
+    const listA = await listTenantIntegrations("tenant-a", pool);
+    const listB = await listTenantIntegrations("tenant-b", pool);
+
+    expect(listA.items.ifood.status).toBe("active");
+    expect(listA.items.bling.status).toBe("disconnected");
+    expect(listA.history.every((h) => h.clientId === "tenant-a")).toBe(true);
+    expect(listA.queue.every((q) => q.clientId === "tenant-a")).toBe(true);
+
+    expect(listB.items.bling.status).toBe("active");
+    expect(listB.items.ifood.status).toBe("disconnected");
+    expect(listB.history.every((h) => h.clientId === "tenant-b")).toBe(true);
+    expect(listB.queue).toHaveLength(0);
+
+    // Tentar executar um job do tenant-a passando clientId = tenant-b não encontra nada
+    const jobA = listA.queue[0];
+    const crossTenantAttempt = await executeIntegrationSyncJob(
+      { jobId: jobA.jobId, clientId: "tenant-b" },
+      pool
+    );
+    expect(crossTenantAttempt.job).toBeNull();
+  });
+
+  it("testa conexão (incluindo URL do Site do Cliente), alterna status, revalida em lote e limpa credenciais", async () => {
+    const { pool } = createInMemoryIntegrationsPool();
+
+    // URL inválida no Site do Cliente -> warning / attention
+    const invalidSiteTest = await testTenantIntegrationConnection(
+      {
+        clientId: "tenant-site",
+        provider: "client_website",
+        identifier: "dominio-sem-protocolo",
+        credential: "widget-key-1234",
+        enabled: true,
+        actor: "admin@site.com",
+      },
+      pool
+    );
+    expect(invalidSiteTest.ok).toBe(false);
+    expect(invalidSiteTest.status).toBe("attention");
+    expect(invalidSiteTest.resultStatus).toBe("warning");
+
+    // URL válida -> success / active
+    const validSiteTest = await testTenantIntegrationConnection(
+      {
+        clientId: "tenant-site",
+        provider: "client_website",
+        identifier: "https://empresa.com.br",
+        credential: "widget-key-1234",
+        enabled: true,
+        actor: "admin@site.com",
+      },
+      pool
+    );
+    expect(validSiteTest.ok).toBe(true);
+    expect(validSiteTest.status).toBe("active");
+    expect(validSiteTest.resultStatus).toBe("success");
+
+    // Ativar Shopee sem credenciais -> attention
+    const toggled = await toggleTenantIntegration(
+      { clientId: "tenant-site", provider: "shopee", enabled: true, actor: "admin@site.com" },
+      pool
+    );
+    expect(toggled.record.status).toBe("attention");
+
+    const rechecked = await recheckAllTenantIntegrations(
+      { clientId: "tenant-site", actor: "admin@site.com" },
+      pool
+    );
+    expect(rechecked.summary.attention).toBe(1);
+
+    const cleared = await clearTenantIntegration(
+      { clientId: "tenant-site", provider: "shopee", actor: "admin@site.com" },
+      pool
+    );
+    expect(cleared.record.status).toBe("disconnected");
+    expect(cleared.record.credentialConfigured).toBe(false);
+  });
+
+  it("processa fila de sincronização de forma segura para integrações ativas e desconectadas sem derrubar o worker", async () => {
+    const { pool } = createInMemoryIntegrationsPool();
+
+    // 1. Integração desconectada -> finaliza com warning sem lançar erro
+    const disconnectedEnqueue = await enqueueIntegrationSync(
+      {
+        clientId: "tenant-q",
+        provider: "amazon",
+        action: "manual_sync",
+        executeImmediately: false,
+        actor: "admin@q.com",
+      },
+      pool
+    );
+    expect(disconnectedEnqueue.job.status).toBe("pending");
+
+    // 2. Deduplicação evita duplicar job pendente para mesmo client_id + provider
+    const duplicateEnqueue = await enqueueIntegrationSync(
+      {
+        clientId: "tenant-q",
+        provider: "amazon",
+        action: "manual_sync",
+        executeImmediately: false,
+        actor: "admin@q.com",
+      },
+      pool
+    );
+    expect(duplicateEnqueue.deduplicated).toBe(true);
+    expect(duplicateEnqueue.job.jobId).toBe(disconnectedEnqueue.job.jobId);
+
+    // 3. Integração ativa na fila
+    await saveTenantIntegration(
+      {
+        clientId: "tenant-q",
+        provider: "mercado_livre",
+        enabled: true,
+        identifier: "MLB-9999",
+        credential: "ml-token-7788",
+        actor: "admin@q.com",
+      },
+      pool
+    );
+    await enqueueIntegrationSync(
+      {
+        clientId: "tenant-q",
+        provider: "mercado_livre",
+        action: "scheduled_sync",
+        executeImmediately: false,
+        actor: "worker",
+      },
+      pool
+    );
+
+    // Worker processa ambos com segurança
+    const tickResult = await runIntegrationSyncQueueTick(pool, { allowInTest: true });
+    expect(tickResult.processed).toBe(2);
+    expect(tickResult.failed).toBe(0);
+
+    const historyAmazon = await listIntegrationSyncHistory(
+      { clientId: "tenant-q", provider: "amazon" },
+      pool
+    );
+    expect(historyAmazon.queue[0].status).toBe("completed");
+    expect(historyAmazon.queue[0].resultStatus).toBe("warning");
+    expect(historyAmazon.history[0].status).toBe("warning");
+
+    const listQ = await listTenantIntegrations("tenant-q", pool);
+    expect(listQ.items.mercado_livre.lastSyncedAt).not.toBeNull();
+    expect(listQ.items.amazon.lastSyncedAt).toBeNull();
+  });
+});
+

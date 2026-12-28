@@ -4,11 +4,15 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   Globe,
+  History,
   Info,
+  ListChecks,
   Loader2,
+  Play,
   Plug,
   Receipt,
   RefreshCw,
@@ -20,8 +24,10 @@ import {
   Trash2,
   UtensilsCrossed,
   WifiOff,
+  XCircle,
   Zap,
 } from "lucide-react";
+import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -46,20 +52,22 @@ import {
 import { cn } from "@/lib/utils";
 import {
   ADMIN_INTEGRATION_CATALOG,
+  INTEGRATION_CATALOG_BY_ID,
   INTEGRATION_CATEGORIES,
-  applyIntegrationConfigUpdate,
-  clearIntegrationRecord,
-  deriveIntegrationStatus,
+  createDefaultTenantIntegrations,
   filterAdminIntegrations,
-  readTenantIntegrations,
+  formatIntegrationDateTime,
+  formatIntegrationJobStatusLabel,
+  formatIntegrationSyncActionLabel,
   summarizeTenantIntegrations,
-  toggleIntegrationEnabled,
-  writeTenantIntegrations,
   type IntegrationCategoryId,
   type IntegrationConfigDraft,
   type IntegrationConnectionStatus,
   type IntegrationPlatformDefinition,
   type IntegrationPlatformId,
+  type IntegrationSyncHistoryRecord,
+  type IntegrationSyncJobRecord,
+  type IntegrationSyncResultStatus,
   type TenantIntegrationRecord,
 } from "@/lib/admin-integrations";
 
@@ -68,10 +76,19 @@ export interface AdminIntegrationsTenantOption {
   company: string;
 }
 
+export interface AdminIntegrationsInitialSnapshot {
+  items?: Record<IntegrationPlatformId, TenantIntegrationRecord>;
+  queue?: IntegrationSyncJobRecord[];
+  history?: IntegrationSyncHistoryRecord[];
+  checkedAt?: string;
+}
+
 interface AdminIntegrationsTabProps {
   tenantKey: string;
   companyName?: string | null;
   availableTenants?: AdminIntegrationsTenantOption[];
+  scope?: "tenant" | "megaadmin";
+  initialSnapshot?: AdminIntegrationsInitialSnapshot;
 }
 
 function getPlatformIcon(platformId: IntegrationPlatformId) {
@@ -96,7 +113,7 @@ function getPlatformIcon(platformId: IntegrationPlatformId) {
   }
 }
 
-function formatCheckTime(iso: string | null): string | null {
+function formatCheckTime(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return null;
@@ -141,10 +158,37 @@ function StatusPill({ status }: { status: IntegrationConnectionStatus }) {
   );
 }
 
+function SyncResultBadge({ status }: { status: IntegrationSyncResultStatus }) {
+  if (status === "success") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+        <CheckCircle2 className="h-3 w-3" />
+        Sucesso
+      </span>
+    );
+  }
+  if (status === "error") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/12 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+        <XCircle className="h-3 w-3" />
+        Erro
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+      <AlertTriangle className="h-3 w-3" />
+      Atenção
+    </span>
+  );
+}
+
 export function AdminIntegrationsTab({
   tenantKey,
   companyName,
   availableTenants,
+  scope = "tenant",
+  initialSnapshot,
 }: AdminIntegrationsTabProps) {
   const tenantOptions = useMemo(
     () => (availableTenants ?? []).filter((item) => Boolean(item.clientId)),
@@ -169,16 +213,57 @@ export function AdminIntegrationsTab({
     return match?.company || companyName || null;
   }, [tenantOptions, activeClientId, companyName]);
 
-  const [records, setRecords] = useState<Record<IntegrationPlatformId, TenantIntegrationRecord>>(() =>
-    readTenantIntegrations(activeClientId)
+  const isMegaAdmin = scope === "megaadmin";
+  const hasTrpcClient = Boolean(
+    typeof window !== "undefined" &&
+      (trpc as any)?.integrations?.list?.useQuery &&
+      (trpc as any)?.admin?.integrations?.list?.useQuery
   );
+
+  // Queries isoladas por escopo (MegaDesk Admin -> ctx.tenantId | MegaAdmin -> clientId selecionado)
+  const tenantListQuery = trpc.integrations?.list?.useQuery?.(undefined, {
+    enabled: !isMegaAdmin && Boolean(activeClientId) && !initialSnapshot,
+    staleTime: 10_000,
+    refetchOnWindowFocus: true,
+  });
+
+  const adminListQuery = trpc.admin?.integrations?.list?.useQuery?.(
+    { clientId: activeClientId },
+    {
+      enabled: isMegaAdmin && Boolean(activeClientId) && !initialSnapshot,
+      staleTime: 10_000,
+      refetchOnWindowFocus: true,
+    }
+  );
+
+  const activeListQuery = isMegaAdmin ? adminListQuery : tenantListQuery;
+
+  // Mutations (ambos escopos para manter regras dos hooks estáveis)
+  const tenantSaveMut = trpc.integrations?.saveConfig?.useMutation?.();
+  const adminSaveMut = trpc.admin?.integrations?.saveConfig?.useMutation?.();
+
+  const tenantToggleMut = trpc.integrations?.toggleEnabled?.useMutation?.();
+  const adminToggleMut = trpc.admin?.integrations?.toggleEnabled?.useMutation?.();
+
+  const tenantClearMut = trpc.integrations?.clearConfig?.useMutation?.();
+  const adminClearMut = trpc.admin?.integrations?.clearConfig?.useMutation?.();
+
+  const tenantTestMut = trpc.integrations?.testConnection?.useMutation?.();
+  const adminTestMut = trpc.admin?.integrations?.testConnection?.useMutation?.();
+
+  const tenantRecheckAllMut = trpc.integrations?.recheckAll?.useMutation?.();
+  const adminRecheckAllMut = trpc.admin?.integrations?.recheckAll?.useMutation?.();
+
+  const tenantEnqueueSyncMut = trpc.integrations?.enqueueSync?.useMutation?.();
+  const adminEnqueueSyncMut = trpc.admin?.integrations?.enqueueSync?.useMutation?.();
+
   const [categoryFilter, setCategoryFilter] = useState<"all" | IntegrationCategoryId>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | IntegrationConnectionStatus>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastGlobalCheckAt, setLastGlobalCheckAt] = useState<string>(() =>
-    new Date().toISOString()
-  );
+  const [historyProviderFilter, setHistoryProviderFilter] = useState<"all" | IntegrationPlatformId>("all");
+  const [activityTab, setActivityTab] = useState<"history" | "queue">("history");
+  const [syncingProviderId, setSyncingProviderId] = useState<IntegrationPlatformId | null>(null);
+  const [togglingProviderId, setTogglingProviderId] = useState<IntegrationPlatformId | null>(null);
 
   // Modal de configuração por plataforma
   const [editingPlatform, setEditingPlatform] = useState<IntegrationPlatformDefinition | null>(null);
@@ -189,27 +274,41 @@ export function AdminIntegrationsTab({
     notes: "",
   });
   const [showCredential, setShowCredential] = useState(false);
-  const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{
-    status: IntegrationConnectionStatus;
+    status: IntegrationSyncResultStatus;
     message: string;
   } | null>(null);
 
   useEffect(() => {
-    setRecords(readTenantIntegrations(activeClientId));
     setEditingPlatform(null);
     setTestFeedback(null);
-    setLastGlobalCheckAt(new Date().toISOString());
+    setHistoryProviderFilter("all");
   }, [activeClientId]);
 
-  const persistRecords = (
-    nextRecords: Record<IntegrationPlatformId, TenantIntegrationRecord>
-  ) => {
-    setRecords(nextRecords);
-    writeTenantIntegrations(activeClientId, nextRecords);
-  };
+  const records: Record<IntegrationPlatformId, TenantIntegrationRecord> = useMemo(() => {
+    if (initialSnapshot?.items) return initialSnapshot.items;
+    if (activeListQuery?.data?.items) return activeListQuery.data.items;
+    return createDefaultTenantIntegrations();
+  }, [initialSnapshot?.items, activeListQuery?.data?.items]);
+
+  const queueJobs: IntegrationSyncJobRecord[] = useMemo(() => {
+    if (initialSnapshot?.queue) return initialSnapshot.queue;
+    return activeListQuery?.data?.queue ?? [];
+  }, [initialSnapshot?.queue, activeListQuery?.data?.queue]);
+
+  const historyEntries: IntegrationSyncHistoryRecord[] = useMemo(() => {
+    if (initialSnapshot?.history) return initialSnapshot.history;
+    return activeListQuery?.data?.history ?? [];
+  }, [initialSnapshot?.history, activeListQuery?.data?.history]);
+
+  const lastGlobalCheckAt =
+    initialSnapshot?.checkedAt ?? activeListQuery?.data?.checkedAt ?? null;
 
   const summary = useMemo(() => summarizeTenantIntegrations(records), [records]);
+  const pendingQueueJobsCount = useMemo(
+    () => queueJobs.filter((job) => job.status === "pending" || job.status === "running").length,
+    [queueJobs]
+  );
 
   const visibleItems = useMemo(
     () =>
@@ -222,51 +321,133 @@ export function AdminIntegrationsTab({
     [records, categoryFilter, statusFilter, searchQuery]
   );
 
-  const handleRefreshAllStatus = () => {
-    if (isRefreshing) return;
-    setIsRefreshing(true);
-    window.setTimeout(() => {
-      const nowIso = new Date().toISOString();
-      const reloaded = readTenantIntegrations(activeClientId);
-      const checked = { ...reloaded };
-      for (const def of ADMIN_INTEGRATION_CATALOG) {
-        const current = checked[def.id];
-        const derived = deriveIntegrationStatus({
-          enabled: current.enabled,
-          identifier: current.identifier,
-          credentialConfigured: current.credentialConfigured,
-        });
-        checked[def.id] = {
-          ...current,
-          status: derived.status,
-          statusMessage: derived.statusMessage,
-          lastCheckedAt: nowIso,
-        };
-      }
-      persistRecords(checked);
-      setLastGlobalCheckAt(nowIso);
-      setIsRefreshing(false);
-      const nextSummary = summarizeTenantIntegrations(checked);
-      toast.success(
-        `Status verificado: ${nextSummary.active} ativa(s), ${nextSummary.attention} em atenção e ${nextSummary.disconnected} sem conexão.`
-      );
-    }, 350);
+  const filteredHistory = useMemo(
+    () =>
+      historyProviderFilter === "all"
+        ? historyEntries
+        : historyEntries.filter((entry) => entry.provider === historyProviderFilter),
+    [historyEntries, historyProviderFilter]
+  );
+
+  const filteredQueue = useMemo(
+    () =>
+      historyProviderFilter === "all"
+        ? queueJobs
+        : queueJobs.filter((job) => job.provider === historyProviderFilter),
+    [queueJobs, historyProviderFilter]
+  );
+
+  const editingPlatformHistory = useMemo(
+    () =>
+      editingPlatform
+        ? historyEntries.filter((entry) => entry.provider === editingPlatform.id).slice(0, 5)
+        : [],
+    [editingPlatform, historyEntries]
+  );
+
+  const refetchCurrentTenant = async () => {
+    await activeListQuery?.refetch?.();
   };
 
-  const handleQuickToggle = (platform: IntegrationPlatformDefinition, nextEnabled: boolean) => {
-    const current = records[platform.id];
-    const updatedRecord = toggleIntegrationEnabled(current, nextEnabled);
-    const nextRecords = { ...records, [platform.id]: updatedRecord };
-    persistRecords(nextRecords);
+  const isRefreshing =
+    Boolean(activeListQuery?.isFetching) ||
+    Boolean(tenantRecheckAllMut?.isPending) ||
+    Boolean(adminRecheckAllMut?.isPending);
 
-    if (updatedRecord.status === "active") {
-      toast.success(`${platform.name} marcada como Ativa.`);
-    } else if (updatedRecord.status === "attention") {
-      toast.warning(
-        `${platform.name} habilitada com Atenção: abra "Configurar" para preencher identificador e credencial.`
+  const isSaving =
+    Boolean(tenantSaveMut?.isPending) || Boolean(adminSaveMut?.isPending);
+
+  const isClearing =
+    Boolean(tenantClearMut?.isPending) || Boolean(adminClearMut?.isPending);
+
+  const isTestingConnection =
+    Boolean(tenantTestMut?.isPending) || Boolean(adminTestMut?.isPending);
+
+  const handleRefreshAllStatus = async () => {
+    if (!activeClientId || isRefreshing) return;
+    try {
+      const result = isMegaAdmin
+        ? await adminRecheckAllMut.mutateAsync({ clientId: activeClientId })
+        : await tenantRecheckAllMut.mutateAsync();
+      await refetchCurrentTenant();
+      toast.success(
+        `Status verificado: ${result.summary.active} ativa(s), ${result.summary.attention} em atenção e ${result.summary.disconnected} sem conexão.`
       );
-    } else {
-      toast.info(`${platform.name} desativada (Sem conexão).`);
+    } catch (error: any) {
+      toast.error(error?.message || "Não foi possível verificar o status das integrações.");
+    }
+  };
+
+  const handleQuickToggle = async (
+    platform: IntegrationPlatformDefinition,
+    nextEnabled: boolean
+  ) => {
+    if (!activeClientId) return;
+    setTogglingProviderId(platform.id);
+    try {
+      const result = isMegaAdmin
+        ? await adminToggleMut.mutateAsync({
+            clientId: activeClientId,
+            provider: platform.id,
+            enabled: nextEnabled,
+          })
+        : await tenantToggleMut.mutateAsync({
+            provider: platform.id,
+            enabled: nextEnabled,
+          });
+      await refetchCurrentTenant();
+
+      if (result.record.status === "active") {
+        toast.success(`${platform.name} marcada como Ativa.`);
+      } else if (result.record.status === "attention") {
+        toast.warning(
+          `${platform.name} habilitada com Atenção: abra "Configurar" para preencher identificador e credencial.`
+        );
+      } else {
+        toast.info(`${platform.name} desativada (Sem conexão).`);
+      }
+    } catch (error: any) {
+      toast.error(error?.message || `Não foi possível alterar o status de ${platform.name}.`);
+    } finally {
+      setTogglingProviderId(null);
+    }
+  };
+
+  const handleEnqueueSync = async (
+    platform: IntegrationPlatformDefinition,
+    action: "manual_sync" | "health_check" = "manual_sync"
+  ) => {
+    if (!activeClientId || syncingProviderId) return;
+    setSyncingProviderId(platform.id);
+    try {
+      const result = isMegaAdmin
+        ? await adminEnqueueSyncMut.mutateAsync({
+            clientId: activeClientId,
+            provider: platform.id,
+            action,
+            executeImmediately: true,
+          })
+        : await tenantEnqueueSyncMut.mutateAsync({
+            provider: platform.id,
+            action,
+            executeImmediately: true,
+          });
+      await refetchCurrentTenant();
+
+      const outcome = result.job.resultStatus;
+      const summaryMsg =
+        result.job.resultSummary || `Verificação de ${platform.name} registrada na fila.`;
+      if (outcome === "success") {
+        toast.success(summaryMsg);
+      } else if (outcome === "error") {
+        toast.error(summaryMsg);
+      } else {
+        toast.warning(summaryMsg);
+      }
+    } catch (error: any) {
+      toast.error(error?.message || `Não foi possível enfileirar sincronização de ${platform.name}.`);
+    } finally {
+      setSyncingProviderId(null);
     }
   };
 
@@ -283,67 +464,90 @@ export function AdminIntegrationsTab({
     setTestFeedback(null);
   };
 
-  const handleTestConnection = () => {
-    if (!editingPlatform || isTestingConnection) return;
-    setIsTestingConnection(true);
-    const current = records[editingPlatform.id];
-    window.setTimeout(() => {
-      const credentialReady =
-        draft.credential.trim().length > 0 || current.credentialConfigured;
-      const derived = deriveIntegrationStatus({
-        enabled: true,
+  const handleTestConnection = async () => {
+    if (!editingPlatform || !activeClientId || isTestingConnection) return;
+    try {
+      const payload = {
+        provider: editingPlatform.id,
         identifier: draft.identifier,
-        credentialConfigured: credentialReady,
+        credential: draft.credential || undefined,
+        enabled: true,
+        persistCheck: false,
+      };
+      const result = isMegaAdmin
+        ? await adminTestMut.mutateAsync({ clientId: activeClientId, ...payload })
+        : await tenantTestMut.mutateAsync(payload);
+
+      setTestFeedback({
+        status: result.resultStatus,
+        message: result.message,
       });
-      setIsTestingConnection(false);
-      if (derived.status === "active") {
-        setTestFeedback({
-          status: "active",
-          message:
-            "Validação base concluída com sucesso. A sincronização automática e webhooks desta plataforma entram na próxima etapa.",
-        });
-        toast.success(`Teste base de ${editingPlatform.name} concluído.`);
+      await refetchCurrentTenant();
+
+      if (result.resultStatus === "success") {
+        toast.success(result.message);
+      } else if (result.resultStatus === "error") {
+        toast.error(result.message);
       } else {
-        setTestFeedback({
-          status: "attention",
-          message: derived.statusMessage,
-        });
-        toast.warning(derived.statusMessage);
+        toast.warning(result.message);
       }
-    }, 320);
-  };
-
-  const handleSaveConfig = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!editingPlatform) return;
-    const current = records[editingPlatform.id];
-    const updatedRecord = applyIntegrationConfigUpdate(current, draft);
-    const nextRecords = { ...records, [editingPlatform.id]: updatedRecord };
-    persistRecords(nextRecords);
-    setEditingPlatform(null);
-    setTestFeedback(null);
-
-    if (updatedRecord.status === "active") {
-      toast.success(
-        `${editingPlatform.name} salva como Ativa. A sincronização automática completa será liberada na próxima etapa.`
-      );
-    } else if (updatedRecord.status === "attention") {
-      toast.warning(
-        `${editingPlatform.name} salva em Atenção: ${updatedRecord.statusMessage}`
-      );
-    } else {
-      toast.success(`Configuração de ${editingPlatform.name} salva.`);
+    } catch (error: any) {
+      toast.error(error?.message || `Erro ao testar conexão de ${editingPlatform.name}.`);
     }
   };
 
-  const handleClearConfig = () => {
-    if (!editingPlatform) return;
-    const cleared = clearIntegrationRecord(editingPlatform.id);
-    const nextRecords = { ...records, [editingPlatform.id]: cleared };
-    persistRecords(nextRecords);
-    setDraft({ enabled: false, identifier: "", credential: "", notes: "" });
-    setTestFeedback(null);
-    toast.info(`Credenciais e vínculo de ${editingPlatform.name} removidos.`);
+  const handleSaveConfig = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingPlatform || !activeClientId || isSaving) return;
+    try {
+      const payload = {
+        provider: editingPlatform.id,
+        enabled: draft.enabled,
+        identifier: draft.identifier,
+        credential: draft.credential || undefined,
+        notes: draft.notes,
+      };
+      const result = isMegaAdmin
+        ? await adminSaveMut.mutateAsync({ clientId: activeClientId, ...payload })
+        : await tenantSaveMut.mutateAsync(payload);
+      await refetchCurrentTenant();
+      setEditingPlatform(null);
+      setTestFeedback(null);
+
+      if (result.record.status === "active") {
+        toast.success(
+          `${editingPlatform.name} salva como Ativa e pronta para sincronização.`
+        );
+      } else if (result.record.status === "attention") {
+        toast.warning(
+          `${editingPlatform.name} salva em Atenção: ${result.record.statusMessage}`
+        );
+      } else {
+        toast.success(`Configuração de ${editingPlatform.name} salva.`);
+      }
+    } catch (error: any) {
+      toast.error(error?.message || `Não foi possível salvar ${editingPlatform.name}.`);
+    }
+  };
+
+  const handleClearConfig = async () => {
+    if (!editingPlatform || !activeClientId || isClearing) return;
+    try {
+      if (isMegaAdmin) {
+        await adminClearMut.mutateAsync({
+          clientId: activeClientId,
+          provider: editingPlatform.id,
+        });
+      } else {
+        await tenantClearMut.mutateAsync({ provider: editingPlatform.id });
+      }
+      await refetchCurrentTenant();
+      setDraft({ enabled: false, identifier: "", credential: "", notes: "" });
+      setTestFeedback(null);
+      toast.info(`Credenciais e vínculo de ${editingPlatform.name} removidos.`);
+    } catch (error: any) {
+      toast.error(error?.message || `Não foi possível limpar ${editingPlatform.name}.`);
+    }
   };
 
   const formattedLastGlobalCheck = formatCheckTime(lastGlobalCheckAt);
@@ -387,9 +591,17 @@ export function AdminIntegrationsTab({
                       ? `${summary.attention} em atenção`
                       : "Nenhuma ativa"}
                 </Badge>
+                {pendingQueueJobsCount > 0 && (
+                  <Badge
+                    variant="outline"
+                    className="text-[11px] font-semibold border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-300"
+                  >
+                    {pendingQueueJobsCount} na fila
+                  </Badge>
+                )}
               </div>
               <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                Gerencie o status e as credenciais das plataformas conectadas à sua operação
+                Gerencie credenciais criptografadas, testes de conexão e fila de sincronização
                 {activeCompanyLabel ? ` (${activeCompanyLabel})` : ""}.
                 {formattedLastGlobalCheck ? ` Última verificação às ${formattedLastGlobalCheck}.` : ""}
               </p>
@@ -424,8 +636,8 @@ export function AdminIntegrationsTab({
               variant="outline"
               size="sm"
               data-testid="integrations-refresh-status-btn"
-              onClick={handleRefreshAllStatus}
-              disabled={isRefreshing}
+              onClick={() => void handleRefreshAllStatus()}
+              disabled={isRefreshing || !activeClientId}
               className="h-9 rounded-xl text-xs font-semibold gap-1.5 cursor-pointer"
             >
               <RefreshCw className={cn("w-3.5 h-3.5", isRefreshing && "animate-spin")} />
@@ -504,11 +716,32 @@ export function AdminIntegrationsTab({
           })}
         </div>
 
+        {/* Erro seguro de carregamento, caso ocorra */}
+        {activeListQuery?.isError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-200"
+          >
+            <span>
+              Não foi possível carregar os dados mais recentes das integrações. Tente atualizar novamente.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void refetchCurrentTenant()}
+              className="h-7 rounded-lg text-xs cursor-pointer"
+            >
+              Tentar novamente
+            </Button>
+          </div>
+        )}
+
         {/* Nota informativa discreta da etapa */}
         <div className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
           <Info className="h-4 w-4 shrink-0 mt-0.5 text-blue-500 dark:text-blue-400" />
           <span>
-            Configure aqui os identificadores e credenciais base de cada canal. A sincronização automática de pedidos, estoque e webhooks em tempo real será conectada na próxima etapa.
+            As configurações, credenciais criptografadas, testes de conexão e a fila de sincronização já estão ativos por empresa. Os conectores específicos de cada plataforma externa serão liberados na próxima etapa.
           </span>
         </div>
       </div>
@@ -549,8 +782,13 @@ export function AdminIntegrationsTab({
         </div>
       </div>
 
-      {/* Grid de Plataformas */}
-      {visibleItems.length === 0 ? (
+      {/* Estado de carregamento inicial */}
+      {hasTrpcClient && activeListQuery?.isLoading && !initialSnapshot ? (
+        <div className="rounded-2xl border border-border bg-card p-10 text-center text-xs text-muted-foreground">
+          <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2 text-blue-500" />
+          Carregando integrações da empresa...
+        </div>
+      ) : visibleItems.length === 0 ? (
         <div
           data-testid="integrations-empty-state"
           className="rounded-2xl border border-dashed border-border bg-card/60 p-10 text-center space-y-3"
@@ -587,7 +825,10 @@ export function AdminIntegrationsTab({
         >
           {visibleItems.map(({ definition, record }) => {
             const Icon = getPlatformIcon(definition.id);
-            const checkedTime = formatCheckTime(record.lastCheckedAt);
+            const checkedLabel = formatIntegrationDateTime(record.lastCheckedAt);
+            const syncedLabel = formatIntegrationDateTime(record.lastSyncedAt);
+            const isSyncingThis = syncingProviderId === definition.id;
+            const isTogglingThis = togglingProviderId === definition.id;
             return (
               <article
                 key={definition.id}
@@ -630,29 +871,50 @@ export function AdminIntegrationsTab({
                     {definition.description}
                   </p>
 
-                  {/* Resumo de estado atual / credencial */}
-                  <div className="rounded-xl border border-border/70 bg-muted/25 px-3 py-2.5 space-y-1">
+                  {/* Resumo de estado atual / credencial / última verificação e sync */}
+                  <div className="rounded-xl border border-border/70 bg-muted/25 px-3 py-2.5 space-y-1.5">
                     <p className="text-[11px] font-medium text-foreground/90 leading-snug">
                       {record.statusMessage}
                     </p>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
                       <span className="truncate font-mono">
                         {record.identifier
                           ? `Conta: ${record.identifier}`
                           : "Sem identificador salvo"}
                       </span>
-                      {checkedTime && <span className="shrink-0">Verificado {checkedTime}</span>}
+                      {record.credentialConfigured && (
+                        <span className="shrink-0 font-mono text-emerald-600 dark:text-emerald-400">
+                          Chave {record.credentialPreview || "••••"}
+                        </span>
+                      )}
                     </div>
+                    {(checkedLabel || syncedLabel) && (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground pt-0.5 border-t border-border/50">
+                        {checkedLabel && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-2.5 w-2.5" />
+                            Verificado {checkedLabel}
+                          </span>
+                        )}
+                        {syncedLabel && (
+                          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            Sync {syncedLabel}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Rodapé do Card: Toggle Rápido + Configurar */}
-                <div className="mt-4 pt-3.5 border-t border-border/80 flex items-center justify-between gap-3">
+                {/* Rodapé do Card: Toggle Rápido + Sincronizar + Configurar */}
+                <div className="mt-4 pt-3.5 border-t border-border/80 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Switch
                       variant="status"
                       checked={record.enabled}
-                      onCheckedChange={(checked) => handleQuickToggle(definition, checked)}
+                      disabled={isTogglingThis}
+                      onCheckedChange={(checked) => void handleQuickToggle(definition, checked)}
                       aria-label={`Ativar ou desativar ${definition.name}`}
                       data-testid={`integration-toggle-${definition.id}`}
                     />
@@ -668,23 +930,215 @@ export function AdminIntegrationsTab({
                     </span>
                   </div>
 
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    data-testid={`integration-configure-${definition.id}`}
-                    onClick={() => openConfigModal(definition)}
-                    className="h-8 rounded-xl text-xs font-semibold gap-1.5 cursor-pointer"
-                  >
-                    <SlidersHorizontal className="h-3.5 w-3.5" />
-                    <span>Configurar</span>
-                  </Button>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid={`integration-sync-${definition.id}`}
+                      disabled={isSyncingThis || !activeClientId}
+                      onClick={() => void handleEnqueueSync(definition, "manual_sync")}
+                      title={`Sincronizar / verificar ${definition.name}`}
+                      className="h-8 px-2.5 rounded-xl text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground cursor-pointer"
+                    >
+                      {isSyncingThis ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Play className="h-3 w-3" />
+                      )}
+                      <span className="hidden sm:inline">Sincronizar</span>
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid={`integration-configure-${definition.id}`}
+                      onClick={() => openConfigModal(definition)}
+                      className="h-8 rounded-xl text-xs font-semibold gap-1.5 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>Configurar</span>
+                    </Button>
+                  </div>
                 </div>
               </article>
             );
           })}
         </div>
       )}
+
+      {/* Painel de Fila & Histórico de Sincronização */}
+      <section
+        data-testid="integrations-sync-activity-panel"
+        className="rounded-2xl border border-border bg-card p-5 sm:p-6 shadow-xs space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
+              <History className="h-4 w-4 text-blue-500" />
+              Fila &amp; Histórico de Sincronização
+            </h4>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Acompanhamento isolado por empresa de testes de conexão, alterações e execuções na fila.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-border bg-muted/40 p-0.5">
+              <button
+                type="button"
+                data-testid="integrations-activity-tab-history"
+                onClick={() => setActivityTab("history")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer",
+                  activityTab === "history"
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>Histórico ({filteredHistory.length})</span>
+              </button>
+              <button
+                type="button"
+                data-testid="integrations-activity-tab-queue"
+                onClick={() => setActivityTab("queue")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer",
+                  activityTab === "queue"
+                    ? "bg-card text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <ListChecks className="h-3.5 w-3.5" />
+                <span>Fila ({filteredQueue.length})</span>
+              </button>
+            </div>
+
+            <Select
+              value={historyProviderFilter}
+              onValueChange={(value) =>
+                setHistoryProviderFilter(value as "all" | IntegrationPlatformId)
+              }
+            >
+              <SelectTrigger
+                data-testid="integrations-history-provider-filter"
+                aria-label="Filtrar histórico por plataforma"
+                className="h-8 w-[180px] rounded-xl text-xs bg-background border-border"
+              >
+                <SelectValue placeholder="Todas as plataformas" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all" className="text-xs">
+                  Todas as plataformas
+                </SelectItem>
+                {ADMIN_INTEGRATION_CATALOG.map((item) => (
+                  <SelectItem key={item.id} value={item.id} className="text-xs">
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {activityTab === "history" ? (
+          filteredHistory.length === 0 ? (
+            <div
+              data-testid="integrations-history-empty"
+              className="rounded-xl border border-dashed border-border bg-muted/20 p-6 text-center text-xs text-muted-foreground"
+            >
+              Nenhum evento de sincronização ou verificação registrado ainda para esta empresa.
+            </div>
+          ) : (
+            <div
+              data-testid="integrations-history-list"
+              className="divide-y divide-border rounded-xl border border-border overflow-hidden"
+            >
+              {filteredHistory.slice(0, 12).map((entry) => {
+                const platformName =
+                  INTEGRATION_CATALOG_BY_ID[entry.provider]?.name ?? entry.provider;
+                return (
+                  <div
+                    key={entry.eventId}
+                    data-testid="integrations-history-row"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-card px-4 py-3 text-xs hover:bg-muted/30 transition-colors"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-foreground">{platformName}</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {formatIntegrationSyncActionLabel(entry.action)}
+                        </span>
+                        <SyncResultBadge status={entry.status} />
+                      </div>
+                      <p className="text-xs text-muted-foreground leading-snug">
+                        {entry.summary}
+                      </p>
+                    </div>
+                    <div className="flex sm:flex-col items-center sm:items-end gap-2 sm:gap-0.5 shrink-0 text-[11px] text-muted-foreground">
+                      <span className="tabular-nums">
+                        {formatIntegrationDateTime(entry.createdAt) ?? "Agora"}
+                      </span>
+                      {entry.triggeredBy && (
+                        <span className="truncate max-w-[160px] text-[10px]">
+                          {entry.triggeredBy}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : filteredQueue.length === 0 ? (
+          <div
+            data-testid="integrations-queue-empty"
+            className="rounded-xl border border-dashed border-border bg-muted/20 p-6 text-center text-xs text-muted-foreground"
+          >
+            Nenhum job enfileirado ainda. Use o botão &ldquo;Sincronizar&rdquo; em qualquer plataforma para enfileirar uma verificação segura.
+          </div>
+        ) : (
+          <div
+            data-testid="integrations-queue-list"
+            className="divide-y divide-border rounded-xl border border-border overflow-hidden"
+          >
+            {filteredQueue.slice(0, 12).map((job) => {
+              const platformName =
+                INTEGRATION_CATALOG_BY_ID[job.provider]?.name ?? job.provider;
+              return (
+                <div
+                  key={job.jobId}
+                  data-testid="integrations-queue-row"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-card px-4 py-3 text-xs hover:bg-muted/30 transition-colors"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-foreground">{platformName}</span>
+                      <Badge variant="outline" className="text-[10px] font-semibold">
+                        {formatIntegrationJobStatusLabel(job.status)}
+                      </Badge>
+                      {job.resultStatus && <SyncResultBadge status={job.resultStatus} />}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-snug">
+                      {job.resultSummary || "Aguardando processamento na fila segura."}
+                    </p>
+                  </div>
+                  <div className="flex sm:flex-col items-center sm:items-end gap-2 sm:gap-0.5 shrink-0 text-[11px] text-muted-foreground">
+                    <span className="tabular-nums">
+                      {formatIntegrationDateTime(job.finishedAt || job.createdAt) ?? "Agora"}
+                    </span>
+                    <span className="text-[10px]">
+                      Tentativas: {job.attempts}/{job.maxAttempts}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Modal de Configuração da Integração */}
       <Dialog
@@ -698,10 +1152,10 @@ export function AdminIntegrationsTab({
       >
         <DialogContent
           data-testid="integration-config-modal"
-          className="sm:max-w-lg bg-card text-foreground border border-border"
+          className="sm:max-w-lg bg-card text-foreground border border-border max-h-[90vh] overflow-y-auto"
         >
           {editingPlatform && (
-            <form onSubmit={handleSaveConfig} className="space-y-4">
+            <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-4">
               <DialogHeader>
                 <div className="flex items-center justify-between gap-3 pr-6">
                   <div className="flex items-center gap-3 min-w-0">
@@ -833,17 +1287,44 @@ export function AdminIntegrationsTab({
                   data-testid="integration-modal-test-feedback"
                   className={cn(
                     "flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs",
-                    testFeedback.status === "active"
+                    testFeedback.status === "success"
                       ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
-                      : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                      : testFeedback.status === "error"
+                        ? "border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-200"
+                        : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-200"
                   )}
                 >
-                  {testFeedback.status === "active" ? (
+                  {testFeedback.status === "success" ? (
                     <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                  ) : testFeedback.status === "error" ? (
+                    <XCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
                   ) : (
                     <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                   )}
                   <span>{testFeedback.message}</span>
+                </div>
+              )}
+
+              {/* Histórico recente da plataforma dentro do modal */}
+              {editingPlatformHistory.length > 0 && (
+                <div className="space-y-1.5 rounded-xl border border-border bg-muted/20 p-3">
+                  <p className="text-[11px] font-semibold text-foreground flex items-center gap-1.5">
+                    <History className="h-3.5 w-3.5 text-muted-foreground" />
+                    Últimos eventos de {editingPlatform.name}
+                  </p>
+                  <div className="space-y-1.5">
+                    {editingPlatformHistory.map((item) => (
+                      <div
+                        key={item.eventId}
+                        className="flex items-start justify-between gap-2 text-[11px] text-muted-foreground"
+                      >
+                        <span className="min-w-0 leading-snug">{item.summary}</span>
+                        <span className="shrink-0 tabular-nums text-[10px]">
+                          {formatIntegrationDateTime(item.createdAt)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -854,7 +1335,7 @@ export function AdminIntegrationsTab({
                     variant="outline"
                     size="sm"
                     data-testid="integration-modal-test-btn"
-                    onClick={handleTestConnection}
+                    onClick={() => void handleTestConnection()}
                     disabled={isTestingConnection}
                     className="text-xs rounded-xl gap-1.5 cursor-pointer"
                   >
@@ -872,7 +1353,8 @@ export function AdminIntegrationsTab({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={handleClearConfig}
+                      disabled={isClearing}
+                      onClick={() => void handleClearConfig()}
                       className="text-xs rounded-xl text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40 gap-1 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -894,10 +1376,12 @@ export function AdminIntegrationsTab({
                   <Button
                     type="submit"
                     size="sm"
+                    disabled={isSaving}
                     data-testid="integration-modal-save-btn"
-                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl cursor-pointer"
+                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl gap-1.5 cursor-pointer"
                   >
-                    Salvar configuração
+                    {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Salvar configuração</span>
                   </Button>
                 </div>
               </DialogFooter>
@@ -910,4 +1394,3 @@ export function AdminIntegrationsTab({
 }
 
 export default AdminIntegrationsTab;
-

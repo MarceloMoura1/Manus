@@ -1454,6 +1454,7 @@ export default function AdminPanel() {
             {active === "integrations" && (
               <div className="dark rounded-[2rem] border border-white/10 bg-slate-950/70 p-4 sm:p-6">
                 <AdminIntegrationsTab
+                  scope="megaadmin"
                   tenantKey={selectedClient?.clientId ?? clients[0]?.clientId ?? ""}
                   companyName={selectedClient?.company ?? clients[0]?.company ?? null}
                   availableTenants={clients.map((c: any) => ({

@@ -37,6 +37,10 @@ import {
   startCampaignQueueWorker,
   stopCampaignQueueWorker,
 } from "../modules/crm/campaigns/campaign-queue-worker";
+import {
+  startIntegrationSyncQueueWorker,
+  stopIntegrationSyncQueueWorker,
+} from "../modules/integrations/sync-queue-worker";
 import { createLegacyTypebotPathRedirect, createTypebotHostProxy } from "../modules/bot/typebot-proxy";
 import { createTypebotStorageProxy } from "../modules/bot/typebot-storage-proxy";
 export { typebotWorkspaceService } from "../modules/bot/typebot-workspace.service";
@@ -280,6 +284,7 @@ async function startServer() {
         stopRoutineScheduler();
         stopProspectingQueueWorker();
         stopCampaignQueueWorker();
+        stopIntegrationSyncQueueWorker();
         clearTenantConnections();
         await closePool();
         console.log("[Server] Pool de conexões MySQL encerrado com sucesso.");
@@ -300,6 +305,7 @@ async function startServer() {
     startRoutineScheduler();
     startProspectingQueueWorker();
     startCampaignQueueWorker();
+    startIntegrationSyncQueueWorker();
     const displayHost = listenHost || "localhost";
     console.log(`\nMegaDesk rodando em http://${displayHost}:${port}`);
     console.log(`Admin:  http://${displayHost}:${port}/admin\n`);
