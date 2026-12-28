@@ -12,8 +12,10 @@ describe("Module Navigation — CRM and ERP tab ordering", () => {
     expect(sequence).toEqual([
       { id: "summary", label: "Resumo" },
       { id: "clients", label: "Clientes" },
+      { id: "campaigns", label: "Campanhas" },
       { id: "proposals", label: "Propostas" },
       { id: "leads", label: "Leads" },
+      { id: "prospecting", label: "Prospecção B2B" },
       { id: "pipeline", label: "Funil de Vendas" },
       { id: "automations", label: "Automações e IA" },
       { id: "activities", label: "Atividades" },
@@ -34,8 +36,9 @@ describe("Module Navigation — CRM and ERP tab ordering", () => {
     expect(all.every(i => !i.hidden)).toBe(true);
     for (const { section, key } of CRM_SECTION_MODULES) {
       const items = getCrmTopbarItems({ onNavigate, enabledModules: ALL_MODULE_KEYS.filter(k => k !== key) });
+      const expectedHiddenIds = key === "crm.leads" ? new Set(["leads", "prospecting"]) : new Set([section]);
       expect(items.find(i => i.id === section)?.hidden).toBe(true);
-      expect(items.filter(i => i.id !== section).every(i => !i.hidden)).toBe(true);
+      expect(items.filter(i => !expectedHiddenIds.has(i.id)).every(i => !i.hidden)).toBe(true);
     }
   });
 
@@ -69,6 +72,10 @@ describe("Module Navigation — CRM and ERP tab ordering", () => {
     const activeItems = items
       .filter(item => !item.hidden && !item.disabled)
       .map(item => ({ id: item.id, label: item.label }));
+
+    // A aba inativa "Integrações" foi removida do ERP (migrada para Administração > Integrações)
+    expect(items.some(item => item.label === "Integrações" || item.id === "planned-Integrações")).toBe(false);
+    expect(items.some(item => item.disabled)).toBe(false);
 
     expect(activeItems).toEqual([
       { id: "summary", label: "Resumo" },

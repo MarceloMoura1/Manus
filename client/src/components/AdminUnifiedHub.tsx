@@ -22,6 +22,7 @@ import {
   Power,
   Trash2,
   Zap,
+  Plug,
 } from "lucide-react";
 import { CompanyKnowledgeCard } from "@/components/CompanyKnowledgeCard";
 import { Button } from "@/components/ui/button";
@@ -47,8 +48,9 @@ import {
   type TeamMemberSubmitPayload,
 } from "@/components/TeamMemberFormModal";
 import { WhatsAppAvatarPrivacyCard } from "@/components/WhatsAppAvatarPrivacyCard";
+import { AdminIntegrationsTab } from "@/components/AdminIntegrationsTab";
 
-export type AdminHubSubTab = "equipe" | "fluxos" | "whatsapp" | "ia_knowledge" | "ia_audit";
+export type AdminHubSubTab = "equipe" | "fluxos" | "whatsapp" | "integracoes" | "ia_knowledge" | "ia_audit";
 
 interface AdminUnifiedHubProps {
   tenantKey: string;
@@ -469,6 +471,7 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
           { id: "equipe" as const, label: "Equipe & Operadores", icon: Users },
           { id: "fluxos" as const, label: "Atendimento & Fluxos", icon: SlidersHorizontal },
           { id: "whatsapp" as const, label: "Conexão WhatsApp", icon: Smartphone },
+          { id: "integracoes" as const, label: "Integrações", icon: Plug },
           { id: "ia_knowledge" as const, label: "Base de Conhecimento da IA", icon: BookOpen },
           { id: "ia_audit" as const, label: "Consumo & Auditoria de IA", icon: Cpu },
         ].map((tab) => {
@@ -1407,6 +1410,14 @@ export function AdminUnifiedHub({ tenantKey, userName, nicheProfile, enabledModu
             <WhatsAppAvatarPrivacyCard testIdPrefix="admin-whatsapp-avatar-privacy" />
           </div>
         </div>
+      )}
+
+      {/* Conteúdo da Sub-Aba: Integrações */}
+      {subTab === "integracoes" && (
+        <AdminIntegrationsTab
+          tenantKey={tenantKey}
+          companyName={(clientInfoQuery.data as any)?.companyName ?? (clientInfoQuery.data as any)?.company ?? null}
+        />
       )}
 
       {/* Conteúdo da Sub-Aba: Base de Conhecimento da IA */}

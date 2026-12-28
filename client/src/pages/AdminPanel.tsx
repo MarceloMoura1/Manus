@@ -16,6 +16,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Plug,
   Plus,
   Radar,
   Settings,
@@ -43,6 +44,7 @@ import {
   MODULE_CATALOG,
 } from "@shared/tenant-modules";
 import { AdminsSection } from "./AdminsSection";
+import { AdminIntegrationsTab } from "@/components/AdminIntegrationsTab";
 import { AdminSettingsPage } from "./AdminSettingsPage";
 import { ClientEditPage } from "./ClientEditPage";
 import { HermesOfficePage } from "./HermesOfficePage";
@@ -73,7 +75,7 @@ type ModuleName = (typeof ALL_MODULES)[number];
 
 // MODULE_LABELS importado de @shared/const
 
-type Section = "dashboard" | "infra" | "hermes" | "clients" | "users" | "admins" | "backups" | "settings";
+type Section = "dashboard" | "infra" | "hermes" | "clients" | "users" | "integrations" | "admins" | "backups" | "settings";
 
 export type AdminAuditLog = {
   action: string;
@@ -471,6 +473,7 @@ const NAV_ITEMS = [
   { key: "users" as Section, label: "Usuários", icon: Users },
   { key: "hermes" as Section, label: "Escritório do Assistente", icon: Bot },
   { key: "admins" as Section, label: "Administradores", icon: ShieldCheck },
+  { key: "integrations" as Section, label: "Integrações", icon: Plug },
   { key: "settings" as Section, label: "Configurações", icon: Settings },
   { key: "backups" as Section, label: "Backups", icon: Database },
 ];
@@ -1274,7 +1277,7 @@ export default function AdminPanel() {
                   <div>
                     <p className="text-sm text-emerald-300">MegaAdmin</p>
                     <h2 className="mt-1 text-3xl font-semibold text-white">
-                      {active === "dashboard" ? "Dashboard administrativo" : active === "infra" ? "Infraestrutura e segurança" : active === "clients" ? "Clientes" : active === "users" ? "Usuários" : active === "admins" ? "Administradores" : active === "settings" ? "Configurações" : "Backups"}
+                      {active === "dashboard" ? "Dashboard administrativo" : active === "infra" ? "Infraestrutura e segurança" : active === "clients" ? "Clientes" : active === "users" ? "Usuários" : active === "integrations" ? "Integrações" : active === "admins" ? "Administradores" : active === "settings" ? "Configurações" : "Backups"}
                     </h2>
                     <p className="mt-2 text-sm text-slate-400">
                       Controle clientes, usuários e módulos com acesso sincronizado à MegaDesk.
@@ -1446,6 +1449,20 @@ export default function AdminPanel() {
 
             {/* Infraestrutura e seguran\u00e7a */}
             {active === "infra" && <AdminInfraPanel />}
+
+            {/* Integrações por cliente */}
+            {active === "integrations" && (
+              <div className="dark rounded-[2rem] border border-white/10 bg-slate-950/70 p-4 sm:p-6">
+                <AdminIntegrationsTab
+                  tenantKey={selectedClient?.clientId ?? clients[0]?.clientId ?? ""}
+                  companyName={selectedClient?.company ?? clients[0]?.company ?? null}
+                  availableTenants={clients.map((c: any) => ({
+                    clientId: c.clientId,
+                    company: c.company || c.clientId,
+                  }))}
+                />
+              </div>
+            )}
 
             {/* Admins */}
             {active === "admins" && (

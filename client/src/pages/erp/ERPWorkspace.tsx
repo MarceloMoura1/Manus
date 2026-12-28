@@ -82,7 +82,6 @@ import {
 import { isModuleEnabled, type TenantModuleKey } from "@shared/tenant-modules";
 
 export type ErpSection = "summary" | "clients" | "products" | "services" | "stock" | "suppliers" | "purchases" | "sales" | "finance" | "fiscal" | "reports";
-const planned = ["Integrações"];
 
 export function getErpTopbarItems({
   canAccessClients,
@@ -116,10 +115,7 @@ export function getErpTopbarItems({
     ...(canAccessClients && isEnabled("crm.clientes") ? [{ id:"clients" as const, label: "Clientes", icon: Users }] : []),
   ];
 
-  return [
-    ...available.map(item => ({ ...item, onSelect: () => onNavigate(item.id) })),
-    ...planned.map(label => ({ id: `planned-${label}`, label, disabled: true, unavailableReason: "Em preparação" })),
-  ];
+  return available.map(item => ({ ...item, onSelect: () => onNavigate(item.id) }));
 }
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const cents = (value: string) => { const normalized = value.replace(/\./g, "").replace(",", "."); const parsed = Number(normalized); return Number.isFinite(parsed) ? Math.round(parsed * 100) : -1; };
