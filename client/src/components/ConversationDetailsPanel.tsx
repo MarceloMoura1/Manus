@@ -411,16 +411,22 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
                 if (item.kind === "activity") return <ConversationActivityEvent key={item.id || i} event={item} compact />;
                 if (item.isInternalNote === true || item.type === "internal_note" || item.sender === "internal_note") {
                   return (
-                    <div key={item.id || i} className="flex justify-center">
-                      <div className="w-full max-w-[92%] rounded-xl border border-amber-300 border-l-4 border-l-amber-500 bg-amber-50 px-3.5 py-2.5 text-amber-950 shadow-xs dark:border-amber-600/60 dark:border-l-amber-400 dark:bg-amber-950/55 dark:text-amber-50 group-data-[theme=dark]:border-amber-600/60 group-data-[theme=dark]:border-l-amber-400 group-data-[theme=dark]:bg-amber-950/55 group-data-[theme=dark]:text-amber-50">
-                        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 group-data-[theme=dark]:text-amber-300">
-                          <Lock className="h-3 w-3 shrink-0" />
-                          <span>Nota interna · {item.agentName || "Equipe"}</span>
+                    <div key={item.id || i} data-testid="history-internal-note" className="flex justify-center">
+                      <div className="w-full max-w-[92%] rounded-xl border border-slate-200/90 border-l-[3px] border-l-slate-400 bg-slate-50/95 px-3.5 py-2.5 text-slate-800 shadow-xs dark:border-slate-700/80 dark:border-l-slate-500 dark:bg-slate-800/90 dark:text-slate-100 group-data-[theme=dark]:border-slate-700/80 group-data-[theme=dark]:border-l-slate-500 group-data-[theme=dark]:bg-slate-800/90 group-data-[theme=dark]:text-slate-100">
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200 group-data-[theme=dark]:text-slate-200">
+                            <Lock className="h-3 w-3 shrink-0 text-slate-500 dark:text-slate-400 group-data-[theme=dark]:text-slate-400" />
+                            <span>{item.agentName || "Equipe"}</span>
+                          </div>
+                          <span className="inline-flex items-center rounded-full border border-slate-200/90 bg-white/85 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-600/70 dark:bg-slate-900/70 dark:text-slate-300 group-data-[theme=dark]:border-slate-600/70 group-data-[theme=dark]:bg-slate-900/70 group-data-[theme=dark]:text-slate-300">
+                            Nota interna · Apenas equipe
+                          </span>
                         </div>
-                        <p className="whitespace-pre-wrap break-words text-sm">{item.text || item.message}</p>
-                        <span className="mt-1 block text-right text-[10px] text-amber-700/80 dark:text-amber-300/80 group-data-[theme=dark]:text-amber-300/80">
-                          {dateTime(item.timestamp)}
-                        </span>
+                        <p className="whitespace-pre-wrap break-words text-sm text-slate-700 dark:text-slate-200 group-data-[theme=dark]:text-slate-200">{item.text || item.message}</p>
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-400 dark:text-slate-400 group-data-[theme=dark]:text-slate-400">
+                          <span className="text-slate-400 dark:text-slate-500 group-data-[theme=dark]:text-slate-500">Não enviada ao WhatsApp</span>
+                          <span>{dateTime(item.timestamp)}</span>
+                        </div>
                       </div>
                     </div>
                   );

@@ -11,6 +11,7 @@ import { toast } from "sonner";
 export const IMAGE_ZOOM_MIN = 0.5;
 export const IMAGE_ZOOM_MAX = 4;
 export const IMAGE_ZOOM_STEP = 0.25;
+export const IMAGE_ZOOM_WHEEL_STEP = 0.15;
 
 export function clampImageZoom(value: number): number {
   if (!Number.isFinite(value)) return 1;
@@ -19,6 +20,54 @@ export function clampImageZoom(value: number): number {
 
 export function stepImageZoom(current: number, delta: number): number {
   return clampImageZoom(current + delta);
+}
+
+export function resolveWheelImageZoom(current: number, deltaY: number): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) {
+    return clampImageZoom(current);
+  }
+  return stepImageZoom(current, deltaY < 0 ? IMAGE_ZOOM_WHEEL_STEP : -IMAGE_ZOOM_WHEEL_STEP);
+}
+
+export function computeFittedImageDimensions(params: {
+  naturalWidth: number;
+  naturalHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  padding?: number;
+}): { width: number; height: number } | null {
+  const { naturalWidth, naturalHeight, viewportWidth, viewportHeight, padding = 32 } = params;
+  if (
+    !Number.isFinite(naturalWidth) ||
+    !Number.isFinite(naturalHeight) ||
+    !Number.isFinite(viewportWidth) ||
+    !Number.isFinite(viewportHeight) ||
+    naturalWidth <= 0 ||
+    naturalHeight <= 0 ||
+    viewportWidth <= 0 ||
+    viewportHeight <= 0
+  ) {
+    return null;
+  }
+  const safePad = Math.max(0, padding);
+  const availableWidth = Math.max(80, viewportWidth - safePad * 2);
+  const availableHeight = Math.max(80, viewportHeight - safePad * 2);
+  const fitScale = Math.min(availableWidth / naturalWidth, availableHeight / naturalHeight, 1);
+  return {
+    width: Math.max(1, Math.round(naturalWidth * fitScale)),
+    height: Math.max(1, Math.round(naturalHeight * fitScale)),
+  };
+}
+
+export function computeScaledImageDimensions(
+  base: { width: number; height: number },
+  zoom: number
+): { width: number; height: number } {
+  const safeZoom = clampImageZoom(zoom);
+  return {
+    width: Math.max(1, Math.round(base.width * safeZoom)),
+    height: Math.max(1, Math.round(base.height * safeZoom)),
+  };
 }
 
 export function resolveMediaDownloadFilename(
@@ -278,14 +327,137 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
   const [url, setUrl] = React.useState<string | null>(directUrl);
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [imageZoom, setImageZoom] = React.useState(1);
+  const [imageNaturalSize, setImageNaturalSize] = React.useState<{ width: number; height: number } | null>(null);
+  const [viewportEl, setViewportEl] = React.useState<HTMLDivElement | null>(null);
+  const [viewportSize, setViewportSize] = React.useState<{ width: number; height: number } | null>(null);
+  const [isPanning, setIsPanning] = React.useState(false);
+  const previewImgRef = React.useRef<HTMLImageElement | null>(null);
+  const panStateRef = React.useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    startScrollLeft: number;
+    startScrollTop: number;
+  }>({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    startScrollLeft: 0,
+    startScrollTop: 0,
+  });
+  const suppressNextClickRef = React.useRef(false);
+  const pendingCenterRatioRef = React.useRef<{ rx: number; ry: number } | null>(null);
   const [isDownloadingImage, setIsDownloadingImage] = React.useState(false);
   const [isOpeningDocument, setIsOpeningDocument] = React.useState(false);
+
+  const captureScrollCenterBeforeZoom = React.useCallback(() => {
+    if (!viewportEl) return;
+    const { scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight } = viewportEl;
+    if (scrollWidth <= 0 || scrollHeight <= 0) return;
+    pendingCenterRatioRef.current = {
+      rx: (scrollLeft + clientWidth / 2) / scrollWidth,
+      ry: (scrollTop + clientHeight / 2) / scrollHeight,
+    };
+  }, [viewportEl]);
+
+  const applyZoomUpdate = React.useCallback(
+    (updater: (current: number) => number) => {
+      captureScrollCenterBeforeZoom();
+      setImageZoom((current) => clampImageZoom(updater(current)));
+    },
+    [captureScrollCenterBeforeZoom]
+  );
 
   React.useEffect(() => {
     if (!previewOpen) {
       setImageZoom(1);
+      setIsPanning(false);
+      pendingCenterRatioRef.current = null;
+      return;
+    }
+    const img = previewImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setImageNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
     }
   }, [previewOpen]);
+
+  React.useEffect(() => {
+    if (!previewOpen || !viewportEl) {
+      setViewportSize(null);
+      return;
+    }
+    const measure = () => {
+      const width = viewportEl.clientWidth;
+      const height = viewportEl.clientHeight;
+      if (width > 0 && height > 0) {
+        setViewportSize((prev) =>
+          prev && prev.width === width && prev.height === height ? prev : { width, height }
+        );
+      }
+    };
+    measure();
+    const rafId = window.requestAnimationFrame(measure);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(measure);
+      observer.observe(viewportEl);
+    }
+    window.addEventListener("resize", measure);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [previewOpen, viewportEl]);
+
+  React.useEffect(() => {
+    if (!previewOpen || !viewportEl) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY === 0) return;
+      event.preventDefault();
+      applyZoomUpdate((current) => resolveWheelImageZoom(current, event.deltaY));
+    };
+    viewportEl.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      viewportEl.removeEventListener("wheel", handleWheel);
+    };
+  }, [previewOpen, viewportEl, applyZoomUpdate]);
+
+  React.useEffect(() => {
+    if (!previewOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        applyZoomUpdate((current) => stepImageZoom(current, IMAGE_ZOOM_STEP));
+      } else if (event.key === "-") {
+        event.preventDefault();
+        applyZoomUpdate((current) => stepImageZoom(current, -IMAGE_ZOOM_STEP));
+      } else if (event.key === "0") {
+        event.preventDefault();
+        applyZoomUpdate(() => 1);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [previewOpen, applyZoomUpdate]);
+
+  React.useLayoutEffect(() => {
+    if (!previewOpen || !viewportEl || !pendingCenterRatioRef.current) return;
+    const { rx, ry } = pendingCenterRatioRef.current;
+    pendingCenterRatioRef.current = null;
+    const maxScrollLeft = Math.max(0, viewportEl.scrollWidth - viewportEl.clientWidth);
+    const maxScrollTop = Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
+    viewportEl.scrollLeft = Math.max(
+      0,
+      Math.min(maxScrollLeft, Math.round(rx * viewportEl.scrollWidth - viewportEl.clientWidth / 2))
+    );
+    viewportEl.scrollTop = Math.max(
+      0,
+      Math.min(maxScrollTop, Math.round(ry * viewportEl.scrollHeight - viewportEl.clientHeight / 2))
+    );
+  }, [imageZoom, previewOpen, viewportEl, viewportSize, imageNaturalSize]);
 
   React.useEffect(() => {
     if (directUrl) {
@@ -374,6 +546,53 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
     };
 
     const zoomPercent = Math.round(imageZoom * 100);
+    const fittedDimensions =
+      imageNaturalSize && viewportSize
+        ? computeFittedImageDimensions({
+            naturalWidth: imageNaturalSize.width,
+            naturalHeight: imageNaturalSize.height,
+            viewportWidth: viewportSize.width,
+            viewportHeight: viewportSize.height,
+            padding: 24,
+          })
+        : null;
+    const scaledDimensions = fittedDimensions
+      ? computeScaledImageDimensions(fittedDimensions, imageZoom)
+      : null;
+
+    const handlePanMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || imageZoom <= 1 || !viewportEl) return;
+      panStateRef.current = {
+        active: true,
+        moved: false,
+        startX: event.clientX,
+        startY: event.clientY,
+        startScrollLeft: viewportEl.scrollLeft,
+        startScrollTop: viewportEl.scrollTop,
+      };
+      setIsPanning(true);
+    };
+
+    const handlePanMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!panStateRef.current.active || !viewportEl) return;
+      const dx = event.clientX - panStateRef.current.startX;
+      const dy = event.clientY - panStateRef.current.startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+        panStateRef.current.moved = true;
+      }
+      viewportEl.scrollLeft = panStateRef.current.startScrollLeft - dx;
+      viewportEl.scrollTop = panStateRef.current.startScrollTop - dy;
+    };
+
+    const stopPanning = () => {
+      if (!panStateRef.current.active) return;
+      if (panStateRef.current.moved) {
+        suppressNextClickRef.current = true;
+      }
+      panStateRef.current.active = false;
+      panStateRef.current.moved = false;
+      setIsPanning(false);
+    };
 
     return <>
       <button type="button" onClick={() => setPreviewOpen(true)} aria-label={`Abrir ${alt} em tamanho ampliado`} className="block cursor-zoom-in rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">
@@ -393,7 +612,7 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
                 {alt}
               </DialogTitle>
               <p className="text-[11px] text-slate-400">
-                Clique na imagem para alternar o zoom · Use + / - ou Esc para fechar
+                Use o scroll do mouse, clique na imagem ou + / - para dar zoom · Esc para fechar
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
@@ -403,7 +622,7 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
                 aria-label="Diminuir zoom"
                 title="Diminuir zoom (-)"
                 disabled={imageZoom <= IMAGE_ZOOM_MIN}
-                onClick={() => setImageZoom((z) => stepImageZoom(z, -IMAGE_ZOOM_STEP))}
+                onClick={() => applyZoomUpdate((z) => stepImageZoom(z, -IMAGE_ZOOM_STEP))}
                 className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
               >
                 <ZoomOut className="h-4 w-4" />
@@ -413,7 +632,7 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
                 data-testid="image-lightbox-zoom-reset"
                 aria-label="Resetar zoom para 100%"
                 title="Resetar zoom (100%)"
-                onClick={() => setImageZoom(1)}
+                onClick={() => applyZoomUpdate(() => 1)}
                 className="flex h-9 items-center gap-1.5 rounded-xl bg-white/5 px-2.5 text-xs font-semibold tabular-nums text-slate-100 transition hover:bg-white/15"
               >
                 <span>{zoomPercent}%</span>
@@ -425,7 +644,7 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
                 aria-label="Aumentar zoom"
                 title="Aumentar zoom (+)"
                 disabled={imageZoom >= IMAGE_ZOOM_MAX}
-                onClick={() => setImageZoom((z) => stepImageZoom(z, IMAGE_ZOOM_STEP))}
+                onClick={() => applyZoomUpdate((z) => stepImageZoom(z, IMAGE_ZOOM_STEP))}
                 className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-200 transition hover:bg-white/10 hover:text-white disabled:opacity-40"
               >
                 <ZoomIn className="h-4 w-4" />
@@ -460,32 +679,57 @@ export function ConversationMedia({ conversationId, message, caption, fallback }
           </DialogHeader>
 
           <div
-            className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/45 p-4 sm:p-6"
-            onWheel={(event) => {
-              if (event.ctrlKey || event.metaKey || imageZoom !== 1) {
-                event.preventDefault();
-                setImageZoom((z) =>
-                  stepImageZoom(z, event.deltaY < 0 ? IMAGE_ZOOM_STEP : -IMAGE_ZOOM_STEP)
-                );
-              }
-            }}
+            ref={setViewportEl}
+            data-testid="image-lightbox-viewport"
+            onMouseDown={handlePanMouseDown}
+            onMouseMove={handlePanMouseMove}
+            onMouseUp={stopPanning}
+            onMouseLeave={stopPanning}
+            className="relative flex min-h-0 flex-1 overflow-auto bg-black/45 p-4 sm:p-6"
           >
-            <img
-              src={effectiveUrl}
-              alt={alt}
-              onClick={() => setImageZoom((z) => (z === 1 ? 2 : 1))}
-              style={{
-                width: imageZoom > 1 ? `${Math.round(imageZoom * 100)}%` : undefined,
-                maxWidth: imageZoom > 1 ? "none" : "100%",
-                maxHeight: imageZoom > 1 ? "none" : "100%",
-                transform: imageZoom < 1 ? `scale(${imageZoom})` : undefined,
-              }}
-              className={
-                imageZoom > 1
-                  ? "cursor-zoom-out rounded-xl object-contain shadow-2xl transition-all duration-150 select-none"
-                  : "cursor-zoom-in rounded-xl object-contain shadow-2xl transition-all duration-150 select-none"
-              }
-            />
+            <div className="m-auto flex shrink-0 items-center justify-center">
+              <img
+                ref={previewImgRef}
+                src={effectiveUrl}
+                alt={alt}
+                draggable={false}
+                onLoad={(event) => {
+                  const { naturalWidth, naturalHeight } = event.currentTarget;
+                  if (naturalWidth > 0 && naturalHeight > 0) {
+                    setImageNaturalSize({ width: naturalWidth, height: naturalHeight });
+                  }
+                }}
+                onClick={() => {
+                  if (suppressNextClickRef.current) {
+                    suppressNextClickRef.current = false;
+                    return;
+                  }
+                  applyZoomUpdate((z) => (z === 1 ? 2 : 1));
+                }}
+                style={
+                  scaledDimensions
+                    ? {
+                        width: `${scaledDimensions.width}px`,
+                        height: `${scaledDimensions.height}px`,
+                        maxWidth: "none",
+                        maxHeight: "none",
+                      }
+                    : {
+                        maxWidth: "100%",
+                        maxHeight: "100%",
+                        transform: imageZoom !== 1 ? `scale(${imageZoom})` : undefined,
+                        transformOrigin: "center center",
+                      }
+                }
+                className={
+                  isPanning
+                    ? "cursor-grabbing rounded-xl object-contain shadow-2xl select-none"
+                    : imageZoom > 1
+                      ? "cursor-zoom-out rounded-xl object-contain shadow-2xl transition-[width,height] duration-150 ease-out select-none"
+                      : "cursor-zoom-in rounded-xl object-contain shadow-2xl transition-[width,height] duration-150 ease-out select-none"
+                }
+              />
+            </div>
           </div>
 
           {captionText && (

@@ -1992,20 +1992,23 @@ function ConversationMessageItem({
         data-testid="conversation-internal-note"
         className="flex justify-center"
       >
-        <div className="min-w-0 w-full max-w-[92%] md:max-w-lg rounded-2xl border border-amber-300/90 border-l-4 border-l-amber-500 bg-amber-50/95 px-4 py-3 text-amber-950 shadow-sm dark:border-amber-600/60 dark:border-l-amber-400 dark:bg-amber-950/60 dark:text-amber-50 group-data-[theme=dark]:border-amber-600/60 group-data-[theme=dark]:border-l-amber-400 group-data-[theme=dark]:bg-amber-950/60 group-data-[theme=dark]:text-amber-50">
+        <div className="min-w-0 w-full max-w-[92%] md:max-w-lg rounded-2xl border border-slate-200/90 border-l-[3px] border-l-slate-400 bg-slate-50/95 px-4 py-3 text-slate-800 shadow-xs backdrop-blur-[2px] dark:border-slate-700/80 dark:border-l-slate-500 dark:bg-slate-800/90 dark:text-slate-100 group-data-[theme=dark]:border-slate-700/80 group-data-[theme=dark]:border-l-slate-500 group-data-[theme=dark]:bg-slate-800/90 group-data-[theme=dark]:text-slate-100">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200 group-data-[theme=dark]:text-amber-200">
-              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300 group-data-[theme=dark]:text-amber-300" aria-hidden="true" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 group-data-[theme=dark]:text-slate-200">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400 group-data-[theme=dark]:text-slate-400" aria-hidden="true" />
               <span>{operatorDisplayName(msg)}</span>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200 group-data-[theme=dark]:bg-amber-500/20 group-data-[theme=dark]:text-amber-200">
-              Nota interna · Visível só para a equipe
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200/90 bg-white/85 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-600/70 dark:bg-slate-900/70 dark:text-slate-300 group-data-[theme=dark]:border-slate-600/70 group-data-[theme=dark]:bg-slate-900/70 group-data-[theme=dark]:text-slate-300">
+              Nota interna · Apenas equipe
             </span>
           </div>
-          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed">
+          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-slate-700 dark:text-slate-200 group-data-[theme=dark]:text-slate-200">
             {msgText}
           </p>
-          <div className="mt-2 flex items-center justify-end text-[11px] font-medium text-amber-800/80 dark:text-amber-200/75 group-data-[theme=dark]:text-amber-200/75">
+          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-medium text-slate-400 dark:text-slate-400 group-data-[theme=dark]:text-slate-400">
+            <span className="text-[10px] font-normal text-slate-400 dark:text-slate-500 group-data-[theme=dark]:text-slate-500">
+              Não enviada ao WhatsApp
+            </span>
             <time>{formatDateTime(msg.timestamp) || msgTime}</time>
           </div>
         </div>
@@ -3886,66 +3889,26 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
 
             {/* Input de Mensagem */}
             <div data-testid="conversation-composer" className="max-w-full flex-shrink-0 border-t border-slate-100 bg-white px-3 pt-3 group-data-[theme=dark]:border-slate-800 group-data-[theme=dark]:bg-slate-900 md:px-6 md:pt-3.5" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
-              {/* Alternador: Mensagem ao cliente vs Nota interna */}
-              {!editTarget && (
-                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    role="tablist"
-                    aria-label="Modo de envio no chat"
-                    className="inline-flex rounded-xl border border-slate-200 bg-slate-100/90 p-0.5 dark:border-slate-700 dark:bg-slate-800/80 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:bg-slate-800/80"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={composerMode === 'message'}
-                      data-testid="composer-mode-message"
-                      onClick={() => setComposerMode('message')}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
-                        composerMode === 'message'
-                          ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-900 dark:text-blue-300 group-data-[theme=dark]:bg-slate-900 group-data-[theme=dark]:text-blue-300'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:text-slate-200'
-                      )}
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span>Responder cliente</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={composerMode === 'internal_note'}
-                      data-testid="composer-mode-internal-note"
-                      onClick={() => {
-                        setComposerMode('internal_note');
-                        setReplyTarget(null);
-                        setAttachment(null);
-                        window.setTimeout(() => messageInputRef.current?.focus(), 0);
-                      }}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
-                        composerMode === 'internal_note'
-                          ? 'bg-amber-500 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-amber-700 dark:text-slate-400 dark:hover:text-amber-300 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:text-amber-300'
-                      )}
-                    >
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>Nota interna</span>
-                    </button>
-                  </div>
-                  {attendanceShortcuts.length > 0 && (
-                    <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-slate-400 group-data-[theme=dark]:text-slate-500">
-                      Digite <code className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px] font-semibold text-slate-600 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-300">/</code> para {attendanceShortcuts.length} {attendanceShortcuts.length === 1 ? 'atalho' : 'atalhos'}
-                    </span>
-                  )}
-                </div>
-              )}
               {composerMode === 'internal_note' && !editTarget && (
                 <div
-                  data-testid="internal-note-mode-banner"
-                  className="mb-2.5 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-600/50 dark:bg-amber-950/50 dark:text-amber-200 group-data-[theme=dark]:border-amber-600/50 group-data-[theme=dark]:bg-amber-950/50 group-data-[theme=dark]:text-amber-200"
+                  data-testid="internal-note-mode-hint"
+                  className="mb-2 flex items-center justify-between gap-2 px-1 text-[11px] text-slate-500 dark:text-slate-400 group-data-[theme=dark]:text-slate-400"
                 >
-                  <Lock className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300 group-data-[theme=dark]:text-amber-300" />
-                  <span><strong>Nota interna:</strong> visível apenas para usuários da equipe. Nunca enviada ao WhatsApp do cliente.</span>
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <Lock className="h-3 w-3 shrink-0 text-slate-400 dark:text-slate-500 group-data-[theme=dark]:text-slate-500" aria-hidden="true" />
+                    <span className="truncate">
+                      <strong className="font-medium text-slate-700 dark:text-slate-200 group-data-[theme=dark]:text-slate-200">Nota interna · Apenas equipe</strong>
+                      <span className="text-slate-400 dark:text-slate-500 group-data-[theme=dark]:text-slate-500"> · não enviada ao WhatsApp</span>
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="composer-mode-message"
+                    onClick={() => setComposerMode('message')}
+                    className="shrink-0 font-medium text-slate-500 underline-offset-2 transition hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:text-slate-200"
+                  >
+                    Responder cliente
+                  </button>
                 </div>
               )}
               {/* Indicador de status do WhatsApp */}
@@ -3993,7 +3956,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                   <button type="button" onClick={() => setAttachment(null)} className="rounded-full p-1 text-slate-500 hover:bg-white dark:text-slate-400 dark:hover:bg-slate-700 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:bg-slate-800"><X className="h-4 w-4" /></button>
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-3">
+              <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:gap-2.5">
                 {composerMode !== 'internal_note' && (
                   <>
                     <input ref={attachmentInputRef} type="file" className="hidden" accept={outboundAttachmentAccept} onChange={(e) => { const file = e.target.files?.[0]; if (file) prepareAttachment(file); e.currentTarget.value = ''; }} />
@@ -4013,6 +3976,43 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                       <button type="button" title="Gravar áudio" aria-label="Gravar áudio" disabled={waConnected === false || isSendingMessage || isSavingEdit || Boolean(editTarget) || !selectedConversation} onClick={startAudioRecording} className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border border-slate-200 text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 disabled:opacity-50 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-blue-500/50 group-data-[theme=dark]:hover:bg-blue-500/15 group-data-[theme=dark]:hover:text-blue-300"><Mic className="h-5 w-5" /></button>
                     )}
                   </>
+                )}
+                {!editTarget && !isRecordingAudio && !isAudioBusy && (
+                  <button
+                    type="button"
+                    data-testid="composer-mode-internal-note"
+                    aria-pressed={composerMode === 'internal_note'}
+                    aria-label={
+                      composerMode === 'internal_note'
+                        ? 'Desativar nota interna e responder cliente'
+                        : 'Alternar para nota interna (apenas equipe)'
+                    }
+                    title={
+                      composerMode === 'internal_note'
+                        ? 'Voltar para resposta ao cliente'
+                        : 'Nota interna · Apenas equipe (não vai para o WhatsApp)'
+                    }
+                    onClick={() => {
+                      if (composerMode === 'internal_note') {
+                        setComposerMode('message');
+                      } else {
+                        setComposerMode('internal_note');
+                        setReplyTarget(null);
+                        setAttachment(null);
+                      }
+                      window.setTimeout(() => messageInputRef.current?.focus(), 0);
+                    }}
+                    className={cn(
+                      'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl border px-3 text-xs font-medium transition-colors',
+                      composerMode === 'internal_note'
+                        ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200/80 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 group-data-[theme=dark]:border-slate-600 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:hover:bg-slate-700'
+                        : 'border-slate-200/90 bg-transparent text-slate-500 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700/80 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200 group-data-[theme=dark]:border-slate-700/80 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:border-slate-600 group-data-[theme=dark]:hover:bg-slate-800 group-data-[theme=dark]:hover:text-slate-200'
+                    )}
+                  >
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Nota</span>
+                    {composerMode === 'internal_note' && <X className="h-3 w-3 opacity-60" />}
+                  </button>
                 )}
                 <div className="relative min-w-0 flex-[1_1_10rem]">
                   {shortcutsPopoverOpen && (
@@ -4069,7 +4069,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                     type="text"
                     placeholder={
                       composerMode === 'internal_note'
-                        ? 'Escreva uma nota interna para a equipe (não enviada ao cliente)...'
+                        ? 'Nota interna para a equipe (não vai para o WhatsApp)...'
                         : waConnected === false
                           ? 'WhatsApp desconectado...'
                           : editTarget
@@ -4123,7 +4123,7 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                     className={cn(
                       'w-full rounded-2xl border bg-slate-50 px-4 py-3 pr-12 text-sm transition-all placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:placeholder:text-slate-500 group-data-[theme=dark]:focus:bg-slate-800',
                       composerMode === 'internal_note'
-                        ? 'border-amber-300 bg-amber-50/70 focus:bg-amber-50 focus:ring-amber-500 group-data-[theme=dark]:border-amber-500/50 group-data-[theme=dark]:bg-amber-950/35 group-data-[theme=dark]:focus:bg-amber-950/50'
+                        ? 'border-slate-300 bg-slate-100/75 text-slate-800 focus:border-slate-400 focus:bg-white focus:ring-slate-400/60 dark:border-slate-600 dark:bg-slate-800/90 dark:text-slate-100 dark:focus:bg-slate-800 dark:focus:ring-slate-500/60 group-data-[theme=dark]:border-slate-600 group-data-[theme=dark]:bg-slate-800/90 group-data-[theme=dark]:focus:bg-slate-800 group-data-[theme=dark]:focus:ring-slate-500/60'
                         : waConnected === false
                           ? 'border-red-200 bg-red-50 cursor-not-allowed opacity-60 focus:ring-blue-500 group-data-[theme=dark]:border-red-500/40 group-data-[theme=dark]:bg-red-500/15'
                           : editTarget
@@ -4151,14 +4151,14 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                   aria-label={editTarget ? "Salvar edição" : composerMode === 'internal_note' ? "Salvar nota interna" : "Enviar mensagem"}
                   title={editTarget ? "Salvar edição" : composerMode === 'internal_note' ? "Salvar nota interna (somente equipe)" : "Enviar mensagem"}
                   className={cn(
-                    'w-11 h-11 text-white rounded-2xl flex items-center justify-center transition-all duration-200 flex-shrink-0 disabled:opacity-50',
+                    'w-11 h-11 rounded-2xl flex items-center justify-center transition-all duration-200 flex-shrink-0 disabled:opacity-50',
                     composerMode === 'internal_note'
-                      ? 'bg-gradient-to-br from-amber-500 to-orange-600 hover:shadow-lg hover:scale-105'
+                      ? 'bg-slate-800 text-white hover:bg-slate-700 hover:shadow-md dark:bg-slate-200 dark:text-slate-900 dark:hover:bg-white group-data-[theme=dark]:bg-slate-200 group-data-[theme=dark]:text-slate-900 group-data-[theme=dark]:hover:bg-white'
                       : waConnected === false
-                        ? 'bg-slate-300 cursor-not-allowed'
+                        ? 'bg-slate-300 text-white cursor-not-allowed'
                         : editTarget
-                          ? 'bg-gradient-to-br from-emerald-500 to-teal-600 hover:shadow-lg hover:scale-105'
-                          : 'bg-gradient-to-br from-blue-500 to-violet-600 hover:shadow-lg hover:scale-105'
+                          ? 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white hover:shadow-lg hover:scale-105'
+                          : 'bg-gradient-to-br from-blue-500 to-violet-600 text-white hover:shadow-lg hover:scale-105'
                   )}
                 >
                   {isSavingEdit || isSavingInternalNote ? <Loader2 className="w-4 h-4 animate-spin" /> : editTarget ? <Check className="w-4 h-4" /> : composerMode === 'internal_note' ? <Lock className="w-4 h-4" /> : <Send className="w-4 h-4" />}

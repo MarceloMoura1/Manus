@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
@@ -76,40 +76,6 @@ export function ContactAvatar({
   const shouldRenderPhoto = Boolean(safeUrl && !imageError);
   const isInteractive = Boolean(clickable && showAvatar && shouldRenderPhoto);
   const displayName = (contactName || alt || "Foto do contato").trim();
-
-  const handleDownloadAvatar = async () => {
-    if (!safeUrl) return;
-    const safeFileBase = displayName
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-zA-Z0-9_-]+/g, "_")
-      .replace(/^_+|_+$/g, "") || "contato";
-    const fileName = `${safeFileBase}-whatsapp.jpg`;
-    try {
-      const response = await fetch(safeUrl, {
-        credentials: safeUrl.startsWith("/api/") ? "include" : "omit",
-      });
-      if (!response.ok) throw new Error("download failed");
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
-    } catch {
-      const link = document.createElement("a");
-      link.href = safeUrl;
-      link.download = fileName;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    }
-  };
 
   const avatarInner = (
     <>
@@ -215,15 +181,6 @@ export function ContactAvatar({
               </button>
               <button
                 type="button"
-                aria-label="Baixar foto"
-                title="Baixar foto"
-                onClick={() => void handleDownloadAvatar()}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
-              >
-                <Download className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
                 aria-label="Fechar visualização"
                 title="Fechar (Esc)"
                 onClick={() => setLightboxOpen(false)}
@@ -234,21 +191,23 @@ export function ContactAvatar({
             </div>
           </DialogHeader>
 
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/50 p-6">
-            <img
-              src={safeUrl!}
-              alt={displayName}
-              referrerPolicy="no-referrer"
-              onClick={() => setZoom((z) => (z === 1 ? 1.75 : 1))}
-              style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: "center center",
-              }}
-              className={cn(
-                "max-h-full max-w-full rounded-2xl object-contain shadow-2xl transition-transform duration-200 select-none",
-                zoom > 1 ? "cursor-zoom-out" : "cursor-zoom-in"
-              )}
-            />
+          <div className="flex min-h-0 flex-1 overflow-auto bg-black/50 p-6">
+            <div className="m-auto flex shrink-0 items-center justify-center">
+              <img
+                src={safeUrl!}
+                alt={displayName}
+                referrerPolicy="no-referrer"
+                onClick={() => setZoom((z) => (z === 1 ? 1.75 : 1))}
+                style={{
+                  transform: `scale(${zoom})`,
+                  transformOrigin: "center center",
+                }}
+                className={cn(
+                  "max-h-[calc(min(88vh,48rem)-6rem)] max-w-[calc(min(94vw,48rem)-3rem)] rounded-2xl object-contain shadow-2xl transition-transform duration-200 select-none",
+                  zoom > 1 ? "cursor-zoom-out" : "cursor-zoom-in"
+                )}
+              />
+            </div>
           </div>
         </DialogContent>
       </Dialog>

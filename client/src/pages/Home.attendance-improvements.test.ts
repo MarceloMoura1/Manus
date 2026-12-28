@@ -11,8 +11,12 @@ import {
   IMAGE_ZOOM_MAX,
   IMAGE_ZOOM_MIN,
   IMAGE_ZOOM_STEP,
+  IMAGE_ZOOM_WHEEL_STEP,
   clampImageZoom,
+  computeFittedImageDimensions,
+  computeScaledImageDimensions,
   resolveMediaDownloadFilename,
+  resolveWheelImageZoom,
   stepImageZoom,
 } from "@/components/ConversationMedia";
 import {
@@ -109,14 +113,47 @@ describe("6 melhorias do Atendimento e Configurações", () => {
     expect(hiddenByConfigHtml).not.toContain("<button");
     expect(hiddenByConfigHtml).not.toContain(validPhoto);
     expect(hiddenByConfigHtml).toContain('data-testid="contact-avatar-initials"');
+
+    // Download de foto de perfil do contato foi removido (download existe só para imagens da conversa)
+    const avatarSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/ContactAvatar.tsx"),
+      "utf8"
+    );
+    expect(avatarSource).not.toContain("handleDownloadAvatar");
+    expect(avatarSource).not.toContain("Baixar foto");
+    expect(avatarSource).not.toContain("Download");
   });
 
-  it("2) visualizador de imagem suporta zoom limitado, nome de download e card ampliado com blur", () => {
+  it("2) visualizador de imagem suporta zoom proporcional sem salto, scroll do mouse e download apenas na mídia da conversa", () => {
     expect(clampImageZoom(1)).toBe(1);
     expect(clampImageZoom(0.1)).toBe(IMAGE_ZOOM_MIN);
     expect(clampImageZoom(10)).toBe(IMAGE_ZOOM_MAX);
     expect(stepImageZoom(1, IMAGE_ZOOM_STEP)).toBe(1.25);
     expect(stepImageZoom(1, -IMAGE_ZOOM_STEP)).toBe(0.75);
+
+    // Zoom via scroll do mouse (deltaY < 0 amplia, deltaY > 0 reduz)
+    expect(resolveWheelImageZoom(1, -120)).toBe(
+      clampImageZoom(1 + IMAGE_ZOOM_WHEEL_STEP)
+    );
+    expect(resolveWheelImageZoom(1, 120)).toBe(
+      clampImageZoom(1 - IMAGE_ZOOM_WHEEL_STEP)
+    );
+    expect(resolveWheelImageZoom(1, 0)).toBe(1);
+
+    // Escala proporcional real: 100% -> 125% aumenta exatamente 25% sem salto de largura
+    const fitted = computeFittedImageDimensions({
+      naturalWidth: 1200,
+      naturalHeight: 1600,
+      viewportWidth: 1000,
+      viewportHeight: 700,
+      padding: 24,
+    });
+    expect(fitted).toEqual({ width: 489, height: 652 });
+    const at100 = computeScaledImageDimensions(fitted!, 1);
+    const at125 = computeScaledImageDimensions(fitted!, 1.25);
+    expect(at100).toEqual({ width: 489, height: 652 });
+    expect(at125.width / at100.width).toBeCloseTo(1.25, 2);
+    expect(at125.height / at100.height).toBeCloseTo(1.25, 2);
 
     expect(resolveMediaDownloadFilename("banner.png", "image/png")).toBe("banner.png");
     expect(resolveMediaDownloadFilename("foto-cliente", "image/webp")).toBe("foto-cliente.webp");
@@ -127,8 +164,13 @@ describe("6 melhorias do Atendimento e Configurações", () => {
       "utf8"
     );
     expect(mediaSource).toContain('data-testid="conversation-image-lightbox"');
+    expect(mediaSource).toContain('data-testid="image-lightbox-viewport"');
     expect(mediaSource).toContain("sm:max-w-none");
     expect(mediaSource).toContain("backdrop-blur-md");
+    expect(mediaSource).toContain('addEventListener("wheel", handleWheel, { passive: false })');
+    expect(mediaSource).toContain("event.preventDefault()");
+    expect(mediaSource).toContain("resolveWheelImageZoom");
+    expect(mediaSource).toContain("computeFittedImageDimensions");
     expect(mediaSource).toContain('data-testid="image-lightbox-zoom-in"');
     expect(mediaSource).toContain('data-testid="image-lightbox-zoom-out"');
     expect(mediaSource).toContain('data-testid="image-lightbox-zoom-reset"');
@@ -168,18 +210,46 @@ describe("6 melhorias do Atendimento e Configurações", () => {
     expect(applied.nextText).toBe("Oi Maria! Nossa chave Pix é financeiro@empresa.com");
   });
 
-  it("4) expõe modo Nota interna exclusivo para equipe no chat sem usar envio ao WhatsApp", () => {
+  it("4) expõe seletor discreto e estilo sóbrio para Nota interna exclusivo para equipe sem envio ao WhatsApp", () => {
     const homeSource = readFileSync(
       path.resolve(process.cwd(), "client/src/pages/Home.tsx"),
       "utf8"
     );
-    expect(homeSource).toContain('data-testid="composer-mode-message"');
+    const detailsSource = readFileSync(
+      path.resolve(process.cwd(), "client/src/components/ConversationDetailsPanel.tsx"),
+      "utf8"
+    );
+
+    // Controle discreto integrado ao compositor (sem tablist chamativo nem banner grande amarelo)
     expect(homeSource).toContain('data-testid="composer-mode-internal-note"');
-    expect(homeSource).toContain('data-testid="internal-note-mode-banner"');
+    expect(homeSource).toContain('data-testid="composer-mode-message"');
+    expect(homeSource).toContain('data-testid="internal-note-mode-hint"');
+    expect(homeSource).not.toContain('data-testid="internal-note-mode-banner"');
+    expect(homeSource).not.toContain('aria-label="Modo de envio no chat"');
+
+    // Bolha da nota interna em tom neutro/slate sóbrio na conversa e no histórico
     expect(homeSource).toContain('data-testid="conversation-internal-note"');
-    expect(homeSource).toContain("Nota interna · Visível só para a equipe");
+    expect(homeSource).toContain("Nota interna · Apenas equipe");
+    expect(homeSource).toContain("Não enviada ao WhatsApp");
     expect(homeSource).toContain("addInternalNote");
     expect(homeSource).toContain("listInternalNotes");
+
+    const noteBubbleStart = homeSource.indexOf('data-testid="conversation-internal-note"');
+    const noteBubbleChunk = homeSource.slice(noteBubbleStart, noteBubbleStart + 2200);
+    expect(noteBubbleChunk).toContain("border-slate-200");
+    expect(noteBubbleChunk).not.toMatch(/amber-|orange-/);
+
+    const composerStart = homeSource.indexOf('data-testid="conversation-composer"');
+    const composerChunk = homeSource.slice(composerStart, composerStart + 9000);
+    expect(composerChunk).not.toMatch(/amber-|orange-/);
+
+    const historyNoteStart = detailsSource.indexOf('data-testid="history-internal-note"');
+    expect(historyNoteStart).toBeGreaterThan(-1);
+    const historyNoteChunk = detailsSource.slice(historyNoteStart, historyNoteStart + 2200);
+    expect(historyNoteChunk).toContain("Nota interna · Apenas equipe");
+    expect(historyNoteChunk).toContain("Não enviada ao WhatsApp");
+    expect(historyNoteChunk).toContain("border-slate-200");
+    expect(historyNoteChunk).not.toMatch(/amber-|orange-/);
   });
 
   it("5) exibe data e hora (DD/MM/YYYY HH:mm) nos marcadores de início e encerramento do atendimento", () => {
