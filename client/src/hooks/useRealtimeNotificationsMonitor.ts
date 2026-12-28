@@ -11,7 +11,10 @@ import {
   shouldShowSidebarNotificationBadge,
   showBrowserDesktopNotification,
 } from "@/lib/notification-preferences";
-import { playNotificationSound } from "@/lib/notification-sound";
+import {
+  installNotificationAudioUnlockListeners,
+  playNotificationSound,
+} from "@/lib/notification-sound";
 import {
   NOTIFICATION_STATE_EVENT,
   applyNotificationCenterState,
@@ -45,6 +48,15 @@ function isIncomingCustomerMessage(rawMessage: any): boolean {
   return true;
 }
 
+function isBrowserTabActivelyFocused(): boolean {
+  if (typeof document === "undefined") return true;
+  if (document.hidden) return false;
+  if (typeof document.hasFocus === "function") {
+    return document.hasFocus();
+  }
+  return true;
+}
+
 export function useRealtimeNotificationsMonitor(options: {
   clientId?: string | null;
   enabled: boolean;
@@ -56,16 +68,30 @@ export function useRealtimeNotificationsMonitor(options: {
     readNotificationCenterState()
   );
   const recentEventKeysRef = useRef<Map<string, number>>(new Map());
+  const seenFeedIdsRef = useRef<Set<string>>(new Set());
+  const feedBaselineReadyRef = useRef(false);
 
   const feedQuery = trpc.notifications.feedV2.useQuery(
     { limit: 60 },
     {
       enabled: enabled && Boolean(clientId),
-      staleTime: 15_000,
-      refetchInterval: 45_000,
-      refetchOnWindowFocus: false,
+      staleTime: 5_000,
+      refetchInterval: 15_000,
+      refetchOnWindowFocus: true,
     }
   );
+
+  // Destrava o AudioContext no primeiro gesto do usuário na janela
+  useEffect(() => {
+    if (!enabled) return;
+    return installNotificationAudioUnlockListeners();
+  }, [enabled]);
+
+  // Reseta baseline ao trocar de tenant
+  useEffect(() => {
+    seenFeedIdsRef.current.clear();
+    feedBaselineReadyRef.current = false;
+  }, [clientId]);
 
   // Sincronizar estado local de leitura/limpeza/live entre componentes
   useEffect(() => {
@@ -80,6 +106,74 @@ export function useRealtimeNotificationsMonitor(options: {
     };
   }, [clientId]);
 
+  // Fallback de disparo de alerta por polling diff de feedV2 (garante som + desktop mesmo se o WebSocket oscilar)
+  useEffect(() => {
+    const items = (feedQuery.data?.items ?? []) as NotificationFeedItem[];
+    if (!enabled || !clientId) return;
+
+    if (!feedBaselineReadyRef.current) {
+      if (feedQuery.isFetched) {
+        for (const item of items) {
+          seenFeedIdsRef.current.add(item.id);
+        }
+        feedBaselineReadyRef.current = true;
+      }
+      return;
+    }
+
+    const newlyArrived = items.filter(
+      (item) => !item.isRead && !seenFeedIdsRef.current.has(item.id)
+    );
+    for (const item of items) {
+      seenFeedIdsRef.current.add(item.id);
+    }
+
+    if (newlyArrived.length === 0) return;
+
+    const currentPrefs = readLocalNotificationPreferences();
+    const openConvId = getOpenConversationId();
+    const isTabFocused = isBrowserTabActivelyFocused();
+    const latest = newlyArrived[0];
+    const target = resolveNotificationNavigationTarget(latest.actionUrl);
+    const targetConvId = target?.conversationId ?? null;
+    const alertKey = `poll:${latest.id}`;
+    const nowMs = Date.now();
+    const seenAt = recentEventKeysRef.current.get(alertKey);
+    if (seenAt && nowMs - seenAt < 15_000) return;
+    recentEventKeysRef.current.set(alertKey, nowMs);
+
+    if (
+      shouldPlayNotificationSound(currentPrefs, {
+        category: latest.category,
+        conversationId: targetConvId,
+        openConversationId: openConvId,
+        isTabFocused,
+      })
+    ) {
+      playNotificationSound(currentPrefs.soundTone, currentPrefs.soundVolume);
+    }
+
+    if (
+      shouldShowDesktopNotification(currentPrefs, {
+        category: latest.category,
+        conversationId: targetConvId,
+        openConversationId: openConvId,
+        isTabFocused,
+      })
+    ) {
+      showBrowserDesktopNotification({
+        title: `MegaDesk • ${latest.title}`,
+        body: currentPrefs.showMessagePreview
+          ? latest.message
+          : "Novo evento recebido no MegaDesk.",
+        tag: `megadesk-feed-${latest.id}`,
+        onClick: target
+          ? () => navigateFromNotificationTarget(target)
+          : undefined,
+      });
+    }
+  }, [clientId, enabled, feedQuery.data?.items, feedQuery.isFetched]);
+
   // Monitor Socket.IO global para tocar som, alerta desktop e atualizar badge/feed em qualquer tela
   useEffect(() => {
     if (!enabled || !clientId) return;
@@ -90,8 +184,8 @@ export function useRealtimeNotificationsMonitor(options: {
       auth: { clientId },
       transports: ["websocket", "polling"],
       reconnection: true,
-      reconnectionAttempts: 10,
-      reconnectionDelay: 3000,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 2500,
     });
 
     const handleIncomingMessageEvent = (data?: {
@@ -101,6 +195,7 @@ export function useRealtimeNotificationsMonitor(options: {
         name?: string;
         customerName?: string;
         phone?: string;
+        status?: string;
         lastMessage?: string;
       };
       message?: any;
@@ -123,10 +218,16 @@ export function useRealtimeNotificationsMonitor(options: {
         : `${convId}:${msgText.slice(0, 48)}:${Math.floor(nowMs / 2500)}`;
 
       const seenAt = recentEventKeysRef.current.get(dedupeKey);
-      if (seenAt && nowMs - seenAt < 8000) return;
+      if (seenAt && nowMs - seenAt < 10_000) return;
       recentEventKeysRef.current.set(dedupeKey, nowMs);
-      if (recentEventKeysRef.current.size > 120) {
-        const cutoff = nowMs - 30_000;
+
+      const itemId = msgId ? `msg:${msgId}` : `conv:${convId}:${nowMs}`;
+      // Marca como já alertado para o polling diff não disparar em dobro
+      seenFeedIdsRef.current.add(itemId);
+      recentEventKeysRef.current.set(`poll:${itemId}`, nowMs);
+
+      if (recentEventKeysRef.current.size > 200) {
+        const cutoff = nowMs - 60_000;
         Array.from(recentEventKeysRef.current.entries()).forEach(([k, ts]) => {
           if (ts < cutoff) recentEventKeysRef.current.delete(k);
         });
@@ -134,30 +235,45 @@ export function useRealtimeNotificationsMonitor(options: {
 
       const currentPrefs = readLocalNotificationPreferences();
       const openConvId = getOpenConversationId();
+      const isTabFocused = isBrowserTabActivelyFocused();
+      const isViewingThisConversation =
+        isTabFocused && openConvId === convId;
+
       const senderName = String(
         data?.conversation?.customerName ||
           data?.conversation?.name ||
           rawMsg?.senderName ||
           rawMsg?.pushName ||
           data?.conversation?.phone ||
-          "Novo contato"
+          "Contato WhatsApp"
       ).trim();
 
+      const inboxParam =
+        data?.conversation?.status === "closed"
+          ? "closed"
+          : data?.conversation?.status === "bot"
+            ? "bot"
+            : "open";
+
+      const rawTs = rawMsg?.timestamp ?? rawMsg?.createdAt;
+      const parsedTs = rawTs ? new Date(rawTs).getTime() : NaN;
+      const eventEpochMs = Number.isFinite(parsedTs) ? parsedTs : nowMs;
+
       const liveItem: NotificationFeedItem = {
-        id: `conv:${convId}`,
+        id: itemId,
         source: "conversation",
         persistedNotificationId: null,
         category: "messages",
         type: "warning",
         title: `Nova mensagem de ${senderName}`,
         message: msgText || "Nova mensagem recebida pelo WhatsApp.",
-        isRead: openConvId === convId,
-        actionUrl: `/conversas?conversationId=${encodeURIComponent(convId)}`,
+        isRead: isViewingThisConversation,
+        actionUrl: `/conversas?conversationId=${encodeURIComponent(convId)}&inbox=${encodeURIComponent(inboxParam)}`,
         metaLabel: data?.conversation?.phone
           ? `WhatsApp • ${data.conversation.phone}`
           : "WhatsApp",
-        createdAt: new Date(nowMs).toISOString(),
-        eventEpochMs: nowMs,
+        createdAt: new Date(eventEpochMs).toISOString(),
+        eventEpochMs,
       };
 
       const nextState = mergeLiveNotificationItem(
@@ -167,36 +283,34 @@ export function useRealtimeNotificationsMonitor(options: {
       writeNotificationCenterState(nextState);
       setLocalState(nextState);
 
-      // Reproduzir som escolhido no volume configurado (respeitando silencioso, DND, faixa horária e conversa aberta)
+      // Reproduzir som escolhido no volume configurado (somente silencia por conversa aberta se a aba estiver em foco!)
       if (
         shouldPlayNotificationSound(currentPrefs, {
           category: "messages",
           conversationId: convId,
           openConversationId: openConvId,
+          isTabFocused,
         })
       ) {
         playNotificationSound(currentPrefs.soundTone, currentPrefs.soundVolume);
       }
 
-      // Alerta desktop/navegador quando permitido e não estiver vendo a conversa ativa com aba em foco
-      const shouldNotifyDesktop =
+      // Alerta desktop/navegador com tag única por mensagem para nunca ser engolido pelo OS/Chrome
+      if (
         shouldShowDesktopNotification(currentPrefs, {
           category: "messages",
           conversationId: convId,
           openConversationId: openConvId,
-        }) &&
-        (typeof document === "undefined" ||
-          document.hidden ||
-          openConvId !== convId);
-
-      if (shouldNotifyDesktop) {
+          isTabFocused,
+        })
+      ) {
         const target = resolveNotificationNavigationTarget(liveItem.actionUrl);
         showBrowserDesktopNotification({
           title: `MegaDesk • ${senderName}`,
           body: currentPrefs.showMessagePreview
             ? msgText || "Nova mensagem recebida no WhatsApp."
             : "Nova mensagem recebida no atendimento.",
-          tag: `megadesk-conv-${convId}`,
+          tag: `megadesk-msg-${msgId || nowMs}`,
           onClick: target
             ? () => navigateFromNotificationTarget(target)
             : undefined,
@@ -226,6 +340,7 @@ export function useRealtimeNotificationsMonitor(options: {
 
     socket.on("connect", () => {
       socket.emit("wa:join_client", clientId);
+      void utils.notifications.feedV2.invalidate();
     });
     socket.on("conversation:message", handleIncomingMessageEvent);
     socket.on("wa:new_message", handleIncomingMessageEvent);
@@ -258,4 +373,3 @@ export function useRealtimeNotificationsMonitor(options: {
     effectiveStatus,
   };
 }
-

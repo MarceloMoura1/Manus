@@ -78,8 +78,11 @@ import {
 } from "@/lib/attendance-shortcuts";
 import { useRealtimeNotificationsMonitor } from "@/hooks/useRealtimeNotificationsMonitor";
 import {
+  NOTIFICATION_CAMPAIGN_INTENT_KEY,
   NOTIFICATION_CONVERSATION_INTENT_KEY,
-  markNotificationItemReadInState,
+  NOTIFICATION_TICKET_INTENT_KEY,
+  markConversationNotificationsReadInState,
+  parseConversationNavigationIntent,
   readNotificationCenterState,
   setOpenConversationId,
   writeNotificationCenterState,
@@ -2640,11 +2643,9 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     // Sincronizar leitura também na Central de Notificações e no badge lateral
     const currentNotifState = readNotificationCenterState();
     writeNotificationCenterState(
-      markNotificationItemReadInState(currentNotifState, {
-        id: `conv:${conversationId}`,
-        eventEpochMs: now,
-      }, now)
+      markConversationNotificationsReadInState(currentNotifState, conversationId, now)
     );
+    void utils.notifications?.feedV2?.invalidate?.();
 
     // Cooldown anti-loop: nunca dispara mais de 1 RPC markAsRead a cada 3s para a mesma conversa
     const lastRpc = lastMarkAsReadRpcAtRef.current[conversationId] ?? 0;
@@ -2664,33 +2665,52 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
     };
   }, [selectedConversation]);
 
-  // Abrir automaticamente a conversa clicada na Central de Notificações
+  // Abrir exatamente a conversa de origem clicada na Central de Notificações (ajustando aba/filtros)
+  const pendingNotifConvRef = React.useRef<{ conversationId: string; inbox?: "open" | "bot" | "closed"; retriedOpen?: boolean } | null>(null);
   React.useEffect(() => {
-    if (!conversationsData || conversationsData.length === 0) return;
-    let targetConversationId: string | null = null;
+    let rawIntent: string | null = null;
     try {
-      targetConversationId = sessionStorage.getItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
+      rawIntent = sessionStorage.getItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
     } catch {
-      targetConversationId = null;
+      rawIntent = null;
     }
-    if (!targetConversationId) return;
-    const found = conversationsData.find((c: any) => c.id === targetConversationId);
-    if (found) {
+    const parsedIntent = parseConversationNavigationIntent(rawIntent);
+    if (parsedIntent) {
       try {
         sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
       } catch {}
+      pendingNotifConvRef.current = { ...parsedIntent, retriedOpen: false };
+      setSearchTerm('');
+      setDateFrom('');
+      setDateTo('');
+      setAttendantScope('all');
+      if (parsedIntent.inbox) {
+        setInboxView(parsedIntent.inbox);
+      }
+      setSelectedConversation(parsedIntent.conversationId);
+      return;
+    }
+
+    const pending = pendingNotifConvRef.current;
+    if (!pending || !conversationsData) return;
+    const found = conversationsData.find((c: any) => c.id === pending.conversationId);
+    if (found) {
+      pendingNotifConvRef.current = null;
       setSelectedConversation(found.id);
       if (found.status === 'closed') setInboxView('closed');
       else if (found.status === 'bot') setInboxView('bot');
       else setInboxView('open');
+    } else if (!pending.retriedOpen) {
+      pending.retriedOpen = true;
+      // Tenta alternar para a outra aba ativa caso o status tenha mudado desde a notificação
+      if (inboxView === 'open') setInboxView('bot');
+      else if (inboxView === 'bot') setInboxView('open');
+      else setInboxView('open');
     } else {
-      // Ainda assim seleciona pelo ID caso esteja fora da aba/filtro atual
-      try {
-        sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
-      } catch {}
-      setSelectedConversation(targetConversationId);
+      pendingNotifConvRef.current = null;
+      setSelectedConversation(pending.conversationId);
     }
-  }, [conversationsData]);
+  }, [conversationsData, inboxView]);
 
   React.useEffect(() => {
     if (!selectedConversation) {
@@ -2708,40 +2728,6 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
 
   const lastSyncedConvFingerprintRef = React.useRef<string | null>(null);
   const lastPreviewBehindRefetchKeyRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    setOpenConversationId(selectedConversation);
-    return () => {
-      setOpenConversationId(null);
-    };
-  }, [selectedConversation]);
-
-  // Abrir automaticamente a conversa clicada na Central de Notificações
-  React.useEffect(() => {
-    if (!conversationsData || conversationsData.length === 0) return;
-    let targetConversationId: string | null = null;
-    try {
-      targetConversationId = sessionStorage.getItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
-    } catch {
-      targetConversationId = null;
-    }
-    if (!targetConversationId) return;
-    const found = conversationsData.find((c: any) => c.id === targetConversationId);
-    if (found) {
-      try {
-        sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
-      } catch {}
-      setSelectedConversation(found.id);
-      if (found.status === 'closed') setInboxView('closed');
-      else if (found.status === 'bot') setInboxView('bot');
-      else setInboxView('open');
-    } else {
-      // Ainda assim seleciona pelo ID caso esteja fora da aba/filtro atual
-      try {
-        sessionStorage.removeItem(NOTIFICATION_CONVERSATION_INTENT_KEY);
-      } catch {}
-      setSelectedConversation(targetConversationId);
-    }
-  }, [conversationsData]);
 
   React.useEffect(() => {
     if (!selectedConversation) {
@@ -4514,6 +4500,42 @@ export function TicketsPage({
   const totalPages = Math.ceil(totalChamados / pageSize);
 
   const utils = trpc.useUtils();
+
+  // Abrir exatamente o ticket/pedido clicado na Central de Notificações (com fallback seguro)
+  React.useEffect(() => {
+    if (!clientId) return;
+    let targetTicketId: string | null = null;
+    try {
+      targetTicketId =
+        sessionStorage.getItem(NOTIFICATION_TICKET_INTENT_KEY) ||
+        new URLSearchParams(window.location.search).get("ticketId");
+      if (sessionStorage.getItem(NOTIFICATION_TICKET_INTENT_KEY)) {
+        sessionStorage.removeItem(NOTIFICATION_TICKET_INTENT_KEY);
+      }
+    } catch {
+      targetTicketId = null;
+    }
+    if (!targetTicketId) return;
+    let cancelled = false;
+    void utils.chamados.getDetail
+      .fetch({ chamadoId: targetTicketId })
+      .then((detail: any) => {
+        if (cancelled) return;
+        if (detail?.id) {
+          setSelectedChamado(detail);
+        } else {
+          setToastMessage({ message: "Chamado de origem não encontrado ou já removido.", type: "error" });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setToastMessage({ message: "Chamado de origem não encontrado ou já removido.", type: "error" });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, utils.chamados.getDetail]);
   const updateChamadoMutation = trpc.chamados.update.useMutation();
   const updateDeliveryStageMutation = trpc.delivery.updateStage.useMutation();
   const updateDeliveryOrderDetailsMutation = trpc.delivery.updateOrderDetails.useMutation();
@@ -8142,7 +8164,23 @@ export function AuthenticatedShell({
         }
         if (route === "conversations" && typeof detail.conversationId === "string" && detail.conversationId.trim()) {
           try {
-            sessionStorage.setItem(NOTIFICATION_CONVERSATION_INTENT_KEY, detail.conversationId.trim());
+            sessionStorage.setItem(
+              NOTIFICATION_CONVERSATION_INTENT_KEY,
+              JSON.stringify({
+                conversationId: detail.conversationId.trim(),
+                inbox: detail.conversationInbox,
+              })
+            );
+          } catch {}
+        }
+        if ((route === "tickets" || route === "tickets-restaurant") && typeof detail.ticketId === "string" && detail.ticketId.trim()) {
+          try {
+            sessionStorage.setItem(NOTIFICATION_TICKET_INTENT_KEY, detail.ticketId.trim());
+          } catch {}
+        }
+        if (route === "crm-campaigns" && typeof detail.campaignId === "string" && detail.campaignId.trim()) {
+          try {
+            sessionStorage.setItem(NOTIFICATION_CAMPAIGN_INTENT_KEY, detail.campaignId.trim());
           } catch {}
         }
         navigateToRoute(route, {

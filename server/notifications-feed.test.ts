@@ -21,6 +21,9 @@ vi.mock("./db", () => ({
   getPool: () => ({
     execute: async (sql: string, params: unknown[]) => {
       mocks.poolCalls.push({ sql, params });
+      if (sql.includes("megadesk_domain_conversations_messages")) {
+        return [mocks.poolResponses.get("inbound_messages") ?? []];
+      }
       if (sql.includes("megadesk_domain_conversations")) {
         return [mocks.poolResponses.get("conversations") ?? []];
       }
@@ -72,17 +75,17 @@ describe("notificationsRouter.feedV2", () => {
 
   it("agrega eventos reais multi-origem com isolamento estrito por tenantId", async () => {
     const nowIso = new Date().toISOString();
-    mocks.poolResponses.set("conversations", [
+    mocks.poolResponses.set("inbound_messages", [
       {
+        message_id: "3EB0MSG1",
         conversation_id: "conv-1",
         customer_name: "Maria Cliente",
         phone: "5541999990001",
-        status: "open",
-        last_message: "Quero fazer um pedido",
-        last_message_from: "customer",
+        status: "bot",
+        message: "Quero fazer um pedido",
+        message_type: "text",
         unread_count: 2,
-        updated_at: nowIso,
-        created_at: nowIso,
+        timestamp: nowIso,
       },
     ]);
     mocks.poolResponses.set("tickets", [
@@ -122,17 +125,17 @@ describe("notificationsRouter.feedV2", () => {
       "tickets",
     ]);
 
-    const convItem = result.items.find((i) => i.id === "conv:conv-1");
-    expect(convItem?.isRead).toBe(false);
-    expect(convItem?.actionUrl).toBe("/conversas?conversationId=conv-1");
+    const msgItem = result.items.find((i) => i.id === "msg:3EB0MSG1");
+    expect(msgItem?.isRead).toBe(false);
+    expect(msgItem?.actionUrl).toBe("/conversas?conversationId=conv-1&inbox=bot");
 
     const ticketItem = result.items.find((i) => i.id === "ticket:t-1");
     expect(ticketItem?.isRead).toBe(false);
     expect(ticketItem?.type).toBe("error");
-    expect(ticketItem?.actionUrl).toBe("/tickets-restaurante");
+    expect(ticketItem?.actionUrl).toBe("/tickets-restaurante?ticketId=t-1");
 
     const campItem = result.items.find((i) => i.id === "campaign:camp-1");
-    expect(campItem?.actionUrl).toBe("/crm/campanhas");
+    expect(campItem?.actionUrl).toBe("/crm/campanhas?campaignId=camp-1");
 
     // Confirma que todas as queries ao pool receberam o tenant autenticado
     expect(mocks.poolCalls.length).toBeGreaterThanOrEqual(6);

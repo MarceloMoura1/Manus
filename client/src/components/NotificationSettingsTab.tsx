@@ -47,7 +47,8 @@ import {
 } from "@/lib/notification-preferences";
 import {
   NOTIFICATION_SOUND_OPTIONS,
-  playNotificationSound,
+  playNotificationSoundAsync,
+  unlockNotificationAudio,
   type NotificationSoundTone,
 } from "@/lib/notification-sound";
 
@@ -174,8 +175,18 @@ function SettingToggleRow({
           {extra && <div className="mt-2">{extra}</div>}
         </div>
       </div>
-      <div className="flex shrink-0 items-center justify-end sm:pl-4">
+      <div className="flex shrink-0 items-center justify-end gap-2.5 sm:pl-4">
+        <span
+          className={`text-[11px] font-bold uppercase tracking-wide ${
+            checked
+              ? "text-emerald-600 dark:text-emerald-400"
+              : "text-rose-600 dark:text-rose-400"
+          }`}
+        >
+          {checked ? "Ativado" : "Desativado"}
+        </span>
         <Switch
+          variant="status"
           data-testid={testId}
           checked={checked}
           disabled={disabled}
@@ -264,15 +275,16 @@ export function NotificationSettingsTab() {
     void commitDraft(next);
   };
 
-  const handleTestSound = (toneToPlay: NotificationSoundTone = draft.soundTone) => {
+  const handleTestSound = async (toneToPlay: NotificationSoundTone = draft.soundTone) => {
     if (draft.soundVolume <= 0) {
       toast.info("Aumente o volume acima de 0% para ouvir o teste de som.");
       return;
     }
-    const played = playNotificationSound(toneToPlay, draft.soundVolume);
+    unlockNotificationAudio();
+    const played = await playNotificationSoundAsync(toneToPlay, draft.soundVolume);
     if (!played) {
       toast.error(
-        "Seu navegador não permitiu reproduzir áudio agora. Interaja com a página e tente novamente."
+        "Seu navegador bloqueou o áudio agora. Clique novamente ou verifique o volume/som da aba."
       );
       return;
     }
@@ -545,13 +557,25 @@ export function NotificationSettingsTab() {
                   </p>
                 </div>
               </div>
-              <Switch
-                data-testid="switch-quiet-hours"
-                checked={draft.quietHoursEnabled}
-                onCheckedChange={(checked) =>
-                  updateField("quietHoursEnabled", checked)
-                }
-              />
+              <div className="flex shrink-0 items-center gap-2.5">
+                <span
+                  className={`text-[11px] font-bold uppercase tracking-wide ${
+                    draft.quietHoursEnabled
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-rose-600 dark:text-rose-400"
+                  }`}
+                >
+                  {draft.quietHoursEnabled ? "Ativado" : "Desativado"}
+                </span>
+                <Switch
+                  variant="status"
+                  data-testid="switch-quiet-hours"
+                  checked={draft.quietHoursEnabled}
+                  onCheckedChange={(checked) =>
+                    updateField("quietHoursEnabled", checked)
+                  }
+                />
+              </div>
             </div>
 
             {draft.quietHoursEnabled && (
@@ -764,7 +788,7 @@ export function NotificationSettingsTab() {
                         onClick={(e) => {
                           e.stopPropagation();
                           updateField("soundTone", option.id);
-                          handleTestSound(option.id);
+                          void handleTestSound(option.id);
                         }}
                         className={`flex size-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                           isPlaying
@@ -849,7 +873,7 @@ export function NotificationSettingsTab() {
                   type="button"
                   size="sm"
                   data-testid="test-sound-button"
-                  onClick={() => handleTestSound(draft.soundTone)}
+                  onClick={() => void handleTestSound(draft.soundTone)}
                   className="bg-blue-600 text-white hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500"
                 >
                   <Volume2 className="mr-1.5 size-4" />
@@ -909,12 +933,24 @@ export function NotificationSettingsTab() {
                     </p>
                   </div>
                 </div>
-                <Switch
-                  data-testid={`switch-category-${rule.key}`}
-                  checked={checked}
-                  disabled={!draft.notificationsEnabled}
-                  onCheckedChange={(val) => updateCategory(rule.key, val)}
-                />
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <span
+                    className={`hidden sm:inline text-[11px] font-bold uppercase tracking-wide ${
+                      checked
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-600 dark:text-rose-400"
+                    }`}
+                  >
+                    {checked ? "Ativado" : "Desativado"}
+                  </span>
+                  <Switch
+                    variant="status"
+                    data-testid={`switch-category-${rule.key}`}
+                    checked={checked}
+                    disabled={!draft.notificationsEnabled}
+                    onCheckedChange={(val) => updateCategory(rule.key, val)}
+                  />
+                </div>
               </div>
             );
           })}

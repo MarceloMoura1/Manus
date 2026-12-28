@@ -12,7 +12,7 @@ describe("modern internal notifications contract", () => {
     expect(home).toContain('import { NotificationsModernPage } from "./NotificationsModernPage"');
     expect(home).toContain("<NotificationsModernPage />");
     expect(app).toContain('import { NotificationsModernPage } from "./pages/NotificationsModernPage"');
-    expect(app).toContain("isNotificationsRoute() ? <NotificationsModernPage />");
+    expect(app).toMatch(/isNotificationsRoute\(\)\s*\?\s*\(?\s*<NotificationsModernPage\s*\/>/);
     expect(app).not.toContain('from "./pages/NotificationsPage"');
   });
 

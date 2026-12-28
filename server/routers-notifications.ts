@@ -269,6 +269,7 @@ export const notificationsRouter = router({
 
       if (pool) {
         const nowMs = Date.now();
+        const recent30mMs = nowMs - 30 * 60 * 1000;
         const recent48hMs = nowMs - 48 * 60 * 60 * 1000;
         const recent7dMs = nowMs - 7 * 24 * 60 * 60 * 1000;
         const altTenant = clientId.startsWith("cliente-")
@@ -276,6 +277,7 @@ export const notificationsRouter = router({
           : `cliente-${clientId}`;
 
         const [
+          inboundMsgRes,
           convRes,
           ticketRes,
           oppRes,
@@ -287,11 +289,25 @@ export const notificationsRouter = router({
         ] = await Promise.all([
           pool
             .execute(
+              `SELECT m.message_id, m.conversation_id, m.message, m.message_type, m.timestamp,
+                      c.customer_name, c.phone, c.status, c.unread_count
+               FROM megadesk_domain_conversations_messages m
+               JOIN megadesk_domain_conversations c
+                 ON c.conversation_id = m.conversation_id AND c.client_id = ?
+               WHERE m.direction = 'inbound'
+                 AND (m.client_id = c.client_id OR m.client_id IS NULL)
+               ORDER BY m.timestamp DESC, m.message_id DESC
+               LIMIT 20`,
+              [clientId]
+            )
+            .catch(() => [[]]),
+          pool
+            .execute(
               `SELECT conversation_id, customer_name, phone, status, last_message, last_message_from, unread_count, updated_at, created_at
                FROM megadesk_domain_conversations
-               WHERE client_id = ?
-               ORDER BY (CASE WHEN COALESCE(unread_count, 0) > 0 THEN 0 ELSE 1 END) ASC, COALESCE(updated_at, created_at) DESC
-               LIMIT 14`,
+               WHERE client_id = ? AND COALESCE(unread_count, 0) > 0
+               ORDER BY COALESCE(updated_at, created_at) DESC
+               LIMIT 10`,
               [clientId]
             )
             .catch(() => [[]]),
@@ -368,31 +384,76 @@ export const notificationsRouter = router({
             .catch(() => [[]]),
         ]);
 
-        // Mensagens & WhatsApp
+        // Mensagens & WhatsApp — 1 entrada por mensagem inbound recente (evita colapsar novas mensagens em conversa antiga limpa/lida)
+        const coveredConvIds = new Set<string>();
+        for (const m of (inboundMsgRes?.[0] as any[]) || []) {
+          const convId = String(m.conversation_id || "");
+          const msgId = String(m.message_id || "");
+          if (!convId || !msgId) continue;
+          coveredConvIds.add(convId);
+          const unread = Number(m.unread_count ?? 0);
+          const { iso, epoch } = toIsoAndEpoch(m.timestamp);
+          const contactLabel = String(m.customer_name || m.phone || "Contato");
+          const rawText = String(m.message || "").trim();
+          const msgType = String(m.message_type || "text").toLowerCase();
+          const fallbackByType =
+            msgType === "image"
+              ? "Enviou uma imagem pelo WhatsApp."
+              : msgType === "audio"
+                ? "Enviou um áudio pelo WhatsApp."
+                : msgType === "video"
+                  ? "Enviou um vídeo pelo WhatsApp."
+                  : msgType === "document"
+                    ? "Enviou um documento pelo WhatsApp."
+                    : "Nova mensagem recebida pelo WhatsApp.";
+          const inboxParam =
+            m.status === "closed" ? "closed" : m.status === "bot" ? "bot" : "open";
+          const isRecentFresh = epoch >= recent30mMs;
+          const isUnreadMsg = unread > 0 || isRecentFresh;
+          items.push({
+            id: `msg:${msgId}`,
+            source: "conversation",
+            persistedNotificationId: null,
+            category: "messages",
+            type: isUnreadMsg ? "warning" : "info",
+            title:
+              unread > 1
+                ? `Nova mensagem de ${contactLabel} (${unread} não lidas)`
+                : `Nova mensagem de ${contactLabel}`,
+            message: rawText ? rawText.slice(0, 200) : fallbackByType,
+            isRead: !isUnreadMsg,
+            actionUrl: safeActionUrl(
+              `/conversas?conversationId=${encodeURIComponent(convId)}&inbox=${encodeURIComponent(inboxParam)}`
+            ),
+            metaLabel: m.phone ? `WhatsApp • ${m.phone}` : "WhatsApp",
+            createdAt: iso,
+            eventEpochMs: epoch,
+          });
+        }
+
+        // Conversas com não lidas sem registro correspondente na tabela normalizada (fallback seguro)
         for (const c of (convRes?.[0] as any[]) || []) {
+          const convId = String(c.conversation_id || "");
+          if (!convId || coveredConvIds.has(convId)) continue;
           const unread = Number(c.unread_count ?? 0);
           const { iso, epoch } = toIsoAndEpoch(c.updated_at || c.created_at);
           const contactLabel = String(c.customer_name || c.phone || "Contato");
           const preview = String(c.last_message || "").trim();
-          const fromCustomer = String(c.last_message_from || "").toLowerCase() === "customer";
+          const inboxParam =
+            c.status === "closed" ? "closed" : c.status === "bot" ? "bot" : "open";
           items.push({
-            id: `conv:${c.conversation_id}`,
+            id: `conv:${convId}`,
             source: "conversation",
             persistedNotificationId: null,
             category: "messages",
             type: unread > 0 ? "warning" : "info",
-            title:
-              unread > 0
-                ? `${contactLabel} • ${unread} mensagem${unread === 1 ? "" : "ns"} não lida${unread === 1 ? "" : "s"}`
-                : `Conversa WhatsApp: ${contactLabel}`,
+            title: `${contactLabel} • ${unread} mensagem${unread === 1 ? "" : "ns"} não lida${unread === 1 ? "" : "s"}`,
             message: preview
               ? preview.slice(0, 180)
-              : fromCustomer
-                ? "Nova interação recebida pelo WhatsApp."
-                : `Atendimento ${c.status === "bot" ? "em triagem do bot" : c.status === "closed" ? "encerrado" : "em aberto"}.`,
+              : "Nova interação recebida pelo WhatsApp.",
             isRead: unread <= 0,
             actionUrl: safeActionUrl(
-              `/conversas?conversationId=${encodeURIComponent(String(c.conversation_id))}`
+              `/conversas?conversationId=${encodeURIComponent(convId)}&inbox=${encodeURIComponent(inboxParam)}`
             ),
             metaLabel: c.phone ? `WhatsApp • ${c.phone}` : "WhatsApp",
             createdAt: iso,
@@ -408,6 +469,7 @@ export const notificationsRouter = router({
           const isRestaurant = String(t.ticket_mode || "").toLowerCase() === "restaurant";
           const statusLabel = normalizeTicketStatusLabel(t.status);
           const openStatus = isOpenTicketStatus(t.status);
+          const ticketBasePath = isRestaurant ? "/tickets-restaurante" : "/tickets";
           items.push({
             id: `ticket:${t.chamadoId}`,
             source: "ticket",
@@ -417,7 +479,9 @@ export const notificationsRouter = router({
             title: `${isRestaurant ? "Pedido" : "Chamado"} #${t.chamadoNumber || t.chamadoId}: ${t.title || "Sem título"}`,
             message: `${t.customerName ? `${t.customerName} • ` : ""}Status: ${statusLabel} • Prioridade: ${t.priority || "média"}`,
             isRead: !openStatus || epoch < recent7dMs,
-            actionUrl: safeActionUrl(isRestaurant ? "/tickets-restaurante" : "/tickets"),
+            actionUrl: safeActionUrl(
+              `${ticketBasePath}?ticketId=${encodeURIComponent(String(t.chamadoId))}`
+            ),
             metaLabel: isRestaurant ? "Tickets • Restaurante" : "Chamados & SLA",
             createdAt: iso,
             eventEpochMs: epoch,
@@ -429,6 +493,7 @@ export const notificationsRouter = router({
           const { iso, epoch } = toIsoAndEpoch(o.updated_at || o.created_at);
           const valueStr = formatBrlFromCents(o.value_cents);
           const statusStr = String(o.status || "open").toLowerCase();
+          const oppId = String(o.public_id || o.id || "");
           items.push({
             id: `opp:${o.id || o.public_id}`,
             source: "opportunity",
@@ -438,7 +503,9 @@ export const notificationsRouter = router({
             title: `Oportunidade no Funil: ${o.title || "Negócio"}`,
             message: `${statusStr === "won" ? "Ganha" : statusStr === "lost" ? "Perdida" : "Em negociação"}${valueStr ? ` • ${valueStr}` : ""}`,
             isRead: epoch < recent48hMs,
-            actionUrl: safeActionUrl("/crm/funil"),
+            actionUrl: safeActionUrl(
+              oppId ? `/crm/funil?opportunityId=${encodeURIComponent(oppId)}` : "/crm/funil"
+            ),
             metaLabel: "CRM • Funil",
             createdAt: iso,
             eventEpochMs: epoch,
@@ -514,7 +581,11 @@ export const notificationsRouter = router({
             title: `Campanha CRM: ${camp.name || "Sem nome"}`,
             message: `Status: ${stLabel} • ${Number(camp.sent_count ?? 0)}/${Number(camp.total_recipients ?? 0)} envios`,
             isRead: epoch < recent48hMs,
-            actionUrl: safeActionUrl("/crm/campanhas"),
+            actionUrl: safeActionUrl(
+              camp.public_id
+                ? `/crm/campanhas?campaignId=${encodeURIComponent(String(camp.public_id))}`
+                : "/crm/campanhas"
+            ),
             metaLabel: "CRM • Campanhas",
             createdAt: iso,
             eventEpochMs: epoch,

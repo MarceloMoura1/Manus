@@ -1254,6 +1254,14 @@ export async function saveIncomingMessage(
       committedEvent = { name: "conversation:message", payload: {
         conversationId: convId,
         clientId,
+        conversation: {
+          id: convId,
+          name: contactName,
+          customerName: contactName,
+          phone,
+          status: conv.status,
+          lastMessage: text.substring(0, 255),
+        },
         message: {
           ...newMsg,
           id: externalMessageId,
@@ -1261,6 +1269,7 @@ export async function saveIncomingMessage(
           externalMessageId,
           direction: "inbound",
           sender: "customer",
+          senderName: contactName,
           status: "received",
           ...(replyToMessageId ? { replyToMessageId } : {}),
         },

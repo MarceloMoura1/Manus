@@ -1745,6 +1745,7 @@ export function SettingsPage({ layout = "standalone" }: SettingsPageProps) {
                     <p className="text-sm text-slate-500 dark:text-slate-400">Enviar resposta automática quando offline</p>
                   </div>
                   <Switch
+                    variant="status"
                     checked={attendanceSettings.autoReplyEnabled}
                     disabled={saveAutoResponseMut.isPending}
                     onCheckedChange={(v) => void saveAutoReply(v, attendanceSettings.autoReplyMessage)}

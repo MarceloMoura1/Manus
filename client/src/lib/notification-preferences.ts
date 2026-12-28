@@ -373,6 +373,8 @@ export function shouldPlayNotificationSound(
     category: NotificationCategoryKey;
     conversationId?: string | null;
     openConversationId?: string | null;
+    /** When false (tab hidden or browser window unfocused), never mute due to openConversationId. */
+    isTabFocused?: boolean;
     now?: Date;
   }
 ): boolean {
@@ -384,12 +386,16 @@ export function shouldPlayNotificationSound(
   const status = getEffectiveAlertStatus(prefs, context.now);
   if (status !== "active") return false;
 
+  const isViewingConversation =
+    context.isTabFocused !== false &&
+    Boolean(context.conversationId) &&
+    Boolean(context.openConversationId) &&
+    context.conversationId === context.openConversationId;
+
   if (
     context.category === "messages" &&
     prefs.muteWhenConversationOpen &&
-    context.conversationId &&
-    context.openConversationId &&
-    context.conversationId === context.openConversationId
+    isViewingConversation
   ) {
     return false;
   }
@@ -403,6 +409,8 @@ export function shouldShowDesktopNotification(
     category: NotificationCategoryKey;
     conversationId?: string | null;
     openConversationId?: string | null;
+    /** When false (tab hidden or browser window unfocused), still show desktop alert even if conversation is open. */
+    isTabFocused?: boolean;
     now?: Date;
   }
 ): boolean {
@@ -415,12 +423,16 @@ export function shouldShowDesktopNotification(
     return false;
   }
 
+  const isViewingConversation =
+    context.isTabFocused !== false &&
+    Boolean(context.conversationId) &&
+    Boolean(context.openConversationId) &&
+    context.conversationId === context.openConversationId;
+
   if (
     context.category === "messages" &&
     prefs.muteWhenConversationOpen &&
-    context.conversationId &&
-    context.openConversationId &&
-    context.conversationId === context.openConversationId
+    isViewingConversation
   ) {
     return false;
   }
@@ -477,10 +489,25 @@ export function showBrowserDesktopNotification(options: {
 }): boolean {
   if (getBrowserNotificationPermission() !== "granted") return false;
   try {
-    const notification = new window.Notification(options.title, {
+    // Use unique per-alert tag when none provided (or renotify) so consecutive
+    // messages from the same contact are never silently swallowed by Chrome/Windows.
+    const uniqueTag =
+      options.tag || `megadesk-alert-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const notificationOptions: NotificationOptions & { renotify?: boolean } = {
       body: options.body,
-      tag: options.tag,
-    });
+      tag: uniqueTag,
+      renotify: true,
+      silent: false,
+    };
+    let notification: Notification;
+    try {
+      notification = new window.Notification(options.title, notificationOptions);
+    } catch {
+      notification = new window.Notification(options.title, {
+        body: options.body,
+        tag: uniqueTag,
+      });
+    }
     if (options.onClick) {
       notification.onclick = () => {
         window.focus();

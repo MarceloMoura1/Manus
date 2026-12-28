@@ -1,4 +1,7 @@
+import React, { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Switch } from "@/components/ui/switch";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   getEffectiveAlertStatus,
@@ -8,11 +11,13 @@ import {
   shouldPlayNotificationSound,
   shouldShowDesktopNotification,
   shouldShowSidebarNotificationBadge,
+  showBrowserDesktopNotification,
   writeLocalNotificationPreferences,
 } from "./notification-preferences";
 import {
   NOTIFICATION_SOUND_OPTIONS,
   playNotificationSound,
+  playNotificationSoundAsync,
   type MinimalAudioContext,
 } from "./notification-sound";
 import {
@@ -21,8 +26,10 @@ import {
   createEmptyNotificationCenterState,
   filterNotificationItems,
   markAllNotificationItemsReadInState,
+  markConversationNotificationsReadInState,
   markNotificationItemReadInState,
   mergeLiveNotificationItem,
+  parseConversationNavigationIntent,
   resolveNotificationNavigationTarget,
   type NotificationFeedItem,
 } from "./notification-center";
@@ -189,12 +196,14 @@ describe("Preferências de Notificações e Áudio Web Audio", () => {
       muteWhenConversationOpen: true,
     };
 
-    // Toca para outra conversa, mas não toca para a conversa já aberta
+    // Toca para outra conversa, não toca para a conversa já aberta COM aba em foco,
+    // mas TOCA e mostra alerta desktop quando a aba está em segundo plano / desfocada!
     expect(
       shouldPlayNotificationSound(activePrefs, {
         category: "messages",
         conversationId: "conv-1",
         openConversationId: "conv-2",
+        isTabFocused: true,
       })
     ).toBe(true);
     expect(
@@ -202,8 +211,25 @@ describe("Preferências de Notificações e Áudio Web Audio", () => {
         category: "messages",
         conversationId: "conv-1",
         openConversationId: "conv-1",
+        isTabFocused: true,
       })
     ).toBe(false);
+    expect(
+      shouldPlayNotificationSound(activePrefs, {
+        category: "messages",
+        conversationId: "conv-1",
+        openConversationId: "conv-1",
+        isTabFocused: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldShowDesktopNotification(activePrefs, {
+        category: "messages",
+        conversationId: "conv-1",
+        openConversationId: "conv-1",
+        isTabFocused: false,
+      })
+    ).toBe(true);
 
     // Modo silencioso: bloqueia som, mas mantém notificação visual e badge lateral
     const silentPrefs = { ...activePrefs, alertMode: "silent" as const };
@@ -326,25 +352,27 @@ describe("Central de Notificações — filtros, leitura, limpeza e navegação"
     let state = createEmptyNotificationCenterState();
 
     // Marcar 1 item como lido
-    state = markNotificationItemReadInState(state, sampleFeed[0], sampleFeed[0].eventEpochMs + 1000);
+    state = markNotificationItemReadInState(state, sampleFeed[0]);
     let resolved = applyNotificationCenterState(sampleFeed, state, DEFAULT_NOTIFICATION_PREFERENCES);
     expect(resolved.unreadCount).toBe(1);
     expect(resolved.items.find((i) => i.id === "conv:c-101")?.isRead).toBe(true);
 
     // Marcar todas como lidas
-    state = markAllNotificationItemsReadInState(state, resolved.items, 1_798_425_000_000);
+    state = markAllNotificationItemsReadInState(state, resolved.items);
     resolved = applyNotificationCenterState(sampleFeed, state, DEFAULT_NOTIFICATION_PREFERENCES);
     expect(resolved.unreadCount).toBe(0);
     expect(resolved.readCount).toBe(4);
 
     // Limpar lidas remove tudo que está lido
-    state = clearReadNotificationItemsInState(state, resolved.items, 1_798_426_000_000);
+    state = clearReadNotificationItemsInState(state, resolved.items);
     resolved = applyNotificationCenterState(sampleFeed, state, DEFAULT_NOTIFICATION_PREFERENCES);
     expect(resolved.items).toHaveLength(0);
 
-    // Se a mesma conversa receber uma NOVA mensagem com timestamp posterior, reaparece como não lida!
+    // Nova mensagem individual (msg:<id>) da mesma conversa aparece imediatamente como não lida
+    // mesmo que a conversa antiga tenha sido limpa/lida anteriormente!
     const newerMessage: NotificationFeedItem = {
       ...sampleFeed[0],
+      id: "msg:3EB0NEWMSG",
       message: "Chegou mais uma mensagem nova!",
       eventEpochMs: 1_798_430_000_000,
       createdAt: new Date(1_798_430_000_000).toISOString(),
@@ -352,23 +380,120 @@ describe("Central de Notificações — filtros, leitura, limpeza e navegação"
     state = mergeLiveNotificationItem(state, newerMessage);
     resolved = applyNotificationCenterState(sampleFeed, state, DEFAULT_NOTIFICATION_PREFERENCES);
     expect(resolved.items).toHaveLength(1);
-    expect(resolved.items[0].id).toBe("conv:c-101");
+    expect(resolved.items[0].id).toBe("msg:3EB0NEWMSG");
     expect(resolved.items[0].isRead).toBe(false);
     expect(resolved.unreadCount).toBe(1);
+
+    // Abrir a conversa marca também as notificações msg:* daquela conversa como lidas
+    state = markConversationNotificationsReadInState(state, "c-101", 1_798_431_000_000);
+    resolved = applyNotificationCenterState(sampleFeed, state, DEFAULT_NOTIFICATION_PREFERENCES);
+    expect(resolved.unreadCount).toBe(0);
   });
 
-  it("resolve corretamente destinos internos e bloqueia links externos inseguros", () => {
-    expect(
-      resolveNotificationNavigationTarget("/conversas?conversationId=conv-42")
-    ).toMatchObject({ route: "conversations", conversationId: "conv-42" });
+  it("aguarda AudioContext.resume() antes de agendar tons e envia notificação desktop com renotify", async () => {
+    let resumeResolved = false;
+    const events: string[] = [];
+    const asyncCtx: MinimalAudioContext = {
+      currentTime: 5,
+      state: "suspended",
+      destination: {} as AudioNode,
+      resume: async () => {
+        await Promise.resolve();
+        resumeResolved = true;
+        events.push("resumed");
+      },
+      createOscillator: () => ({
+        type: "sine",
+        frequency: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        start: () => {
+          events.push(resumeResolved ? "started-after-resume" : "started-before-resume");
+        },
+        stop: vi.fn(),
+      }),
+      createGain: () => ({
+        gain: {
+          setValueAtTime: vi.fn(),
+          linearRampToValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+        },
+        connect: vi.fn(),
+      }),
+    };
 
-    expect(
-      resolveNotificationNavigationTarget("/tickets-restaurante")
-    ).toMatchObject({ route: "tickets-restaurant" });
+    const ok = await playNotificationSoundAsync("pop", 75, { audioContext: asyncCtx });
+    expect(ok).toBe(true);
+    expect(events[0]).toBe("resumed");
+    expect(events.slice(1).every((e) => e === "started-after-resume")).toBe(true);
 
-    expect(resolveNotificationNavigationTarget("/crm/campanhas")).toMatchObject({
-      route: "crm-campaigns",
+    const createdNotifications: Array<{ title: string; opts: any }> = [];
+    class FakeNotification {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string, opts: any) {
+        createdNotifications.push({ title, opts });
+      }
+      close() {}
+    }
+    (window as any).Notification = FakeNotification;
+    expect(
+      showBrowserDesktopNotification({
+        title: "MegaDesk • Maria",
+        body: "Oi!",
+        tag: "megadesk-msg-1",
+      })
+    ).toBe(true);
+    expect(createdNotifications[0]).toMatchObject({
+      title: "MegaDesk • Maria",
+      opts: expect.objectContaining({ tag: "megadesk-msg-1", renotify: true }),
     });
+  });
+
+  it("renderiza Switch variant='status' com alto contraste verde (ativado) e vermelho (desativado)", () => {
+    vi.stubGlobal("React", React);
+    const checkedHtml = renderToStaticMarkup(
+      createElement(Switch, { variant: "status", checked: true })
+    );
+    const uncheckedHtml = renderToStaticMarkup(
+      createElement(Switch, { variant: "status", checked: false })
+    );
+    expect(checkedHtml).toContain('data-variant="status"');
+    expect(checkedHtml).toContain("data-[state=checked]:bg-emerald-500");
+    expect(checkedHtml).toContain("data-[state=unchecked]:bg-rose-500");
+    expect(checkedHtml).toContain("dark:data-[state=unchecked]:bg-rose-600");
+    expect(checkedHtml).toContain("bg-white");
+    expect(uncheckedHtml).toContain('data-state="unchecked"');
+  });
+
+  it("resolve corretamente destinos internos exatos (conversa+inbox, ticketId, campaignId, opportunityId) e bloqueia links externos", () => {
+    expect(
+      resolveNotificationNavigationTarget("/conversas?conversationId=conv-42&inbox=bot")
+    ).toMatchObject({
+      route: "conversations",
+      conversationId: "conv-42",
+      conversationInbox: "bot",
+    });
+
+    expect(
+      parseConversationNavigationIntent(
+        JSON.stringify({ conversationId: "conv-42", inbox: "bot" })
+      )
+    ).toEqual({ conversationId: "conv-42", inbox: "bot" });
+    expect(parseConversationNavigationIntent("conv-legacy")).toEqual({
+      conversationId: "conv-legacy",
+    });
+
+    expect(
+      resolveNotificationNavigationTarget("/tickets-restaurante?ticketId=t-99")
+    ).toMatchObject({ route: "tickets-restaurant", ticketId: "t-99" });
+
+    expect(
+      resolveNotificationNavigationTarget("/crm/campanhas?campaignId=camp-7")
+    ).toMatchObject({ route: "crm-campaigns", campaignId: "camp-7" });
+
+    expect(
+      resolveNotificationNavigationTarget("/crm/funil?opportunityId=opp-3")
+    ).toMatchObject({ route: "crm-pipeline", opportunityId: "opp-3" });
 
     expect(
       resolveNotificationNavigationTarget("/settings?tab=notifications")

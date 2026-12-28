@@ -61,6 +61,9 @@ export interface NotificationCenterLocalState {
 export const NOTIFICATION_STATE_EVENT = "megadesk:notification-state-updated";
 export const NOTIFICATION_CONVERSATION_INTENT_KEY =
   "megadesk-notification-conversation-id";
+export const NOTIFICATION_TICKET_INTENT_KEY = "MEGADESK_TICKET_OPEN_ID";
+export const NOTIFICATION_CAMPAIGN_INTENT_KEY = "MEGADESK_CAMPAIGN_OPEN_ID";
+export const NOTIFICATION_OPPORTUNITY_INTENT_KEY = "MEGADESK_OPPORTUNITY_OPEN_ID";
 
 const STATE_STORAGE_PREFIX = "megadesk_notification_center_state_v1_";
 const MAX_WATERMARK_ENTRIES = 400;
@@ -164,10 +167,10 @@ export function mergeLiveNotificationItem(
 
 export function markNotificationItemReadInState(
   state: NotificationCenterLocalState,
-  item: Pick<NotificationFeedItem, "id" | "eventEpochMs">,
-  nowMs: number = Date.now()
+  item: Pick<NotificationFeedItem, "id" | "eventEpochMs">
 ): NotificationCenterLocalState {
-  const watermark = Math.max(nowMs, item.eventEpochMs);
+  // Store exact item.eventEpochMs (never client Date.now()) to avoid client/VPS clock-skew hiding newer server events
+  const watermark = Math.max(item.eventEpochMs, state.readWatermarks[item.id] ?? 0);
   return {
     ...state,
     readWatermarks: {
@@ -182,12 +185,11 @@ export function markNotificationItemReadInState(
 
 export function markAllNotificationItemsReadInState(
   state: NotificationCenterLocalState,
-  items: ReadonlyArray<Pick<NotificationFeedItem, "id" | "eventEpochMs">>,
-  nowMs: number = Date.now()
+  items: ReadonlyArray<Pick<NotificationFeedItem, "id" | "eventEpochMs">>
 ): NotificationCenterLocalState {
   const nextRead = { ...state.readWatermarks };
   for (const item of items) {
-    nextRead[item.id] = Math.max(nowMs, item.eventEpochMs, nextRead[item.id] ?? 0);
+    nextRead[item.id] = Math.max(item.eventEpochMs, nextRead[item.id] ?? 0);
   }
   return {
     ...state,
@@ -196,19 +198,80 @@ export function markAllNotificationItemsReadInState(
   };
 }
 
+export function markConversationNotificationsReadInState(
+  state: NotificationCenterLocalState,
+  conversationId: string,
+  eventEpochMs: number = Date.now()
+): NotificationCenterLocalState {
+  const encodedId = encodeURIComponent(conversationId);
+  const nextRead = {
+    ...state.readWatermarks,
+    [`conv:${conversationId}`]: Math.max(
+      eventEpochMs,
+      state.readWatermarks[`conv:${conversationId}`] ?? 0
+    ),
+  };
+  const nextLive = state.liveItems.map((entry) => {
+    const matchesConv =
+      entry.id === `conv:${conversationId}` ||
+      entry.id.startsWith(`conv:${conversationId}:`) ||
+      Boolean(
+        entry.actionUrl &&
+          (entry.actionUrl.includes(`conversationId=${encodedId}`) ||
+            entry.actionUrl.includes(`conversationId=${conversationId}`))
+      );
+    if (!matchesConv) return entry;
+    nextRead[entry.id] = Math.max(entry.eventEpochMs, nextRead[entry.id] ?? 0);
+    return { ...entry, isRead: true };
+  });
+  return {
+    ...state,
+    readWatermarks: nextRead,
+    liveItems: nextLive,
+  };
+}
+
+export function parseConversationNavigationIntent(
+  raw: string | null | undefined
+): { conversationId: string; inbox?: "open" | "bot" | "closed" } | null {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        conversationId?: unknown;
+        inbox?: unknown;
+      };
+      const conversationId =
+        typeof parsed.conversationId === "string"
+          ? parsed.conversationId.trim()
+          : "";
+      if (!conversationId) return null;
+      const inbox =
+        parsed.inbox === "bot" ||
+        parsed.inbox === "closed" ||
+        parsed.inbox === "open"
+          ? parsed.inbox
+          : undefined;
+      return { conversationId, inbox };
+    } catch {
+      return null;
+    }
+  }
+  return { conversationId: trimmed };
+}
+
 export function clearReadNotificationItemsInState(
   state: NotificationCenterLocalState,
   resolvedItems: ReadonlyArray<
     Pick<NotificationFeedItem, "id" | "eventEpochMs" | "isRead">
-  >,
-  nowMs: number = Date.now()
+  >
 ): NotificationCenterLocalState {
   const nextCleared = { ...state.clearedWatermarks };
   const clearedIds = new Set<string>();
   for (const item of resolvedItems) {
     if (!item.isRead) continue;
     nextCleared[item.id] = Math.max(
-      nowMs,
       item.eventEpochMs,
       nextCleared[item.id] ?? 0
     );
@@ -324,8 +387,12 @@ export interface NotificationNavigationTarget {
   route: string;
   settingsTab?: string;
   conversationId?: string;
+  conversationInbox?: "open" | "bot" | "closed";
+  ticketId?: string;
   crmClientId?: string;
+  opportunityId?: string;
   salePublicId?: string;
+  campaignId?: string;
   fallbackPath: string;
 }
 
@@ -344,15 +411,30 @@ export function resolveNotificationNavigationTarget(
       ? decodeURIComponent(path.slice("/conversas/".length))
       : undefined;
     const conversationId = params.get("conversationId") || pathId || undefined;
+    const rawInbox = params.get("inbox");
+    const conversationInbox =
+      rawInbox === "bot" || rawInbox === "closed" || rawInbox === "open"
+        ? rawInbox
+        : undefined;
     return {
       route: "conversations",
       conversationId,
-      fallbackPath: "/",
+      conversationInbox,
+      fallbackPath: conversationId
+        ? `/?conversationId=${encodeURIComponent(conversationId)}`
+        : "/",
     };
   }
 
   if (path === "/tickets-restaurante") {
-    return { route: "tickets-restaurant", fallbackPath: "/tickets-restaurante" };
+    const ticketId = params.get("ticketId") || undefined;
+    return {
+      route: "tickets-restaurant",
+      ticketId,
+      fallbackPath: ticketId
+        ? `/tickets-restaurante?ticketId=${encodeURIComponent(ticketId)}`
+        : "/tickets-restaurante",
+    };
   }
 
   if (
@@ -360,7 +442,17 @@ export function resolveNotificationNavigationTarget(
     path === "/chamados" ||
     path.startsWith("/chamados/")
   ) {
-    return { route: "tickets", fallbackPath: "/tickets" };
+    const pathId = path.startsWith("/chamados/")
+      ? decodeURIComponent(path.slice("/chamados/".length))
+      : undefined;
+    const ticketId = params.get("ticketId") || pathId || undefined;
+    return {
+      route: "tickets",
+      ticketId,
+      fallbackPath: ticketId
+        ? `/tickets?ticketId=${encodeURIComponent(ticketId)}`
+        : "/tickets",
+    };
   }
 
   if (path === "/crm/leads") {
@@ -368,11 +460,25 @@ export function resolveNotificationNavigationTarget(
   }
 
   if (path === "/crm/funil") {
-    return { route: "crm-pipeline", fallbackPath: "/crm/funil" };
+    const opportunityId = params.get("opportunityId") || undefined;
+    return {
+      route: "crm-pipeline",
+      opportunityId,
+      fallbackPath: opportunityId
+        ? `/crm/funil?opportunityId=${encodeURIComponent(opportunityId)}`
+        : "/crm/funil",
+    };
   }
 
   if (path === "/crm/campanhas") {
-    return { route: "crm-campaigns", fallbackPath: "/crm/campanhas" };
+    const campaignId = params.get("campaignId") || undefined;
+    return {
+      route: "crm-campaigns",
+      campaignId,
+      fallbackPath: campaignId
+        ? `/crm/campanhas?campaignId=${encodeURIComponent(campaignId)}`
+        : "/crm/campanhas",
+    };
   }
 
   if (path === "/crm/propostas" || path === "/crm/quotes") {
@@ -451,15 +557,36 @@ export function navigateFromNotificationTarget(
   target: NotificationNavigationTarget
 ): void {
   if (typeof window === "undefined") return;
-  if (target.conversationId) {
-    try {
+  try {
+    if (target.conversationId) {
       window.sessionStorage?.setItem(
         NOTIFICATION_CONVERSATION_INTENT_KEY,
-        target.conversationId
+        JSON.stringify({
+          conversationId: target.conversationId,
+          inbox: target.conversationInbox,
+        })
       );
-    } catch {
-      // ignore sessionStorage error
     }
+    if (target.ticketId) {
+      window.sessionStorage?.setItem(
+        NOTIFICATION_TICKET_INTENT_KEY,
+        target.ticketId
+      );
+    }
+    if (target.campaignId) {
+      window.sessionStorage?.setItem(
+        NOTIFICATION_CAMPAIGN_INTENT_KEY,
+        target.campaignId
+      );
+    }
+    if (target.opportunityId) {
+      window.sessionStorage?.setItem(
+        NOTIFICATION_OPPORTUNITY_INTENT_KEY,
+        target.opportunityId
+      );
+    }
+  } catch {
+    // ignore sessionStorage error
   }
 
   // If rendered on standalone /notifications route, navigate directly
@@ -475,8 +602,12 @@ export function navigateFromNotificationTarget(
         route: target.route,
         settingsTab: target.settingsTab,
         conversationId: target.conversationId,
+        conversationInbox: target.conversationInbox,
+        ticketId: target.ticketId,
         crmClientId: target.crmClientId,
+        opportunityId: target.opportunityId,
         salePublicId: target.salePublicId,
+        campaignId: target.campaignId,
       },
     })
   );

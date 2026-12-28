@@ -781,6 +781,23 @@ export function CampaignsPage({ whatsappConnected }: { whatsappConnected: boolea
     }
   };
 
+  useEffect(() => {
+    let targetCampaignId: string | null = null;
+    try {
+      targetCampaignId =
+        sessionStorage.getItem("MEGADESK_CAMPAIGN_OPEN_ID") ||
+        new URLSearchParams(window.location.search).get("campaignId");
+      if (sessionStorage.getItem("MEGADESK_CAMPAIGN_OPEN_ID")) {
+        sessionStorage.removeItem("MEGADESK_CAMPAIGN_OPEN_ID");
+      }
+    } catch {
+      targetCampaignId = null;
+    }
+    if (targetCampaignId) {
+      void openCampaignDetail(targetCampaignId);
+    }
+  }, []);
+
   const handleSelectObjective = (objId: CampaignObjective) => {
     const preset = OBJECTIVES.find((o) => o.id === objId);
     setObjective(objId);

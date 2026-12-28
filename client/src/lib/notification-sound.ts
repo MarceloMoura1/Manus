@@ -1,5 +1,5 @@
 /**
- * Web Audio API notification sound synthesizer.
+ * Web Audio API notification sound synthesizer with self-healing AudioContext unlock/resume.
  * Zero external audio assets required; plays distinct, pleasant alert tones at any volume (0-100).
  */
 
@@ -125,6 +125,7 @@ export type MinimalAudioContext = {
 };
 
 let sharedAudioContext: MinimalAudioContext | null = null;
+let audioUnlockListenersInstalled = false;
 
 function resolveBrowserAudioContext(): MinimalAudioContext | null {
   if (typeof window === "undefined") return null;
@@ -134,14 +135,134 @@ function resolveBrowserAudioContext(): MinimalAudioContext | null {
   };
   const Ctor = win.AudioContext ?? win.webkitAudioContext;
   if (!Ctor) return null;
-  if (!sharedAudioContext) {
+  if (!sharedAudioContext || sharedAudioContext.state === "closed") {
     sharedAudioContext = new Ctor();
   }
   return sharedAudioContext;
 }
 
+export function getNotificationAudioStatus(): "running" | "suspended" | "unsupported" {
+  if (typeof window === "undefined") return "unsupported";
+  const win = window as unknown as {
+    AudioContext?: new () => MinimalAudioContext;
+    webkitAudioContext?: new () => MinimalAudioContext;
+  };
+  if (!win.AudioContext && !win.webkitAudioContext) return "unsupported";
+  if (!sharedAudioContext) return "suspended";
+  return sharedAudioContext.state === "running" ? "running" : "suspended";
+}
+
+/**
+ * Unlocks/resumes the shared AudioContext on user gesture so incoming background
+ * message alerts play reliably without getting silently dropped by browser autoplay policies.
+ */
+export function unlockNotificationAudio(): boolean {
+  const ctx = resolveBrowserAudioContext();
+  if (!ctx) return false;
+  if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+    void Promise.resolve(ctx.resume()).catch(() => undefined);
+  }
+  return true;
+}
+
+export function installNotificationAudioUnlockListeners(): () => void {
+  if (typeof window === "undefined" || audioUnlockListenersInstalled) {
+    return () => undefined;
+  }
+  audioUnlockListenersInstalled = true;
+  const handleGesture = () => {
+    unlockNotificationAudio();
+  };
+  const events: Array<keyof WindowEventMap> = [
+    "pointerdown",
+    "keydown",
+    "touchstart",
+    "click",
+  ];
+  for (const eventName of events) {
+    window.addEventListener(eventName, handleGesture, { passive: true });
+  }
+  return () => {
+    for (const eventName of events) {
+      window.removeEventListener(eventName, handleGesture);
+    }
+    audioUnlockListenersInstalled = false;
+  };
+}
+
 export function resetSharedNotificationAudioContextForTest(): void {
   sharedAudioContext = null;
+  audioUnlockListenersInstalled = false;
+}
+
+function scheduleToneNotes(
+  ctx: MinimalAudioContext,
+  tone: NotificationSoundTone,
+  safeVolume: number
+): boolean {
+  const recipe = TONE_RECIPES[tone] ?? TONE_RECIPES.chime;
+  const masterGain = Math.pow(safeVolume / 100, 1.35) * 0.34;
+  const baseTime = (Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0) + 0.02;
+
+  for (const note of recipe) {
+    const osc = ctx.createOscillator();
+    const gainNode = ctx.createGain();
+    const start = baseTime + note.startOffsetSec;
+    const end = start + note.durationSec;
+    const peakGain = Math.max(0.001, masterGain * (note.gainScale ?? 1));
+
+    osc.type = note.waveform;
+    osc.frequency.setValueAtTime(note.frequency, start);
+    if (
+      note.endFrequency &&
+      typeof osc.frequency.exponentialRampToValueAtTime === "function"
+    ) {
+      osc.frequency.exponentialRampToValueAtTime(
+        note.endFrequency,
+        start + note.durationSec * 0.65
+      );
+    }
+
+    gainNode.gain.setValueAtTime(0.0001, start);
+    if (typeof gainNode.gain.linearRampToValueAtTime === "function") {
+      gainNode.gain.linearRampToValueAtTime(peakGain, start + 0.018);
+    } else {
+      gainNode.gain.setValueAtTime(peakGain, start + 0.018);
+    }
+    if (typeof gainNode.gain.exponentialRampToValueAtTime === "function") {
+      gainNode.gain.exponentialRampToValueAtTime(0.0001, end);
+    }
+
+    osc.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(end + 0.02);
+  }
+  return true;
+}
+
+export async function playNotificationSoundAsync(
+  tone: NotificationSoundTone,
+  volumePercent: number,
+  options?: { audioContext?: MinimalAudioContext | null }
+): Promise<boolean> {
+  const safeVolume = clampSoundVolume(volumePercent, 70);
+  if (safeVolume <= 0) return false;
+
+  const ctx =
+    options?.audioContext !== undefined
+      ? options.audioContext
+      : resolveBrowserAudioContext();
+  if (!ctx) return false;
+
+  try {
+    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
+      await Promise.resolve(ctx.resume());
+    }
+    return scheduleToneNotes(ctx, tone, safeVolume);
+  } catch {
+    return false;
+  }
 }
 
 export function playNotificationSound(
@@ -160,52 +281,22 @@ export function playNotificationSound(
 
   try {
     if (ctx.state === "suspended" && typeof ctx.resume === "function") {
-      void Promise.resolve(ctx.resume()).catch(() => undefined);
+      const maybePromise = ctx.resume();
+      if (maybePromise && typeof (maybePromise as Promise<void>).then === "function") {
+        void (maybePromise as Promise<void>)
+          .then(() => {
+            try {
+              scheduleToneNotes(ctx, tone, safeVolume);
+            } catch {
+              // ignore scheduling failure after resume
+            }
+          })
+          .catch(() => undefined);
+        return true;
+      }
     }
-
-    const recipe = TONE_RECIPES[tone] ?? TONE_RECIPES.chime;
-    // Perceptual curve (max peak ~0.32 so alerts are pleasant and never clip)
-    const masterGain = Math.pow(safeVolume / 100, 1.35) * 0.32;
-    const baseTime = ctx.currentTime + 0.015;
-
-    for (const note of recipe) {
-      const osc = ctx.createOscillator();
-      const gainNode = ctx.createGain();
-      const start = baseTime + note.startOffsetSec;
-      const end = start + note.durationSec;
-      const peakGain = Math.max(0.001, masterGain * (note.gainScale ?? 1));
-
-      osc.type = note.waveform;
-      osc.frequency.setValueAtTime(note.frequency, start);
-      if (
-        note.endFrequency &&
-        typeof osc.frequency.exponentialRampToValueAtTime === "function"
-      ) {
-        osc.frequency.exponentialRampToValueAtTime(
-          note.endFrequency,
-          start + note.durationSec * 0.65
-        );
-      }
-
-      gainNode.gain.setValueAtTime(0.0001, start);
-      if (typeof gainNode.gain.linearRampToValueAtTime === "function") {
-        gainNode.gain.linearRampToValueAtTime(peakGain, start + 0.018);
-      } else {
-        gainNode.gain.setValueAtTime(peakGain, start + 0.018);
-      }
-      if (typeof gainNode.gain.exponentialRampToValueAtTime === "function") {
-        gainNode.gain.exponentialRampToValueAtTime(0.0001, end);
-      }
-
-      osc.connect(gainNode);
-      gainNode.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(end + 0.02);
-    }
-
-    return true;
+    return scheduleToneNotes(ctx, tone, safeVolume);
   } catch {
     return false;
   }
 }
-
