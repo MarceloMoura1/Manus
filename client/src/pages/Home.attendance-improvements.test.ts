@@ -252,12 +252,16 @@ describe("6 melhorias do Atendimento e Configurações", () => {
     const lockIconsInComposer = composerChunk.match(/<Lock\b/g) ?? [];
     expect(lockIconsInComposer).toHaveLength(1);
 
-    // Garante que o botão de nota interna tem apenas o ícone de cadeado acompanhando o rótulo "Nota"
+    // Garante que o botão de nota interna tem apenas o ícone de cadeado (sem texto visível "Nota"), no mesmo padrão h-11 w-11 dos botões vizinhos
     const noteToggleStart = composerChunk.indexOf('data-testid="composer-mode-internal-note"');
     const noteToggleEnd = composerChunk.indexOf("</button>", noteToggleStart);
     const noteToggleChunk = composerChunk.slice(noteToggleStart, noteToggleEnd);
     expect(noteToggleChunk.match(/<Lock\b/g) ?? []).toHaveLength(1);
     expect(noteToggleChunk).not.toContain("<X ");
+    expect(noteToggleChunk).not.toContain(">Nota<");
+    expect(noteToggleChunk).toContain("h-11 w-11");
+    expect(noteToggleChunk).toContain("aria-label=");
+    expect(noteToggleChunk).toContain("title=");
 
     const historyNoteStart = detailsSource.indexOf('data-testid="history-internal-note"');
     expect(historyNoteStart).toBeGreaterThan(-1);

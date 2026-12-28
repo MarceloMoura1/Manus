@@ -4013,14 +4013,13 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                       window.setTimeout(() => messageInputRef.current?.focus(), 0);
                     }}
                     className={cn(
-                      'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl border px-3 text-xs font-medium transition-colors',
+                      'flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-2xl border transition-colors',
                       composerMode === 'internal_note'
                         ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200/80 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 group-data-[theme=dark]:border-slate-600 group-data-[theme=dark]:bg-slate-800 group-data-[theme=dark]:text-slate-100 group-data-[theme=dark]:hover:bg-slate-700'
-                        : 'border-slate-200/90 bg-transparent text-slate-500 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700/80 dark:text-slate-400 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200 group-data-[theme=dark]:border-slate-700/80 group-data-[theme=dark]:text-slate-400 group-data-[theme=dark]:hover:border-slate-600 group-data-[theme=dark]:hover:bg-slate-800 group-data-[theme=dark]:hover:text-slate-200'
+                        : 'border-slate-200 bg-transparent text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-100 group-data-[theme=dark]:border-slate-700 group-data-[theme=dark]:text-slate-300 group-data-[theme=dark]:hover:border-slate-600 group-data-[theme=dark]:hover:bg-slate-800 group-data-[theme=dark]:hover:text-slate-100'
                     )}
                   >
-                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="hidden sm:inline">Nota</span>
+                    <Lock className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
                 <div className="relative min-w-0 flex-[1_1_10rem]">
