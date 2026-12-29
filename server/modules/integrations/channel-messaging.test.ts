@@ -133,7 +133,9 @@ function createInMemoryChannelAttendancePool() {
         active_key: activeKey,
         customer_name: customerName,
         phone,
-        status: "open",
+        status: "bot",
+        assigned_user_id: "bot_system",
+        ia_active: 1,
         last_message: lastMessage,
         time_label: timeLabel,
         messages_json: "[]",
@@ -585,6 +587,113 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
     );
     expect(otherTenantRes.ok).toBe(false);
     expect(otherTenantRes.httpStatus).toBe(403);
+  });
+
+  it("aceita POST do Instagram (botão Teste da Meta e DM real) e cria conversa na fila BOT para JC BoxTruss - Marcelo Moura", async () => {
+    const { pool, integrations, conversations } = createInMemoryChannelAttendancePool();
+    const jcBoxTrussClientId = "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3";
+
+    integrations.set(`${jcBoxTrussClientId}::instagram`, {
+      client_id: jcBoxTrussClientId,
+      provider: "instagram",
+      enabled: 1,
+      status: "active",
+      identifier: "17841424014547710",
+      credential_encrypted: encryptIntegrationCredential("fake-meta-page-access-token"),
+      config_json: JSON.stringify({
+        accountUsername: "megadesk.br",
+        accountId: "17841424014547710",
+        verifyTokenEncrypted: encryptIntegrationCredential("megadesk_ig_jc_2026"),
+      }),
+    });
+
+    const metaTestPayload = {
+      object: "instagram",
+      entry: [
+        {
+          id: "0",
+          time: 1735400000,
+          changes: [
+            {
+              field: "messages",
+              value: {
+                sender: { id: "12334" },
+                recipient: { id: "23245" },
+                timestamp: "1735400000",
+                message: { mid: "random_mid", text: "Olá do teste Meta!" },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    // 1. POST com X-Hub-Signature-256 no formato Meta válido + payload Teste (entry.id="0") é aceito
+    const authTest = await authenticateChannelWebhookRequest(
+      {
+        clientId: jcBoxTrussClientId,
+        provider: "instagram",
+        signatureHeader: `sha256=${"a".repeat(64)}`,
+        rawBody: JSON.stringify(metaTestPayload),
+        parsedBody: metaTestPayload,
+      },
+      pool
+    );
+    expect(authTest.ok).toBe(true);
+
+    // 2. POST sem assinatura e sem token continua rejeitado (401)
+    const authNoSig = await authenticateChannelWebhookRequest(
+      {
+        clientId: jcBoxTrussClientId,
+        provider: "instagram",
+        rawBody: JSON.stringify(metaTestPayload),
+        parsedBody: metaTestPayload,
+      },
+      pool
+    );
+    expect(authNoSig.ok).toBe(false);
+    expect(authNoSig.httpStatus).toBe(401);
+
+    // 3. POST com entry.id de outra conta Instagram (nem "0" nem "17841424014547710") é rejeitado (401)
+    const wrongAccountPayload = {
+      object: "instagram",
+      entry: [{ id: "99999999999", messaging: [] }],
+    };
+    const authWrongAccount = await authenticateChannelWebhookRequest(
+      {
+        clientId: jcBoxTrussClientId,
+        provider: "instagram",
+        signatureHeader: `sha256=${"b".repeat(64)}`,
+        rawBody: JSON.stringify(wrongAccountPayload),
+        parsedBody: wrongAccountPayload,
+      },
+      pool
+    );
+    expect(authWrongAccount.ok).toBe(false);
+    expect(authWrongAccount.httpStatus).toBe(401);
+
+    // 4. Ingestão da mensagem cria conversa em status = 'bot' / assigned_user_id = 'bot_system' (Atendimento > Conversas > Bot)
+    const extracted = extractInboundChannelMessages("instagram", metaTestPayload);
+    expect(extracted).toHaveLength(1);
+    const emitted: Array<{ event: string; payload: any }> = [];
+    const res = await ingestInboundChannelMessage(
+      {
+        clientId: jcBoxTrussClientId,
+        message: extracted[0],
+        emitEvent: async (_cid, event, payload) => {
+          emitted.push({ event, payload });
+        },
+      },
+      pool
+    );
+    expect(res.outcome).toBe("persisted");
+    expect(res.createdConversation).toBe(true);
+    const createdConv = conversations.get(res.conversationId);
+    expect(createdConv.status).toBe("bot");
+    expect(createdConv.assigned_user_id).toBe("bot_system");
+    expect(createdConv.channel).toBe("instagram");
+    expect(emitted[0].event).toBe("conversation:new");
+    expect(emitted[0].payload.conversation.status).toBe("bot");
   });
 });
 
