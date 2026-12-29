@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   authenticateChannelWebhookRequest,
+  ensureTenantMessagingChannelScaffolds,
   extractInboundChannelMessages,
   ingestInboundChannelMessage,
   verifyChannelWebhookChallenge,
@@ -25,6 +26,27 @@ function createInMemoryChannelAttendancePool() {
 
     if (normalized.startsWith("CREATE TABLE IF NOT EXISTS")) {
       return [[], []] as any;
+    }
+
+    if (normalized.startsWith("INSERT IGNORE INTO megadesk_tenant_integrations")) {
+      const [clientId, provider, statusMessage, configJson, updatedBy] = params;
+      const key = `${clientId}::${provider}`;
+      if (integrations.has(key)) {
+        return [{ affectedRows: 0 }, []] as any;
+      }
+      integrations.set(key, {
+        client_id: clientId,
+        provider,
+        enabled: 0,
+        status: "disconnected",
+        status_message: statusMessage,
+        identifier: "",
+        credential_encrypted: null,
+        credential_preview: "",
+        config_json: configJson,
+        updated_by: updatedBy,
+      });
+      return [{ affectedRows: 1 }, []] as any;
     }
 
     if (normalized.includes("FROM megadesk_tenant_integrations")) {
@@ -411,7 +433,7 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
     expect(duplicate.outcome).toBe("duplicate");
     expect(messages).toHaveLength(1);
 
-    // 3. Segunda mensagem do mesmo remetente anexa à mesma conversa e emite message:new
+    // 3. Segunda mensagem do mesmo remetente anexa à mesma conversa e emite conversation:message
     const second = await ingestInboundChannelMessage(
       {
         clientId: "tenant-a",
@@ -431,7 +453,7 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
     expect(second.outcome).toBe("persisted");
     expect(second.createdConversation).toBe(false);
     expect(second.conversationId).toBe(first.conversationId);
-    expect(emitted[1].event).toBe("message:new");
+    expect(emitted[1].event).toBe("conversation:message");
 
     // 4. Mesmo senderId em outro tenant cria conversa isolada
     const tenantB = await ingestInboundChannelMessage(
@@ -457,6 +479,51 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
 
     // 5. Nenhuma tabela wa_* foi tocada
     expect(executedSql.some((s) => /\bwa_/.test(s))).toBe(false);
+  });
+
+  it("provisiona com segurança os canais facebook, instagram e olx para JC BoxTruss - Marcelo Moura sem afetar outros clientes nem sobrescrever credenciais", async () => {
+    const { pool, integrations, executedSql } = createInMemoryChannelAttendancePool();
+    const jcBoxTrussClientId = "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3";
+
+    // Outro cliente já possui Instagram configurado com token
+    integrations.set("cliente-outro::instagram", {
+      client_id: "cliente-outro",
+      provider: "instagram",
+      enabled: 1,
+      status: "active",
+      identifier: "@outra_empresa",
+      credential_encrypted: encryptIntegrationCredential("segredo-outro"),
+    });
+
+    // Primeiro provisionamento cria os 3 canais em estado seguro (disconnected, enabled=0)
+    const firstRun = await ensureTenantMessagingChannelScaffolds(
+      {
+        clientId: jcBoxTrussClientId,
+        actor: "setup:jc-boxtruss",
+      },
+      pool
+    );
+    expect(firstRun.inserted).toEqual(["facebook", "instagram", "olx"]);
+    expect(integrations.get(`${jcBoxTrussClientId}::facebook`)?.enabled).toBe(0);
+    expect(integrations.get(`${jcBoxTrussClientId}::instagram`)?.status).toBe("disconnected");
+    expect(integrations.get(`${jcBoxTrussClientId}::olx`)?.config_json).toContain(
+      `/api/webhooks/integrations/olx/${jcBoxTrussClientId}`
+    );
+
+    // Segundo provisionamento é 100% idempotente (não insere nem sobrescreve)
+    const secondRun = await ensureTenantMessagingChannelScaffolds(
+      {
+        clientId: jcBoxTrussClientId,
+        actor: "setup:jc-boxtruss",
+      },
+      pool
+    );
+    expect(secondRun.inserted).toEqual([]);
+
+    // Outro cliente permanece intacto
+    expect(integrations.get("cliente-outro::instagram")?.identifier).toBe("@outra_empresa");
+    expect(integrations.get("cliente-outro::facebook")).toBeUndefined();
+    expect(executedSql.some((s) => /\bwa_|megadesk_crm_prospecting_queue/.test(s))).toBe(false);
   });
 });
 

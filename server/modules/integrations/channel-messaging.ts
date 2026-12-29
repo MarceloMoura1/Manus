@@ -517,7 +517,7 @@ export async function ingestInboundChannelMessage(
           },
         });
       } else {
-        await emitter(clientId, "message:new", {
+        await emitter(clientId, "conversation:message", {
           clientId,
           conversationId,
           channel: provider,
@@ -526,9 +526,11 @@ export async function ingestInboundChannelMessage(
             id: messageId,
             conversationId,
             from: "customer",
+            sender: "customer",
             direction: "inbound",
             type: "text",
             text: message.text,
+            message: message.text,
             timestamp: message.timestamp.toISOString(),
             status: "received",
             senderName: message.senderName,
@@ -554,6 +556,59 @@ export async function ingestInboundChannelMessage(
   } finally {
     connection.release();
   }
+}
+
+const CHANNEL_SCAFFOLD_STATUS_MESSAGES: Record<AttendanceMessagingIntegrationId, string> = {
+  facebook: "Canal pronto — informe o ID da Página e o Token em Integrações para ativar.",
+  instagram: "Canal pronto — informe a Conta Comercial (@usuario/ID) e o Token em Integrações para ativar.",
+  olx: "Canal pronto — informe o ID da Conta OLX e o Token do Webhook em Integrações para ativar.",
+};
+
+/**
+ * Provisiona de forma idempotente (INSERT IGNORE) os registros seguros de `facebook`, `instagram` e `olx`
+ * para um `client_id` específico, sem sobrescrever credenciais já preenchidas e sem ativar sem token.
+ */
+export async function ensureTenantMessagingChannelScaffolds(
+  params: {
+    clientId: string;
+    actor?: string | null;
+    channels?: ReadonlyArray<AttendanceMessagingIntegrationId>;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<{
+  clientId: string;
+  channels: AttendanceMessagingIntegrationId[];
+  inserted: AttendanceMessagingIntegrationId[];
+}> {
+  const safeClientId = params.clientId.trim();
+  if (!safeClientId) {
+    throw new Error("clientId obrigatório para provisionar canais de mensagens.");
+  }
+  const channels: AttendanceMessagingIntegrationId[] = params.channels?.length
+    ? [...params.channels]
+    : ["facebook", "instagram", "olx"];
+  const actor = (params.actor ?? "system:channel-scaffold").slice(0, 120);
+
+  await ensureIntegrationTables(pool);
+  const inserted: AttendanceMessagingIntegrationId[] = [];
+
+  for (const provider of channels) {
+    const configJson = JSON.stringify({
+      notes: `Canal ${cleanChannelLabel(provider)} preparado para recebimento de mensagens no Atendimento.`,
+      webhookPath: `/api/webhooks/integrations/${provider}/${safeClientId}`,
+    });
+    const [result] = (await pool.execute(
+      `INSERT IGNORE INTO megadesk_tenant_integrations
+        (client_id, provider, enabled, status, status_message, identifier, credential_encrypted, credential_preview, config_json, updated_by)
+       VALUES (?, ?, 0, 'disconnected', ?, '', NULL, '', ?, ?)`,
+      [safeClientId, provider, CHANNEL_SCAFFOLD_STATUS_MESSAGES[provider], configJson, actor]
+    )) as any[];
+    if (Number(result?.affectedRows ?? 0) > 0) {
+      inserted.push(provider);
+    }
+  }
+
+  return { clientId: safeClientId, channels, inserted };
 }
 
 /**

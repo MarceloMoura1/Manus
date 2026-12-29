@@ -48,6 +48,8 @@ import {
 import { ConversationDetailsPanel } from "@/components/ConversationDetailsPanel";
 import { ConversationListItem } from "@/components/ConversationListItem";
 import { ContactAvatar } from "@/components/ContactAvatar";
+import { IntegrationPlatformIcon } from "@/components/IntegrationPlatformIcon";
+import { getConversationChannelPresentation } from "@/lib/conversation-list-presentation";
 import { applyLocallyReadConversations, clearConversationUnreadInList } from "@/lib/conversation-unread";
 import { ConversationActivityEvent } from "@/components/ConversationActivityEvent";
 import { formatConversationTime, formatDate, formatDateTime, formatTime } from "@/lib/conversationDateTime";
@@ -3765,6 +3767,27 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
                 <div className="min-w-0 max-w-[140px] sm:max-w-[200px] md:max-w-none">
                   <div className="flex min-w-0 items-center gap-1.5 md:gap-2">
                     <h3 className="truncate text-sm font-bold text-slate-900 group-data-[theme=dark]:text-slate-100 md:text-base">{selectedConv.name}</h3>
+                    {(() => {
+                      const channelInfo = getConversationChannelPresentation(selectedConv.provider, selectedConv.channel);
+                      if (!channelInfo || channelInfo.tone === "whatsapp") return null;
+                      return (
+                        <span
+                          data-testid="active-conversation-channel-badge"
+                          data-channel-tone={channelInfo.tone}
+                          className={cn(
+                            "hidden flex-shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white sm:inline-flex",
+                            channelInfo.tone === "facebook"
+                              ? "bg-[#1877F2]"
+                              : channelInfo.tone === "instagram"
+                                ? "bg-gradient-to-tr from-amber-500 via-pink-600 to-violet-600"
+                                : "bg-[#6E0AD6]"
+                          )}
+                        >
+                          <IntegrationPlatformIcon platformId={channelInfo.tone} className="h-3 w-3" />
+                          <span>{channelInfo.label}</span>
+                        </span>
+                      );
+                    })()}
                     <span className={cn(
                       'hidden flex-shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium sm:inline',
                       selectedConv.status === 'open' ? 'bg-emerald-100 text-emerald-700 group-data-[theme=dark]:bg-emerald-500/20 group-data-[theme=dark]:text-emerald-300' :
