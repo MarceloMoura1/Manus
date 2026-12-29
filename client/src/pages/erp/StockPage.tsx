@@ -2,11 +2,14 @@ import React from "react";
 import {
   AlertTriangle,
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   ClipboardList,
   History,
+  Minus,
+  Package,
   PackageCheck,
   PackageX,
   Plus,
@@ -14,8 +17,10 @@ import {
   Search,
   SlidersHorizontal,
   WalletCards,
+  X,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { productMediaUrl } from "@/lib/trpc-url";
 import { formatDateTime } from "@/lib/conversationDateTime";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,9 +46,17 @@ export type StockMovementType =
   | "sale_out"
   | "reversal";
 
-type ManualStockMovementType = "manual_in" | "manual_out" | "adjustment_in" | "adjustment_out";
+export type ManualStockMovementType =
+  | "manual_in"
+  | "manual_out"
+  | "adjustment_in"
+  | "adjustment_out";
+
 type StockFilterType = "all" | StockMovementType;
 type StockUnit = "unit" | "kg" | "liter" | "meter";
+export type StockTab = "products" | "movements";
+export type StockProductStatusFilter = "all" | "available" | "low" | "empty";
+type StockProductSort = "name_asc" | "stock_asc" | "stock_desc";
 
 export type StockProductView = {
   publicId: string;
@@ -52,6 +65,12 @@ export type StockProductView = {
   unit: string;
   quantity: string;
   minimumStock: string;
+  hasImage?: boolean | null;
+  updatedAt?: string | Date;
+  costPriceCents?: number;
+  category?: string | null;
+  categoryRelational?: { publicId: string; name: string } | null;
+  brand?: { publicId: string; name: string } | null;
 };
 
 export type StockMovementView = {
@@ -139,6 +158,48 @@ const unitShortLabels: Record<StockUnit, string> = {
   meter: "m",
 };
 
+const MANUAL_MOVEMENT_OPTIONS: Array<{
+  value: ManualStockMovementType;
+  shortLabel: string;
+  label: string;
+  hint: string;
+  direction: "in" | "out";
+}> = [
+  {
+    value: "manual_in",
+    shortLabel: "Entrada",
+    label: "Entrada manual",
+    hint: "Soma unidades ao saldo atual",
+    direction: "in",
+  },
+  {
+    value: "manual_out",
+    shortLabel: "Saída",
+    label: "Saída manual",
+    hint: "Baixa unidades do saldo atual",
+    direction: "out",
+  },
+  {
+    value: "adjustment_in",
+    shortLabel: "Ajuste (+)",
+    label: "Ajuste de entrada",
+    hint: "Correção positiva de inventário",
+    direction: "in",
+  },
+  {
+    value: "adjustment_out",
+    shortLabel: "Ajuste (−)",
+    label: "Ajuste de saída",
+    hint: "Correção negativa ou avaria",
+    direction: "out",
+  },
+];
+
+const QUICK_REASONS: Record<"in" | "out", string[]> = {
+  in: ["Reposição de estoque", "Conferência de inventário", "Devolução de cliente"],
+  out: ["Uso interno / consumo", "Avaria ou perda", "Ajuste de inventário"],
+};
+
 export function movementTypeLabel(type: string): string {
   return movementLabels[type as StockMovementType] ?? "Movimentação de estoque";
 }
@@ -181,12 +242,62 @@ export function normalizeStockQuantityInput(value: string): string {
   return value.trim().replace(",", ".");
 }
 
-export function stockAttentionLevel(quantity: string, minimumStock: string): "empty" | "low" | "normal" {
+export function stockAttentionLevel(
+  quantity: string,
+  minimumStock: string
+): "empty" | "low" | "normal" {
   const current = parseQuantityMillis(quantity) ?? 0n;
   const minimum = parseQuantityMillis(minimumStock) ?? 0n;
   if (current === 0n) return "empty";
   if (current > 0n && current <= minimum) return "low";
   return "normal";
+}
+
+export function stockStatusPresentation(quantity: string, minimumStock: string): {
+  level: "empty" | "low" | "normal";
+  label: "Zerado" | "Baixo" | "OK";
+  badgeClass: string;
+  barClass: string;
+  dotClass: string;
+} {
+  const level = stockAttentionLevel(quantity, minimumStock);
+  if (level === "empty") {
+    return {
+      level,
+      label: "Zerado",
+      badgeClass:
+        "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300",
+      barClass: "bg-rose-500",
+      dotClass: "bg-rose-500",
+    };
+  }
+  if (level === "low") {
+    return {
+      level,
+      label: "Baixo",
+      badgeClass:
+        "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300",
+      barClass: "bg-amber-500",
+      dotClass: "bg-amber-500",
+    };
+  }
+  return {
+    level,
+    label: "OK",
+    badgeClass:
+      "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300",
+    barClass: "bg-emerald-500",
+    dotClass: "bg-emerald-500",
+  };
+}
+
+export function stockHealthProgressPercent(quantity: string, minimumStock: string): number {
+  const current = Number(quantity);
+  const minimum = Number(minimumStock);
+  if (!Number.isFinite(current) || current <= 0) return 0;
+  if (!Number.isFinite(minimum) || minimum <= 0) return 100;
+  const target = minimum * 2;
+  return Math.max(8, Math.min(100, Math.round((current / target) * 100)));
 }
 
 export function stockShortageToMinimum(quantity: string, minimumStock: string): string {
@@ -197,15 +308,40 @@ export function stockShortageToMinimum(quantity: string, minimumStock: string): 
 
 export function prioritizeStockAttention(
   emptyProducts: StockProductView[],
-  lowProducts: StockProductView[],
+  lowProducts: StockProductView[]
 ): StockProductView[] {
   return [
-    ...emptyProducts.filter(product => stockAttentionLevel(product.quantity, product.minimumStock) === "empty"),
-    ...lowProducts.filter(product => stockAttentionLevel(product.quantity, product.minimumStock) === "low"),
+    ...emptyProducts.filter(
+      (product) => stockAttentionLevel(product.quantity, product.minimumStock) === "empty"
+    ),
+    ...lowProducts.filter(
+      (product) => stockAttentionLevel(product.quantity, product.minimumStock) === "low"
+    ),
   ];
 }
 
-export function canReverseStockMovement(movement: Pick<StockMovementView, "type" | "reversed">): boolean {
+export function filterStockProductsLocally<T extends Pick<StockProductView, "name" | "sku">>(
+  items: T[],
+  query: string
+): T[] {
+  const clean = query
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  if (!clean) return items;
+  return items.filter((item) => {
+    const haystack = `${item.name} ${item.sku}`
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    return haystack.includes(clean);
+  });
+}
+
+export function canReverseStockMovement(
+  movement: Pick<StockMovementView, "type" | "reversed">
+): boolean {
   return !movement.reversed && !["reversal", "purchase_in", "sale_out"].includes(movement.type);
 }
 
@@ -215,7 +351,9 @@ export function movementStatus(movement: Pick<StockMovementView, "type" | "rever
   return { label: "Confirmada", tone: "emerald" as const };
 }
 
-export function signedMovementQuantity(movement: Pick<StockMovementView, "direction" | "quantity" | "unit">): string {
+export function signedMovementQuantity(
+  movement: Pick<StockMovementView, "direction" | "quantity" | "unit">
+): string {
   const unit = stockUnitShortLabel(movement.unit);
   return `${movement.direction === "in" ? "+" : "−"}${formatStockQuantity(movement.quantity)}${unit ? ` ${unit}` : ""}`;
 }
@@ -223,7 +361,7 @@ export function signedMovementQuantity(movement: Pick<StockMovementView, "direct
 export function projectStockBalancePreview(
   currentValue: string,
   quantityValue: string,
-  type: ManualStockMovementType,
+  type: ManualStockMovementType
 ): { current: string; change: string; resulting: string | null; insufficient: boolean } | null {
   const current = parseQuantityMillis(currentValue);
   const quantity = parseQuantityMillis(quantityValue);
@@ -239,19 +377,90 @@ export function projectStockBalancePreview(
 }
 
 function movementTone(type: string, direction: "in" | "out") {
-  if (type === "reversal") return "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200";
+  if (type === "reversal") {
+    return "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200";
+  }
   return direction === "in"
-    ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
-    : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200";
+    ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200"
+    : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200";
 }
 
-function StockState({ title, description, retry }: { title: string; description?: string; retry?: () => void }) {
+function StockProductThumb({
+  product,
+  sizeClass = "h-11 w-11",
+}: {
+  product: Pick<StockProductView, "publicId" | "name" | "hasImage" | "updatedAt">;
+  sizeClass?: string;
+}) {
+  const [failed, setFailed] = React.useState(false);
+  const version = product.updatedAt ? new Date(product.updatedAt).getTime() : 0;
+  React.useEffect(() => setFailed(false), [product.publicId, product.hasImage, version]);
+
+  const frameClass = `${sizeClass} shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-900`;
+  if (!product.hasImage || failed) {
+    return (
+      <div
+        className={`${frameClass} flex items-center justify-center`}
+        aria-label={`Sem foto para ${product.name}`}
+      >
+        <Package aria-hidden="true" className="h-4 w-4 text-slate-400 dark:text-slate-500" />
+      </div>
+    );
+  }
   return (
-    <div role="status" className="rounded-2xl border border-slate-200 bg-white px-6 py-10 text-center dark:border-slate-800 dark:bg-slate-950">
-      <ClipboardList aria-hidden="true" className="mx-auto h-7 w-7 text-slate-400" />
+    <div className={frameClass}>
+      <img
+        src={productMediaUrl(`/api/products/${product.publicId}/image?variant=thumbnail&v=${version}`)}
+        crossOrigin="use-credentials"
+        alt={`Foto de ${product.name}`}
+        loading="lazy"
+        decoding="async"
+        className="block h-full w-full object-cover"
+        onError={() => setFailed(true)}
+      />
+    </div>
+  );
+}
+
+function StockState({
+  title,
+  description,
+  icon = "default",
+  retry,
+  action,
+}: {
+  title: string;
+  description?: string;
+  icon?: "default" | "healthy";
+  retry?: () => void;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div
+      role="status"
+      className={`rounded-2xl border px-6 py-10 text-center ${
+        icon === "healthy"
+          ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/70 dark:bg-emerald-950/20"
+          : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950"
+      }`}
+    >
+      {icon === "healthy" ? (
+        <CheckCircle2 aria-hidden="true" className="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-400" />
+      ) : (
+        <ClipboardList aria-hidden="true" className="mx-auto h-7 w-7 text-slate-400 dark:text-slate-500" />
+      )}
       <p className="mt-3 font-semibold text-slate-900 dark:text-slate-100">{title}</p>
-      {description && <p className="mx-auto mt-1 max-w-xl text-sm text-slate-500 dark:text-slate-400">{description}</p>}
-      {retry && <Button className="mt-4" variant="outline" onClick={retry}>Tentar novamente</Button>}
+      {description && (
+        <p className="mx-auto mt-1 max-w-xl text-sm text-slate-500 dark:text-slate-400">
+          {description}
+        </p>
+      )}
+      {retry && (
+        <Button className="mt-4" variant="outline" onClick={retry}>
+          Tentar novamente
+        </Button>
+      )}
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   );
 }
@@ -259,61 +468,64 @@ function StockState({ title, description, retry }: { title: string; description?
 function StockStatusBadge({ movement }: { movement: Pick<StockMovementView, "type" | "reversed"> }) {
   const status = movementStatus(movement);
   const tones = {
-    amber: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200",
-    blue: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200",
-    emerald: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200",
+    amber:
+      "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200",
+    blue:
+      "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200",
+    emerald:
+      "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200",
   } as const;
-  return <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${tones[status.tone]}`}>{status.label}</span>;
+  return (
+    <span
+      className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${tones[status.tone]}`}
+    >
+      {status.label}
+    </span>
+  );
 }
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
-  return <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">{children}</span>;
+  return (
+    <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+      {children}
+    </span>
+  );
 }
 
 function StockSelect(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
       {...props}
-      className={`min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none transition focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 ${props.className ?? ""}`}
+      className={`min-h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${props.className ?? ""}`}
     />
   );
 }
 
-function AttentionItem({ product }: { product: StockProductView }) {
-  const level = stockAttentionLevel(product.quantity, product.minimumStock);
-  const empty = level === "empty";
-  const unit = stockUnitShortLabel(product.unit);
-  const shortage = stockShortageToMinimum(product.quantity, product.minimumStock);
+function MovementActions({
+  movement,
+  canWrite,
+  onDetail,
+  onReverse,
+}: {
+  movement: StockMovementView;
+  canWrite: boolean;
+  onDetail: () => void;
+  onReverse: () => void;
+}) {
   return (
-    <article data-testid={`stock-attention-${level}`} className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 last:border-b-0 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="truncate font-semibold text-slate-950 dark:text-slate-50">{product.name}</h3>
-          <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${empty ? "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200" : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"}`}>
-            {empty ? "Sem estoque" : "Estoque baixo"}
-          </span>
-        </div>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">SKU {product.sku} · Mínimo {formatStockQuantity(product.minimumStock)} {unit}</p>
-      </div>
-      <div className="shrink-0 sm:text-right">
-        <p className="text-lg font-bold text-slate-950 dark:text-slate-50">{formatStockQuantity(product.quantity)} {unit} <span className="text-sm font-medium text-slate-500">disponíveis</span></p>
-        <p className={`mt-0.5 text-xs font-semibold ${empty ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300"}`}>
-          {empty
-            ? Number(product.minimumStock) > 0 ? `Repor ao menos ${formatStockQuantity(product.minimumStock)} ${unit}` : "Produto sem saldo disponível"
-            : Number(shortage) > 0 ? `Faltam ${formatStockQuantity(shortage)} ${unit} para o mínimo` : "Produto no limite mínimo"}
-        </p>
-      </div>
-    </article>
-  );
-}
-
-function MovementActions({ movement, canWrite, onDetail, onReverse }: { movement: StockMovementView; canWrite: boolean; onDetail: () => void; onReverse: () => void }) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      <Button size="sm" variant="outline" onClick={onDetail}>Detalhes</Button>
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Button size="sm" variant="outline" onClick={onDetail}>
+        Detalhes
+      </Button>
       {canWrite && canReverseStockMovement(movement) && (
-        <Button size="sm" variant="outline" className="text-amber-800 hover:text-amber-900 dark:text-amber-300" onClick={onReverse}>
-          <RotateCcw aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />Reverter
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-amber-800 hover:bg-amber-50 hover:text-amber-900 dark:text-amber-300 dark:hover:bg-amber-950/40"
+          onClick={onReverse}
+        >
+          <RotateCcw aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
+          Reverter
         </Button>
       )}
     </div>
@@ -322,6 +534,17 @@ function MovementActions({ movement, canWrite, onDetail, onReverse }: { movement
 
 export function StockPage() {
   const utils = trpc.useUtils();
+  const [activeTab, setActiveTab] = React.useState<StockTab>("products");
+
+  // Estado da aba Produtos e Saldos
+  const [productSearch, setProductSearch] = React.useState("");
+  const [productStockFilter, setProductStockFilter] =
+    React.useState<StockProductStatusFilter>("all");
+  const [productSort, setProductSort] = React.useState<StockProductSort>("name_asc");
+  const [productPage, setProductPage] = React.useState(1);
+  const [productPageSize, setProductPageSize] = React.useState(20);
+
+  // Estado da aba Movimentações
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(20);
   const [search, setSearch] = React.useState("");
@@ -331,16 +554,72 @@ export function StockPage() {
   const [to, setTo] = React.useState("");
   const [showPeriodFilters, setShowPeriodFilters] = React.useState(false);
   const [showMoreFilters, setShowMoreFilters] = React.useState(false);
+
+  // Modais e feedback
   const [form, setForm] = React.useState<StockForm | null>(null);
+  const [modalProductSearch, setModalProductSearch] = React.useState("");
   const [reverse, setReverse] = React.useState<ReverseForm | null>(null);
   const [detail, setDetail] = React.useState<StockMovementView | null>(null);
   const [message, setMessage] = React.useState("");
 
-  const products = trpc.erp.products.list.useQuery({ search: "", active: true, stock: "all", sort: "name", direction: "asc", page: 1, pageSize: 100 });
-  const availableProducts = trpc.erp.products.list.useQuery({ search: "", active: true, stock: "available", sort: "name", direction: "asc", page: 1, pageSize: 1 });
-  const lowProducts = trpc.erp.products.list.useQuery({ search: "", active: true, stock: "low", sort: "stock", direction: "asc", page: 1, pageSize: 100 });
-  const emptyProducts = trpc.erp.products.list.useQuery({ search: "", active: true, stock: "empty", sort: "name", direction: "asc", page: 1, pageSize: 100 });
+  const sortParams = React.useMemo(() => {
+    if (productSort === "stock_asc") return { sort: "stock" as const, direction: "asc" as const };
+    if (productSort === "stock_desc") return { sort: "stock" as const, direction: "desc" as const };
+    return { sort: "name" as const, direction: "asc" as const };
+  }, [productSort]);
+
+  // Catálogo para seletor de produto no modal e filtros
+  const catalogProducts = trpc.erp.products.list.useQuery({
+    search: "",
+    active: true,
+    stock: "all",
+    sort: "name",
+    direction: "asc",
+    page: 1,
+    pageSize: 100,
+  });
+
+  // Lista paginada e filtrada da aba "Produtos e saldos"
+  const listedProducts = trpc.erp.products.list.useQuery({
+    search: productSearch.trim(),
+    active: true,
+    stock: productStockFilter,
+    sort: sortParams.sort,
+    direction: sortParams.direction,
+    page: productPage,
+    pageSize: productPageSize,
+  });
+
+  // Contadores autoritativos de resumo
+  const availableProducts = trpc.erp.products.list.useQuery({
+    search: "",
+    active: true,
+    stock: "available",
+    sort: "name",
+    direction: "asc",
+    page: 1,
+    pageSize: 1,
+  });
+  const lowProducts = trpc.erp.products.list.useQuery({
+    search: "",
+    active: true,
+    stock: "low",
+    sort: "stock",
+    direction: "asc",
+    page: 1,
+    pageSize: 1,
+  });
+  const emptyProducts = trpc.erp.products.list.useQuery({
+    search: "",
+    active: true,
+    stock: "empty",
+    sort: "name",
+    direction: "asc",
+    page: 1,
+    pageSize: 1,
+  });
   const summary = trpc.erp.summary.useQuery();
+
   const movements = trpc.erp.stock.list.useQuery({
     search,
     productPublicId: productFilter || undefined,
@@ -354,10 +633,12 @@ export function StockPage() {
   const move = trpc.erp.stock.move.useMutation({
     onSuccess: async () => {
       setForm(null);
+      setModalProductSearch("");
       setMessage("Movimentação registrada com sucesso.");
       await utils.erp.invalidate();
     },
   });
+
   const reverseMutation = trpc.erp.stock.reverse.useMutation({
     onSuccess: async () => {
       setReverse(null);
@@ -366,23 +647,68 @@ export function StockPage() {
     },
   });
 
-  const canWrite = products.data?.canWrite === true;
-  const selectedProduct = products.data?.items.find(item => item.publicId === form?.productPublicId);
-  const preview = form && selectedProduct
-    ? projectStockBalancePreview(selectedProduct.quantity, form.quantity, form.type)
-    : null;
-  const emptyAttentionProducts = (emptyProducts.data?.items ?? []) as StockProductView[];
-  const lowAttentionProducts = (lowProducts.data?.items ?? []) as StockProductView[];
-  const attentionProducts = prioritizeStockAttention(emptyAttentionProducts, lowAttentionProducts);
-  const attentionTotal = (emptyProducts.data?.total ?? 0) + (lowProducts.data?.total ?? 0);
-  const filtersActive = Boolean(search || productFilter || typeFilter !== "all" || from || to);
+  const canWrite = catalogProducts.data?.canWrite === true;
+  const allCatalogItems = (catalogProducts.data?.items ?? []) as StockProductView[];
+  const productByPublicId = React.useMemo(() => {
+    const map = new Map<string, StockProductView>();
+    for (const item of allCatalogItems) {
+      map.set(item.publicId, item);
+    }
+    for (const item of (listedProducts.data?.items ?? []) as StockProductView[]) {
+      map.set(item.publicId, item);
+    }
+    return map;
+  }, [allCatalogItems, listedProducts.data?.items]);
 
-  const openMovementForm = () => {
+  const selectedProduct = form?.productPublicId
+    ? productByPublicId.get(form.productPublicId)
+    : undefined;
+  const preview =
+    form && selectedProduct
+      ? projectStockBalancePreview(selectedProduct.quantity, form.quantity, form.type)
+      : null;
+
+  const filteredModalProducts = React.useMemo(
+    () => filterStockProductsLocally(allCatalogItems, modalProductSearch),
+    [allCatalogItems, modalProductSearch]
+  );
+
+  const filtersActive = Boolean(search || productFilter || typeFilter !== "all" || from || to);
+  const selectedFilterProduct = productFilter ? productByPublicId.get(productFilter) : undefined;
+
+  const openMovementForm = (preselectedProduct?: StockProductView) => {
     setMessage("");
-    setForm({ productPublicId: "", type: "manual_in", quantity: "", reason: "", idempotencyKey: crypto.randomUUID() });
+    move.reset();
+    setModalProductSearch("");
+    const defaultType: ManualStockMovementType =
+      preselectedProduct &&
+      stockAttentionLevel(preselectedProduct.quantity, preselectedProduct.minimumStock) !== "normal"
+        ? "manual_in"
+        : "manual_in";
+    setForm({
+      productPublicId: preselectedProduct?.publicId ?? "",
+      type: defaultType,
+      quantity: "",
+      reason: "",
+      idempotencyKey: crypto.randomUUID(),
+    });
   };
 
-  const resetFilters = () => {
+  const openProductHistory = (product: StockProductView) => {
+    setProductFilter(product.publicId);
+    setSearch("");
+    setTypeFilter("all");
+    setPage(1);
+    setActiveTab("movements");
+  };
+
+  const selectSummaryFilter = (filter: StockProductStatusFilter) => {
+    setProductStockFilter(filter);
+    setProductPage(1);
+    setActiveTab("products");
+  };
+
+  const resetMovementFilters = () => {
     setSearch("");
     setProductFilter("");
     setTypeFilter("all");
@@ -393,246 +719,1385 @@ export function StockPage() {
 
   const submitMovement = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!form || move.isPending || !preview || preview.insufficient || form.reason.trim().length < 3) return;
-    move.mutate({ ...form, quantity: normalizeStockQuantityInput(form.quantity), reason: form.reason.trim() });
+    if (!form || move.isPending || !preview || preview.insufficient || form.reason.trim().length < 3) {
+      return;
+    }
+    move.mutate({
+      ...form,
+      quantity: normalizeStockQuantityInput(form.quantity),
+      reason: form.reason.trim(),
+    });
   };
 
   const submitReversal = (event: React.FormEvent) => {
     event.preventDefault();
     if (!reverse || reverseMutation.isPending || reverse.reason.trim().length < 3) return;
-    reverseMutation.mutate({ movementPublicId: reverse.movement.publicId, reason: reverse.reason.trim(), idempotencyKey: reverse.idempotencyKey });
+    reverseMutation.mutate({
+      movementPublicId: reverse.movement.publicId,
+      reason: reverse.reason.trim(),
+      idempotencyKey: reverse.idempotencyKey,
+    });
   };
 
   const startReversal = (movement: StockMovementView) => {
     if (!canReverseStockMovement(movement)) return;
+    reverseMutation.reset();
     setReverse({ movement, reason: "", idempotencyKey: crypto.randomUUID() });
   };
 
+  const listedProductItems = (listedProducts.data?.items ?? []) as StockProductView[];
   const movementItems = (movements.data?.items ?? []) as StockMovementView[];
-  const metricLoading = summary.isLoading || availableProducts.isLoading || lowProducts.isLoading || emptyProducts.isLoading;
+
+  const metricLoading =
+    summary.isLoading ||
+    availableProducts.isLoading ||
+    lowProducts.isLoading ||
+    emptyProducts.isLoading;
+
   const metricValues = stockSummaryValues({
     availableProducts: availableProducts.data?.total ?? 0,
     lowProducts: lowProducts.data?.total ?? 0,
     emptyProducts: emptyProducts.data?.total ?? 0,
     costValueCents: summary.data?.metrics.costValueCents ?? 0,
   });
-  const metrics = [
-    { key: "available", label: "Produtos em estoque", value: metricValues.available, note: "Produtos ativos com saldo disponível", icon: PackageCheck, tone: "blue" },
-    { key: "low", label: "Estoque baixo", value: metricValues.low, note: "Acima de zero e no mínimo", icon: AlertTriangle, tone: "amber" },
-    { key: "empty", label: "Sem estoque", value: metricValues.empty, note: "Produtos ativos com saldo zerado", icon: PackageX, tone: "rose" },
-    { key: "value", label: "Valor em estoque", value: metricValues.value, note: "Baseado no custo atual cadastrado", icon: WalletCards, tone: "slate" },
-  ] as const;
+
+  const totalProductsCount = catalogProducts.data?.total ?? listedProducts.data?.total ?? 0;
+  const totalMovementsCount = movements.data?.total ?? 0;
+  const currentDirection: "in" | "out" =
+    form && (form.type === "manual_out" || form.type === "adjustment_out") ? "out" : "in";
+  const selectedShortage =
+    selectedProduct && currentDirection === "in"
+      ? stockShortageToMinimum(selectedProduct.quantity, selectedProduct.minimumStock)
+      : "0.000";
 
   return (
-    <div className="space-y-6" data-testid="erp-stock-page">
+    <div className="space-y-5" data-testid="erp-stock-page">
       <ErpPageHeader
         title="Estoque"
         eyebrow="Operação"
-        description="Acompanhe saldos, identifique produtos que precisam de reposição e consulte todas as movimentações."
-        actions={canWrite && (
-          <Button onClick={openMovementForm} className="shadow-sm">
-            <Plus aria-hidden="true" className="mr-2 h-4 w-4" />Nova movimentação
-          </Button>
-        )}
+        description="Acompanhe produtos, saldos atuais, alertas de reposição e o histórico completo de movimentações."
+        actions={
+          canWrite && (
+            <Button onClick={() => openMovementForm()} className="gap-2 rounded-xl shadow-sm">
+              <Plus aria-hidden="true" className="h-4 w-4" />
+              Nova movimentação
+            </Button>
+          )
+        }
       />
 
-      <section data-testid="stock-overview-panel" aria-labelledby="stock-summary-heading" className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
-        <div className="grid lg:grid-cols-[1.15fr_1.85fr]">
-          <div className="relative overflow-hidden bg-slate-950 p-6 text-white dark:bg-slate-900 sm:p-7">
-            <div aria-hidden="true" className="absolute -right-14 -top-16 h-44 w-44 rounded-full bg-blue-500/20 blur-2xl" />
-            <p className="relative text-xs font-bold uppercase tracking-[0.18em] text-blue-200">Visão geral</p>
-            <h2 id="stock-summary-heading" className="relative mt-2 text-xl font-bold">Disponibilidade atual</h2>
-            <div className="relative mt-7 flex items-end gap-3">
-              <span className="text-5xl font-bold tracking-tight">{metricLoading ? "—" : metricValues.available}</span>
-              <span className="pb-1 text-sm text-slate-300">produtos com saldo</span>
-            </div>
-            <p className="relative mt-3 max-w-sm text-sm leading-relaxed text-slate-300">Produtos ativos prontos para atender à operação neste momento.</p>
+      {/* KPI Strip compacto e interativo */}
+      <section
+        data-testid="stock-overview-panel"
+        aria-label="Resumo do estoque"
+        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+      >
+        <button
+          type="button"
+          onClick={() => selectSummaryFilter("available")}
+          data-testid="stock-overview-available"
+          className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-950 ${
+            activeTab === "products" && productStockFilter === "available"
+              ? "border-blue-500 ring-1 ring-blue-500/30 dark:border-blue-400"
+              : "border-slate-200 dark:border-slate-800"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Em estoque
+            </span>
+            <span className="rounded-xl bg-blue-50 p-2 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300">
+              <PackageCheck aria-hidden="true" className="h-4 w-4" />
+            </span>
           </div>
-          <div className="grid divide-y divide-slate-200 dark:divide-slate-800 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            {metrics.slice(1).map(metric => {
-              const Icon = metric.icon;
-              const iconTone = metric.key === "low" ? "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300" : metric.key === "empty" ? "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300" : "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300";
-              return (
-                <div key={metric.key} data-testid={`stock-overview-${metric.key}`} className="flex min-h-36 flex-col justify-between p-5 sm:p-6">
-                  <div className="flex items-start justify-between gap-3"><p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{metric.label}</p><span className={`rounded-xl p-2 ${iconTone}`}><Icon aria-hidden="true" className="h-4 w-4" /></span></div>
-                  <div><p className="mt-5 text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">{metricLoading ? "—" : metric.value}</p><p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{metric.note}</p></div>
-                </div>
-              );
-            })}
+          <div className="mt-3">
+            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+              {metricLoading ? "—" : metricValues.available}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Produtos ativos com saldo
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectSummaryFilter("low")}
+          data-testid="stock-overview-low"
+          className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left transition hover:border-amber-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:bg-slate-950 ${
+            activeTab === "products" && productStockFilter === "low"
+              ? "border-amber-500 ring-1 ring-amber-500/30 dark:border-amber-400"
+              : "border-slate-200 dark:border-slate-800"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Estoque baixo
+            </span>
+            <span className="rounded-xl bg-amber-50 p-2 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
+              <AlertTriangle aria-hidden="true" className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="mt-3">
+            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+              {metricLoading ? "—" : metricValues.low}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              No limite mínimo
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => selectSummaryFilter("empty")}
+          data-testid="stock-overview-empty"
+          className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left transition hover:border-rose-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:bg-slate-950 ${
+            activeTab === "products" && productStockFilter === "empty"
+              ? "border-rose-500 ring-1 ring-rose-500/30 dark:border-rose-400"
+              : "border-slate-200 dark:border-slate-800"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Zerados
+            </span>
+            <span className="rounded-xl bg-rose-50 p-2 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+              <PackageX aria-hidden="true" className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="mt-3">
+            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+              {metricLoading ? "—" : metricValues.empty}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Sem saldo disponível
+            </p>
+          </div>
+        </button>
+
+        <div
+          data-testid="stock-overview-value"
+          className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Valor em estoque
+            </span>
+            <span className="rounded-xl bg-emerald-50 p-2 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300">
+              <WalletCards aria-hidden="true" className="h-4 w-4" />
+            </span>
+          </div>
+          <div className="mt-3">
+            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+              {metricLoading ? "—" : metricValues.value}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Baseado no custo atual cadastrado
+            </p>
           </div>
         </div>
       </section>
 
-      <section data-testid="stock-attention-columns" aria-labelledby="stock-attention-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">Precisa de atenção</p>
-            <h2 id="stock-attention-heading" className="mt-1 text-xl font-bold tracking-tight text-slate-950 dark:text-slate-50">Prioridades de reposição</h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Somente itens zerados ou que chegaram ao limite mínimo.</p>
-          </div>
-          {attentionTotal > 0 && <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">{attentionTotal} {attentionTotal === 1 ? "prioridade" : "prioridades"}</span>}
+      {message && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/30 dark:text-emerald-200"
+        >
+          <span className="flex items-center gap-2">
+            <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+            {message}
+          </span>
+          <button
+            type="button"
+            onClick={() => setMessage("")}
+            aria-label="Fechar aviso"
+            className="rounded-md p-1 opacity-70 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
-        {emptyProducts.isLoading || lowProducts.isLoading ? (
-          <div className="h-32 animate-pulse rounded-3xl bg-slate-200/70 dark:bg-slate-800" aria-label="Carregando produtos que precisam de atenção" />
-        ) : attentionProducts.length === 0 ? (
-          <div data-testid="stock-attention-empty" className="rounded-3xl border border-emerald-200 bg-emerald-50/60 px-6 py-10 text-center dark:border-emerald-900 dark:bg-emerald-950/25">
-            <CheckCircle2 aria-hidden="true" className="mx-auto h-8 w-8 text-emerald-600 dark:text-emerald-300" />
-            <p className="mt-3 text-lg font-bold text-emerald-950 dark:text-emerald-100">Tudo certo com o estoque</p>
-            <p className="mt-1 text-sm text-emerald-800/80 dark:text-emerald-200/80">Nenhum produto está abaixo do nível mínimo neste momento.</p>
-          </div>
-        ) : (
-          <div className="grid gap-4 xl:grid-cols-2">
-            <div data-testid="stock-attention-empty-list" className="overflow-hidden rounded-3xl border border-rose-200 bg-white dark:border-rose-950 dark:bg-slate-950">
-              <div className="flex items-center justify-between border-b border-rose-100 bg-rose-50/70 px-4 py-3 dark:border-rose-950 dark:bg-rose-950/30"><div className="flex items-center gap-2"><PackageX aria-hidden="true" className="h-4 w-4 text-rose-600 dark:text-rose-300" /><h3 className="text-sm font-bold text-rose-950 dark:text-rose-100">Sem estoque</h3></div><span className="text-xs font-bold text-rose-700 dark:text-rose-300">{emptyProducts.data?.total ?? 0}</span></div>
-              {emptyAttentionProducts.length ? emptyAttentionProducts.map(product => <AttentionItem key={product.publicId} product={product} />) : <p className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">Nenhum produto com saldo zerado.</p>}
-            </div>
-            <div data-testid="stock-attention-low-list" className="overflow-hidden rounded-3xl border border-amber-200 bg-white dark:border-amber-950 dark:bg-slate-950">
-              <div className="flex items-center justify-between border-b border-amber-100 bg-amber-50/70 px-4 py-3 dark:border-amber-950 dark:bg-amber-950/30"><div className="flex items-center gap-2"><AlertTriangle aria-hidden="true" className="h-4 w-4 text-amber-600 dark:text-amber-300" /><h3 className="text-sm font-bold text-amber-950 dark:text-amber-100">Estoque baixo</h3></div><span className="text-xs font-bold text-amber-700 dark:text-amber-300">{lowProducts.data?.total ?? 0}</span></div>
-              {lowAttentionProducts.length ? lowAttentionProducts.map(product => <AttentionItem key={product.publicId} product={product} />) : <p className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">Nenhum produto no limite mínimo.</p>}
-            </div>
-          </div>
-        )}
-      </section>
+      )}
 
-      {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">{message}</p>}
-
-      <section aria-labelledby="stock-movements-heading" className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">O que aconteceu</p>
-            <h2 id="stock-movements-heading" className="mt-1 flex items-center gap-2 text-xl font-bold text-slate-950 dark:text-slate-50"><History aria-hidden="true" className="h-5 w-5 text-blue-600 dark:text-blue-300" />Movimentações</h2>
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">Entradas, saídas, ajustes e reversões registradas no estoque.</p>
-          </div>
+      {/* Navegação segmentada entre Produtos/Saldos e Movimentações */}
+      <div
+        role="tablist"
+        aria-label="Seções do estoque"
+        className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800"
+      >
+        <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "products"}
+            data-testid="stock-tab-products"
+            onClick={() => setActiveTab("products")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+              activeTab === "products"
+                ? "bg-white text-slate-950 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+            }`}
+          >
+            <Package aria-hidden="true" className="h-4 w-4" />
+            Produtos e saldos
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+              {totalProductsCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "movements"}
+            data-testid="stock-tab-movements"
+            onClick={() => setActiveTab("movements")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+              activeTab === "movements"
+                ? "bg-white text-slate-950 shadow-sm dark:bg-slate-800 dark:text-slate-50"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+            }`}
+          >
+            <History aria-hidden="true" className="h-4 w-4" />
+            Movimentações
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600 dark:bg-slate-700 dark:text-slate-200">
+              {totalMovementsCount}
+            </span>
+          </button>
         </div>
+      </div>
 
-        <div data-testid="stock-filter-toolbar" className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950" aria-label="Consulta de movimentações">
-          <div className="flex flex-col gap-2 p-2 lg:flex-row lg:items-center">
-            <label className="relative min-w-0 flex-1">
-              <span className="sr-only">Buscar produto ou SKU</span>
-              <Search aria-hidden="true" className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-              <Input aria-label="Buscar produto ou SKU" className="border-0 bg-slate-50 pl-9 shadow-none focus-visible:ring-2 dark:bg-slate-900" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Buscar produto ou SKU" />
+      {/* ABA 1: PRODUTOS E SALDOS */}
+      {activeTab === "products" && (
+        <section aria-label="Produtos e saldos em estoque" className="space-y-4">
+          <div
+            data-testid="stock-products-toolbar"
+            className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-950 lg:flex-row lg:items-center lg:justify-between"
+          >
+            <label className="relative min-w-0 flex-1 lg:max-w-md">
+              <span className="sr-only">Buscar produto por nome ou SKU</span>
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              />
+              <Input
+                aria-label="Buscar produto por nome ou SKU"
+                value={productSearch}
+                onChange={(event) => {
+                  setProductSearch(event.target.value);
+                  setProductPage(1);
+                }}
+                placeholder="Buscar produto por nome ou SKU..."
+                className="rounded-xl border-slate-200 bg-slate-50 pl-9 shadow-none dark:border-slate-800 dark:bg-slate-900"
+              />
             </label>
-            <StockSelect aria-label="Tipo de movimentação" className="lg:w-52" value={typeFilter} onChange={event => { setTypeFilter(event.target.value as StockFilterType); setPage(1); }}>
-              <option value="all">Todos os tipos</option>
-              {(Object.keys(movementLabels) as StockMovementType[]).map(type => <option key={type} value={type}>{movementLabels[type]}</option>)}
-            </StockSelect>
-            <Button type="button" variant={from || to ? "secondary" : "outline"} aria-expanded={showPeriodFilters} onClick={() => setShowPeriodFilters(value => !value)}>
-              Período{from || to ? " ativo" : ""}
-            </Button>
-            <Button type="button" variant={productFilter ? "secondary" : "outline"} aria-expanded={showMoreFilters} onClick={() => setShowMoreFilters(value => !value)}>
-              <SlidersHorizontal aria-hidden="true" className="mr-2 h-4 w-4" />Mais filtros
-            </Button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: "all", label: "Todos" },
+                  { id: "available", label: "Em estoque" },
+                  { id: "low", label: "Baixo" },
+                  { id: "empty", label: "Zerados" },
+                ] as const
+              ).map((pill) => {
+                const active = productStockFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => {
+                      setProductStockFilter(pill.id);
+                      setProductPage(1);
+                    }}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                      active
+                        ? "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-950"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+
+              <StockSelect
+                aria-label="Ordenar produtos"
+                value={productSort}
+                onChange={(event) => {
+                  setProductSort(event.target.value as StockProductSort);
+                  setProductPage(1);
+                }}
+                className="min-h-9 w-auto rounded-xl text-xs"
+              >
+                <option value="name_asc">Nome (A–Z)</option>
+                <option value="stock_asc">Menor saldo</option>
+                <option value="stock_desc">Maior saldo</option>
+              </StockSelect>
+
+              <StockSelect
+                aria-label="Produtos por página"
+                value={String(productPageSize)}
+                onChange={(event) => {
+                  setProductPageSize(Number(event.target.value));
+                  setProductPage(1);
+                }}
+                className="min-h-9 w-auto rounded-xl text-xs"
+              >
+                <option value="10">10 / pág</option>
+                <option value="20">20 / pág</option>
+                <option value="50">50 / pág</option>
+              </StockSelect>
+            </div>
           </div>
-          {(showPeriodFilters || showMoreFilters) && (
-            <div data-testid="stock-filter-drawer" className="grid gap-3 border-t border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50 sm:grid-cols-2 lg:grid-cols-4">
-              {showPeriodFilters && <><label><FieldLabel>Data inicial</FieldLabel><Input aria-label="Data inicial" type="date" className="dark:border-slate-700 dark:bg-slate-950" value={from} onChange={event => { setFrom(event.target.value); setPage(1); }} /></label><label><FieldLabel>Data final</FieldLabel><Input aria-label="Data final" type="date" className="dark:border-slate-700 dark:bg-slate-950" value={to} onChange={event => { setTo(event.target.value); setPage(1); }} /></label></>}
-              {showMoreFilters && <><label><FieldLabel>Produto</FieldLabel><StockSelect aria-label="Produto" value={productFilter} onChange={event => { setProductFilter(event.target.value); setPage(1); }}><option value="">Todos os produtos</option>{products.data?.items.map(product => <option key={product.publicId} value={product.publicId}>{product.name}</option>)}</StockSelect></label><label><FieldLabel>Por página</FieldLabel><StockSelect aria-label="Movimentações por página" value={String(pageSize)} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option value="10">10 por página</option><option value="20">20 por página</option><option value="50">50 por página</option></StockSelect></label></>}
+
+          {listedProducts.isLoading ? (
+            <div className="space-y-2.5">
+              {[0, 1, 2, 3].map((row) => (
+                <div
+                  key={row}
+                  className="h-20 animate-pulse rounded-2xl border border-slate-200 bg-slate-100/70 dark:border-slate-800 dark:bg-slate-900/60"
+                />
+              ))}
+            </div>
+          ) : listedProducts.error ? (
+            <StockState
+              title="Não foi possível carregar os produtos em estoque."
+              description={listedProducts.error.message}
+              retry={() => void listedProducts.refetch()}
+            />
+          ) : listedProductItems.length === 0 ? (
+            (productStockFilter === "low" || productStockFilter === "empty") && !productSearch ? (
+              <StockState
+                icon="healthy"
+                title="Tudo certo com o estoque"
+                description="Nenhum produto está abaixo do nível mínimo neste momento."
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setProductStockFilter("all");
+                      setProductPage(1);
+                    }}
+                  >
+                    Ver todos os produtos
+                  </Button>
+                }
+              />
+            ) : (
+              <StockState
+                title={
+                  productSearch || productStockFilter !== "all"
+                    ? "Nenhum produto encontrado para este filtro."
+                    : "Nenhum produto ativo cadastrado."
+                }
+                description={
+                  productSearch || productStockFilter !== "all"
+                    ? "Ajuste a busca ou limpe os filtros para ver todo o catálogo em estoque."
+                    : "Cadastre produtos em ERP > Produtos para gerenciar saldos e movimentações."
+                }
+                action={
+                  (productSearch || productStockFilter !== "all") && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setProductSearch("");
+                        setProductStockFilter("all");
+                        setProductPage(1);
+                      }}
+                    >
+                      Limpar filtros
+                    </Button>
+                  )
+                }
+              />
+            )
+          ) : (
+            <div
+              data-testid="stock-products-list"
+              className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950"
+            >
+              {/* Cabeçalho discreto em telas largas */}
+              <div className="hidden grid-cols-[minmax(240px,1.7fr)_minmax(180px,1fr)_120px_auto] items-center gap-4 border-b border-slate-200 bg-slate-50/80 px-5 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400 lg:grid">
+                <span>Produto</span>
+                <span>Saldo e mínimo</span>
+                <span>Status</span>
+                <span className="text-right">Ações</span>
+              </div>
+
+              {listedProductItems.map((product) => {
+                const status = stockStatusPresentation(product.quantity, product.minimumStock);
+                const unitShort = stockUnitShortLabel(product.unit);
+                const shortage = stockShortageToMinimum(product.quantity, product.minimumStock);
+                const healthPercent = stockHealthProgressPercent(
+                  product.quantity,
+                  product.minimumStock
+                );
+                const categoryName =
+                  product.categoryRelational?.name || product.category || null;
+
+                return (
+                  <article
+                    key={product.publicId}
+                    data-testid={`stock-product-row-${status.level}`}
+                    className="grid gap-3 border-b border-slate-200 px-4 py-3.5 transition-colors last:border-b-0 hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-900/50 sm:px-5 lg:grid-cols-[minmax(240px,1.7fr)_minmax(180px,1fr)_120px_auto] lg:items-center lg:gap-4"
+                  >
+                    {/* Produto + Foto */}
+                    <div className="flex min-w-0 items-center gap-3.5">
+                      <StockProductThumb product={product} />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-slate-950 dark:text-slate-50">
+                          {product.name}
+                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="font-mono text-[11px]">SKU {product.sku}</span>
+                          <span>·</span>
+                          <span>{stockUnitLabel(product.unit)}</span>
+                          {categoryName && (
+                            <>
+                              <span>·</span>
+                              <span className="truncate">{categoryName}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Saldo atual + barra de nível mínimo */}
+                    <div className="min-w-0">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="text-base font-bold text-slate-950 dark:text-slate-50">
+                          {formatStockQuantity(product.quantity)}{" "}
+                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            {unitShort}
+                          </span>
+                        </p>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          Mín. {formatStockQuantity(product.minimumStock)} {unitShort}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                        <div
+                          className={`h-full rounded-full transition-all ${status.barClass}`}
+                          style={{ width: `${healthPercent}%` }}
+                        />
+                      </div>
+                      {status.level !== "normal" && Number(shortage) > 0 && (
+                        <p
+                          className={`mt-1 text-[11px] font-medium ${
+                            status.level === "empty"
+                              ? "text-rose-600 dark:text-rose-300"
+                              : "text-amber-700 dark:text-amber-300"
+                          }`}
+                        >
+                          Repor ao menos {formatStockQuantity(shortage)} {unitShort}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Status badge */}
+                    <div className="flex items-center">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${status.badgeClass}`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${status.dotClass}`}
+                        />
+                        {status.label}
+                      </span>
+                    </div>
+
+                    {/* Ações rápidas */}
+                    <div className="flex flex-wrap items-center justify-start gap-2 lg:justify-end">
+                      {canWrite && (
+                        <Button
+                          size="sm"
+                          variant="default"
+                          className="h-8 gap-1.5 rounded-lg text-xs"
+                          onClick={() => openMovementForm(product)}
+                        >
+                          <ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5" />
+                          Movimentar
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 gap-1.5 rounded-lg text-xs"
+                        onClick={() => openProductHistory(product)}
+                      >
+                        <History aria-hidden="true" className="h-3.5 w-3.5" />
+                        Histórico
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
-          {filtersActive && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-3 py-2.5 text-xs dark:border-slate-800">
-              <span className="font-semibold text-slate-500 dark:text-slate-400">Filtros ativos:</span>
-              {search && <button type="button" onClick={() => { setSearch(""); setPage(1); }} className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-800 dark:text-slate-200">Busca: {search} ×</button>}
-              {typeFilter !== "all" && <button type="button" onClick={() => { setTypeFilter("all"); setPage(1); }} className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-blue-950 dark:text-blue-200">{movementTypeLabel(typeFilter)} ×</button>}
-              {productFilter && <button type="button" onClick={() => { setProductFilter(""); setPage(1); }} className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-800 dark:text-slate-200">Produto selecionado ×</button>}
-              {(from || to) && <button type="button" onClick={() => { setFrom(""); setTo(""); setPage(1); }} className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-800 dark:text-slate-200">Período selecionado ×</button>}
-              <button type="button" onClick={resetFilters} className="ml-auto font-semibold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300">Limpar tudo</button>
+
+          {listedProducts.data && listedProducts.data.totalPages > 1 && (
+            <Pagination
+              page={productPage}
+              totalPages={listedProducts.data.totalPages}
+              onPage={setProductPage}
+            />
+          )}
+        </section>
+      )}
+
+      {/* ABA 2: MOVIMENTAÇÕES */}
+      {activeTab === "movements" && (
+        <section aria-labelledby="stock-movements-heading" className="space-y-4">
+          <h2 id="stock-movements-heading" className="sr-only">
+            Histórico de movimentações
+          </h2>
+
+          <div
+            data-testid="stock-filter-toolbar"
+            className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950"
+            aria-label="Consulta de movimentações"
+          >
+            <div className="flex flex-col gap-2 p-3 lg:flex-row lg:items-center">
+              <label className="relative min-w-0 flex-1">
+                <span className="sr-only">Buscar produto ou SKU</span>
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                />
+                <Input
+                  aria-label="Buscar produto ou SKU"
+                  className="rounded-xl border-slate-200 bg-slate-50 pl-9 shadow-none dark:border-slate-800 dark:bg-slate-900"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Buscar produto ou SKU nas movimentações..."
+                />
+              </label>
+
+              <StockSelect
+                aria-label="Tipo de movimentação"
+                className="lg:w-52"
+                value={typeFilter}
+                onChange={(event) => {
+                  setTypeFilter(event.target.value as StockFilterType);
+                  setPage(1);
+                }}
+              >
+                <option value="all">Todos os tipos</option>
+                {(Object.keys(movementLabels) as StockMovementType[]).map((type) => (
+                  <option key={type} value={type}>
+                    {movementLabels[type]}
+                  </option>
+                ))}
+              </StockSelect>
+
+              <Button
+                type="button"
+                variant={from || to ? "secondary" : "outline"}
+                className="rounded-xl"
+                aria-expanded={showPeriodFilters}
+                onClick={() => setShowPeriodFilters((value) => !value)}
+              >
+                Período{from || to ? " ativo" : ""}
+              </Button>
+
+              <Button
+                type="button"
+                variant={productFilter ? "secondary" : "outline"}
+                className="rounded-xl"
+                aria-expanded={showMoreFilters}
+                onClick={() => setShowMoreFilters((value) => !value)}
+              >
+                <SlidersHorizontal aria-hidden="true" className="mr-2 h-4 w-4" />
+                Mais filtros
+              </Button>
+            </div>
+
+            {(showPeriodFilters || showMoreFilters) && (
+              <div
+                data-testid="stock-filter-drawer"
+                className="grid gap-3 border-t border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50 sm:grid-cols-2 lg:grid-cols-4"
+              >
+                {showPeriodFilters && (
+                  <>
+                    <label>
+                      <FieldLabel>Data inicial</FieldLabel>
+                      <Input
+                        aria-label="Data inicial"
+                        type="date"
+                        className="rounded-xl dark:border-slate-700 dark:bg-slate-950"
+                        value={from}
+                        onChange={(event) => {
+                          setFrom(event.target.value);
+                          setPage(1);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      <FieldLabel>Data final</FieldLabel>
+                      <Input
+                        aria-label="Data final"
+                        type="date"
+                        className="rounded-xl dark:border-slate-700 dark:bg-slate-950"
+                        value={to}
+                        onChange={(event) => {
+                          setTo(event.target.value);
+                          setPage(1);
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
+                {showMoreFilters && (
+                  <>
+                    <label>
+                      <FieldLabel>Produto</FieldLabel>
+                      <StockSelect
+                        aria-label="Produto"
+                        value={productFilter}
+                        onChange={(event) => {
+                          setProductFilter(event.target.value);
+                          setPage(1);
+                        }}
+                      >
+                        <option value="">Todos os produtos</option>
+                        {allCatalogItems.map((product) => (
+                          <option key={product.publicId} value={product.publicId}>
+                            {product.name}
+                          </option>
+                        ))}
+                      </StockSelect>
+                    </label>
+                    <label>
+                      <FieldLabel>Por página</FieldLabel>
+                      <StockSelect
+                        aria-label="Movimentações por página"
+                        value={String(pageSize)}
+                        onChange={(event) => {
+                          setPageSize(Number(event.target.value));
+                          setPage(1);
+                        }}
+                      >
+                        <option value="10">10 por página</option>
+                        <option value="20">20 por página</option>
+                        <option value="50">50 por página</option>
+                      </StockSelect>
+                    </label>
+                  </>
+                )}
+              </div>
+            )}
+
+            {filtersActive && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-3 py-2.5 text-xs dark:border-slate-800">
+                <span className="font-semibold text-slate-500 dark:text-slate-400">
+                  Filtros ativos:
+                </span>
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch("");
+                      setPage(1);
+                    }}
+                    className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    Busca: {search} ×
+                  </button>
+                )}
+                {typeFilter !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTypeFilter("all");
+                      setPage(1);
+                    }}
+                    className="rounded-full bg-blue-50 px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-blue-950 dark:text-blue-200"
+                  >
+                    {movementTypeLabel(typeFilter)} ×
+                  </button>
+                )}
+                {productFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProductFilter("");
+                      setPage(1);
+                    }}
+                    className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    Produto: {selectedFilterProduct?.name ?? "selecionado"} ×
+                  </button>
+                )}
+                {(from || to) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFrom("");
+                      setTo("");
+                      setPage(1);
+                    }}
+                    className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    Período selecionado ×
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={resetMovementFilters}
+                  className="ml-auto font-semibold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
+                >
+                  Limpar tudo
+                </button>
+              </div>
+            )}
+          </div>
+
+          {movements.isLoading ? (
+            <StockState title="Carregando movimentações…" />
+          ) : movements.error ? (
+            <StockState
+              title="Não foi possível carregar as movimentações."
+              description={movements.error.message}
+              retry={() => void movements.refetch()}
+            />
+          ) : movementItems.length === 0 ? (
+            <StockState
+              title={
+                filtersActive
+                  ? "Nenhuma movimentação corresponde aos filtros."
+                  : "Nenhuma movimentação registrada."
+              }
+              description={
+                filtersActive
+                  ? "Revise os filtros ou limpe a busca para ver todo o histórico."
+                  : "As entradas, saídas, ajustes e reversões aparecerão aqui."
+              }
+            />
+          ) : (
+            <div
+              data-testid="stock-movement-ledger"
+              className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950"
+            >
+              {movementItems.map((item) => {
+                const DirectionIcon = item.direction === "in" ? ArrowUpRight : ArrowDownRight;
+                const matchedProduct = productByPublicId.get(item.productPublicId);
+                return (
+                  <article
+                    key={item.publicId}
+                    className="grid gap-3.5 border-b border-slate-200 p-4 transition-colors last:border-b-0 hover:bg-slate-50/60 dark:border-slate-800 dark:hover:bg-slate-900/40 sm:px-5 xl:grid-cols-[132px_minmax(210px,1.25fr)_minmax(185px,0.95fr)_minmax(210px,1.2fr)_auto] xl:items-center"
+                  >
+                    <div className="flex items-center justify-between gap-2 xl:block">
+                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        {formatDateTime(item.createdAt)}
+                      </p>
+                      <div className="xl:mt-1.5">
+                        <StockStatusBadge movement={item} />
+                      </div>
+                    </div>
+
+                    <div className="flex min-w-0 items-center gap-3">
+                      <StockProductThumb
+                        sizeClass="h-10 w-10"
+                        product={{
+                          publicId: item.productPublicId,
+                          name: item.productName,
+                          hasImage: matchedProduct?.hasImage ?? false,
+                          updatedAt: matchedProduct?.updatedAt,
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-950 dark:text-slate-50">
+                          {item.productName}
+                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            SKU {item.sku}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${movementTone(item.type, item.direction)}`}
+                          >
+                            <DirectionIcon aria-hidden="true" className="h-3 w-3" />
+                            {movementTypeLabel(item.type)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-100 bg-slate-50/80 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+                      <p
+                        className={`text-lg font-bold ${
+                          item.direction === "in"
+                            ? "text-emerald-700 dark:text-emerald-300"
+                            : "text-rose-700 dark:text-rose-300"
+                        }`}
+                      >
+                        {signedMovementQuantity(item)}
+                      </p>
+                      <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                        <span>{formatStockQuantity(item.previousBalance)}</span>
+                        <ArrowRight aria-hidden="true" className="h-3 w-3 text-slate-400" />
+                        <span>
+                          {formatStockQuantity(item.resultingBalance)}{" "}
+                          {stockUnitShortLabel(item.unit)}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="min-w-0">
+                      <p className="line-clamp-2 text-sm text-slate-700 dark:text-slate-200">
+                        {item.reason}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        {movementReferenceLabel(item.referenceType)} · {item.responsibleDisplayName}
+                      </p>
+                    </div>
+
+                    <MovementActions
+                      movement={item}
+                      canWrite={canWrite}
+                      onDetail={() => setDetail(item)}
+                      onReverse={() => startReversal(item)}
+                    />
+                  </article>
+                );
+              })}
             </div>
           )}
-        </div>
 
-        {movements.isLoading ? (
-          <StockState title="Carregando movimentações…" />
-        ) : movements.error ? (
-          <StockState title="Não foi possível carregar as movimentações." description={movements.error.message} retry={() => void movements.refetch()} />
-        ) : movementItems.length === 0 ? (
-          <StockState title={filtersActive ? "Nenhuma movimentação corresponde aos filtros." : "Nenhuma movimentação registrada."} description={filtersActive ? "Revise os filtros ou limpe a busca para ver todo o histórico." : "As entradas, saídas e ajustes aparecerão aqui."} />
-        ) : (
-          <div data-testid="stock-movement-ledger" className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
-            {movementItems.map(item => {
-              const DirectionIcon = item.direction === "in" ? ArrowUpRight : ArrowDownRight;
-              return (
-                <article key={item.publicId} className="grid gap-4 border-b border-slate-200 p-4 last:border-b-0 dark:border-slate-800 sm:p-5 xl:grid-cols-[130px_minmax(190px,1.15fr)_minmax(190px,1fr)_minmax(220px,1.25fr)_auto] xl:items-center">
-                  <div className="flex items-center justify-between gap-3 xl:block"><p className="text-xs font-medium text-slate-500 dark:text-slate-400">{formatDateTime(item.createdAt)}</p><div className="mt-0 xl:mt-2"><StockStatusBadge movement={item} /></div></div>
-                  <div className="min-w-0"><p className="truncate font-bold text-slate-950 dark:text-slate-50">{item.productName}</p><p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">SKU {item.sku}</p><span className={`mt-2 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${movementTone(item.type, item.direction)}`}><DirectionIcon aria-hidden="true" className="h-3.5 w-3.5" />{movementTypeLabel(item.type)}</span></div>
-                  <div className="rounded-2xl bg-slate-50 px-4 py-3 dark:bg-slate-900"><p className="text-xl font-bold text-slate-950 dark:text-slate-50">{signedMovementQuantity(item)}</p><p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300"><span>{formatStockQuantity(item.previousBalance)}</span><ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-slate-400" /><span>{formatStockQuantity(item.resultingBalance)} {stockUnitShortLabel(item.unit)}</span></p></div>
-                  <div className="min-w-0"><p className="line-clamp-2 text-sm text-slate-700 dark:text-slate-200">{item.reason}</p><p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{movementReferenceLabel(item.referenceType)} · {item.responsibleDisplayName}</p></div>
-                  <MovementActions movement={item} canWrite={canWrite} onDetail={() => setDetail(item)} onReverse={() => startReversal(item)} />
-                </article>
-              );
-            })}
-          </div>
-        )}
-        {movements.data && <Pagination page={page} totalPages={movements.data.totalPages} onPage={setPage} />}
-      </section>
+          {movements.data && (
+            <Pagination page={page} totalPages={movements.data.totalPages} onPage={setPage} />
+          )}
+        </section>
+      )}
 
-      <Dialog open={Boolean(detail)} onOpenChange={open => !open && setDetail(null)}>
+      {/* MODAL: DETALHES DA MOVIMENTAÇÃO */}
+      <Dialog open={Boolean(detail)} onOpenChange={(open) => !open && setDetail(null)}>
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto dark:border-slate-800 dark:bg-slate-950">
-          <DialogHeader><DialogTitle>Detalhes da movimentação</DialogTitle><DialogDescription>Informações registradas no histórico de estoque.</DialogDescription></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Detalhes da movimentação</DialogTitle>
+            <DialogDescription>
+              Informações registradas no histórico de estoque.
+            </DialogDescription>
+          </DialogHeader>
           {detail && (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl bg-slate-50 p-4 dark:bg-slate-900"><div><p className="font-bold text-slate-950 dark:text-slate-50">{detail.productName}</p><p className="mt-0.5 text-xs text-slate-500">SKU {detail.sku} · {stockUnitLabel(detail.unit ?? "")}</p></div><StockStatusBadge movement={detail} /></div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{movementTypeLabel(detail.type)}</p><p className="mt-2 text-3xl font-bold text-slate-950 dark:text-slate-50">{signedMovementQuantity(detail)}</p></div>
-                <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Transição de saldo</p><p className="mt-3 flex items-center gap-2 text-lg font-bold text-slate-950 dark:text-slate-50"><span>{formatStockQuantity(detail.previousBalance)}</span><ArrowRight aria-hidden="true" className="h-4 w-4 text-slate-400" /><span>{formatStockQuantity(detail.resultingBalance)} {stockUnitShortLabel(detail.unit)}</span></p></div>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-50 p-4 dark:bg-slate-900">
+                <div className="flex min-w-0 items-center gap-3">
+                  <StockProductThumb
+                    product={{
+                      publicId: detail.productPublicId,
+                      name: detail.productName,
+                      hasImage: productByPublicId.get(detail.productPublicId)?.hasImage ?? false,
+                      updatedAt: productByPublicId.get(detail.productPublicId)?.updatedAt,
+                    }}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate font-bold text-slate-950 dark:text-slate-50">
+                      {detail.productName}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      SKU {detail.sku} · {stockUnitLabel(detail.unit ?? "")}
+                    </p>
+                  </div>
+                </div>
+                <StockStatusBadge movement={detail} />
               </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    {movementTypeLabel(detail.type)}
+                  </p>
+                  <p className="mt-2 text-3xl font-bold text-slate-950 dark:text-slate-50">
+                    {signedMovementQuantity(detail)}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Transição de saldo
+                  </p>
+                  <p className="mt-3 flex items-center gap-2 text-lg font-bold text-slate-950 dark:text-slate-50">
+                    <span>{formatStockQuantity(detail.previousBalance)}</span>
+                    <ArrowRight aria-hidden="true" className="h-4 w-4 text-slate-400" />
+                    <span>
+                      {formatStockQuantity(detail.resultingBalance)}{" "}
+                      {stockUnitShortLabel(detail.unit)}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
               <dl className="grid gap-4 text-sm sm:grid-cols-2">
-                <div className="sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Motivo</dt><dd className="mt-1 whitespace-pre-wrap text-slate-800 dark:text-slate-200">{detail.reason}</dd></div>
-                <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Data e hora</dt><dd className="mt-1 text-slate-800 dark:text-slate-200">{formatDateTime(detail.createdAt)}</dd></div>
-                <div><dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Origem</dt><dd className="mt-1 text-slate-800 dark:text-slate-200">{movementReferenceLabel(detail.referenceType)}</dd></div>
-                <div className="sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Responsável</dt><dd className="mt-1 text-slate-800 dark:text-slate-200">{detail.responsibleDisplayName}</dd></div>
-                {detail.referenceId && <div className="sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Referência</dt><dd className="mt-1 break-all font-mono text-xs text-slate-700 dark:text-slate-300">{detail.referenceId}</dd></div>}
-                {detail.reversalPublicId && <div className="sm:col-span-2"><dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Movimentação compensatória</dt><dd className="mt-1 break-all font-mono text-xs text-slate-700 dark:text-slate-300">{detail.reversalPublicId}</dd></div>}
+                <div className="sm:col-span-2">
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Motivo
+                  </dt>
+                  <dd className="mt-1 whitespace-pre-wrap text-slate-800 dark:text-slate-200">
+                    {detail.reason}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Data e hora
+                  </dt>
+                  <dd className="mt-1 text-slate-800 dark:text-slate-200">
+                    {formatDateTime(detail.createdAt)}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Origem
+                  </dt>
+                  <dd className="mt-1 text-slate-800 dark:text-slate-200">
+                    {movementReferenceLabel(detail.referenceType)}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Responsável
+                  </dt>
+                  <dd className="mt-1 text-slate-800 dark:text-slate-200">
+                    {detail.responsibleDisplayName}
+                  </dd>
+                </div>
+                {detail.referenceId && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Referência
+                    </dt>
+                    <dd className="mt-1 break-all font-mono text-xs text-slate-700 dark:text-slate-300">
+                      {detail.referenceId}
+                    </dd>
+                  </div>
+                )}
+                {detail.reversalPublicId && (
+                  <div className="sm:col-span-2">
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Movimentação compensatória
+                    </dt>
+                    <dd className="mt-1 break-all font-mono text-xs text-slate-700 dark:text-slate-300">
+                      {detail.reversalPublicId}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </div>
           )}
-          <DialogFooter><Button variant="outline" onClick={() => setDetail(null)}>Fechar</Button></DialogFooter>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDetail(null)}>
+              Fechar
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(form)} onOpenChange={open => !open && setForm(null)}>
+      {/* MODAL REFEITO: NOVA MOVIMENTAÇÃO */}
+      <Dialog
+        open={Boolean(form)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setForm(null);
+            setModalProductSearch("");
+          }
+        }}
+      >
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto dark:border-slate-800 dark:bg-slate-950">
-          <DialogHeader><DialogTitle>Nova movimentação</DialogTitle><DialogDescription>Informe a operação e confira o efeito no saldo antes de registrar.</DialogDescription></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Nova movimentação</DialogTitle>
+            <DialogDescription>
+              Selecione o produto, defina a operação e confira a prévia do saldo antes de registrar.
+            </DialogDescription>
+          </DialogHeader>
+
           {form && (
-            <form onSubmit={submitMovement} className="space-y-5">
-              <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
-                <p className="mb-4 text-xs font-bold uppercase tracking-[0.16em] text-slate-500">1. Movimentação</p>
-                <label className="block"><FieldLabel>Produto</FieldLabel><StockSelect required value={form.productPublicId} onChange={event => setForm({ ...form, productPublicId: event.target.value })}><option value="">Selecione um produto</option>{products.data?.items.map(product => <option key={product.publicId} value={product.publicId}>{product.name} · SKU {product.sku} · saldo {formatStockQuantity(product.quantity)} {stockUnitShortLabel(product.unit)}</option>)}</StockSelect></label>
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <label><FieldLabel>Tipo</FieldLabel><StockSelect value={form.type} onChange={event => setForm({ ...form, type: event.target.value as ManualStockMovementType })}><option value="manual_in">Entrada manual</option><option value="manual_out">Saída manual</option><option value="adjustment_in">Ajuste de entrada</option><option value="adjustment_out">Ajuste de saída</option></StockSelect></label>
-                  <label><FieldLabel>Quantidade {selectedProduct ? `(${stockUnitShortLabel(selectedProduct.unit)})` : ""}</FieldLabel><Input required inputMode="decimal" placeholder="0,000" className="dark:border-slate-700 dark:bg-slate-950" value={form.quantity} onChange={event => setForm({ ...form, quantity: event.target.value })} /></label>
+            <form onSubmit={submitMovement} className="space-y-4">
+              {/* Etapa 1: Produto com busca integrada + Operação + Quantidade */}
+              <div className="space-y-4 rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+                  1. Produto e operação
+                </p>
+
+                {/* Seletor de produto com busca e saldo */}
+                <div>
+                  <FieldLabel>Produto</FieldLabel>
+                  {selectedProduct ? (
+                    <div
+                      data-testid="stock-modal-selected-product"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-500/30 dark:bg-blue-950/25"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <StockProductThumb product={selectedProduct} sizeClass="h-10 w-10" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-slate-950 dark:text-slate-50">
+                            {selectedProduct.name}
+                          </p>
+                          <p className="text-xs text-slate-600 dark:text-slate-300">
+                            SKU {selectedProduct.sku} · Saldo atual:{" "}
+                            <strong className="text-slate-950 dark:text-slate-50">
+                              {formatStockQuantity(selectedProduct.quantity)}{" "}
+                              {stockUnitShortLabel(selectedProduct.unit)}
+                            </strong>{" "}
+                            ({stockUnitLabel(selectedProduct.unit)})
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0 rounded-lg text-xs"
+                        onClick={() => {
+                          setForm({ ...form, productPublicId: "" });
+                          setModalProductSearch("");
+                        }}
+                      >
+                        Trocar
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Search
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                        />
+                        <Input
+                          aria-label="Buscar produto para movimentar"
+                          value={modalProductSearch}
+                          onChange={(event) => setModalProductSearch(event.target.value)}
+                          placeholder="Buscar produto por nome ou SKU..."
+                          className="rounded-xl pl-9 dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                      <div
+                        data-testid="stock-modal-product-picker"
+                        className="max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        {filteredModalProducts.length === 0 ? (
+                          <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                            Nenhum produto encontrado para "{modalProductSearch}".
+                          </p>
+                        ) : (
+                          filteredModalProducts.map((product) => {
+                            const status = stockStatusPresentation(
+                              product.quantity,
+                              product.minimumStock
+                            );
+                            return (
+                              <button
+                                key={product.publicId}
+                                type="button"
+                                onClick={() =>
+                                  setForm({ ...form, productPublicId: product.publicId })
+                                }
+                                className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition hover:bg-slate-50 focus-visible:bg-blue-50 focus-visible:outline-none dark:hover:bg-slate-800/80 dark:focus-visible:bg-blue-950/30"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <StockProductThumb product={product} sizeClass="h-9 w-9" />
+                                  <div className="min-w-0">
+                                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                      {product.name}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      SKU {product.sku} · {stockUnitLabel(product.unit)}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                                    {formatStockQuantity(product.quantity)}{" "}
+                                    {stockUnitShortLabel(product.unit)}
+                                  </span>
+                                  <span
+                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.badgeClass}`}
+                                  >
+                                    {status.label}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Tipo de movimentação em cards claros */}
+                <div>
+                  <FieldLabel>Tipo de movimentação</FieldLabel>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {MANUAL_MOVEMENT_OPTIONS.map((opt) => {
+                      const active = form.type === opt.value;
+                      const isIn = opt.direction === "in";
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-testid={`stock-move-type-${opt.value}`}
+                          onClick={() => setForm({ ...form, type: opt.value })}
+                          className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                            active
+                              ? isIn
+                                ? "border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/20 dark:border-emerald-400 dark:bg-emerald-500/15 dark:text-emerald-100"
+                                : "border-rose-500 bg-rose-50 text-rose-900 ring-1 ring-rose-500/20 dark:border-rose-400 dark:bg-rose-500/15 dark:text-rose-100"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 text-xs font-bold">
+                            {isIn ? (
+                              <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                            ) : (
+                              <Minus aria-hidden="true" className="h-3.5 w-3.5" />
+                            )}
+                            {opt.shortLabel}
+                          </span>
+                          <span className="mt-1 text-[11px] leading-tight opacity-75">
+                            {opt.hint}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Quantidade + atalho de reposição mínima */}
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <FieldLabel>
+                      Quantidade{" "}
+                      {selectedProduct ? `(${stockUnitShortLabel(selectedProduct.unit)})` : ""}
+                    </FieldLabel>
+                    {selectedProduct &&
+                      currentDirection === "in" &&
+                      Number(selectedShortage) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              quantity: formatStockQuantity(selectedShortage),
+                            })
+                          }
+                          className="mb-1.5 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          Repor mínimo (+{formatStockQuantity(selectedShortage)}{" "}
+                          {stockUnitShortLabel(selectedProduct.unit)})
+                        </button>
+                      )}
+                  </div>
+                  <div className="relative">
+                    <Input
+                      required
+                      inputMode="decimal"
+                      placeholder="Ex.: 10 ou 2,5"
+                      className="rounded-xl pr-14 dark:border-slate-700 dark:bg-slate-900"
+                      value={form.quantity}
+                      onChange={(event) => setForm({ ...form, quantity: event.target.value })}
+                    />
+                    {selectedProduct && (
+                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {stockUnitShortLabel(selectedProduct.unit)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {/* Etapa 2: Prévia visual do efeito no saldo */}
               {selectedProduct && (
-                <div data-testid="stock-balance-preview" className={`rounded-2xl border p-5 ${preview?.insufficient ? "border-rose-200 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/30" : "border-blue-200 bg-blue-50/70 dark:border-blue-900 dark:bg-blue-950/30"}`}>
-                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-600 dark:text-slate-300">2. Efeito no saldo</p>
+                <div
+                  data-testid="stock-balance-preview"
+                  className={`rounded-2xl border p-4 ${
+                    preview?.insufficient
+                      ? "border-rose-200 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/30"
+                      : "border-blue-200 bg-blue-50/70 dark:border-blue-900/70 dark:bg-blue-950/25"
+                  }`}
+                >
+                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-600 dark:text-slate-300">
+                    2. Efeito no saldo
+                  </p>
                   {preview ? (
-                    <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-                      <div><p className="text-xs text-slate-500">Saldo atual</p><p className="mt-1 text-2xl font-bold text-slate-950 dark:text-slate-50">{formatStockQuantity(preview.current)} <span className="text-sm font-semibold text-slate-500">{stockUnitShortLabel(selectedProduct.unit)}</span></p><p className="mt-2 inline-flex rounded-full bg-white/70 px-2 py-1 text-xs font-bold text-slate-700 dark:bg-slate-900 dark:text-slate-200">{preview.change} {stockUnitShortLabel(selectedProduct.unit)}</p></div>
-                      <ArrowRight aria-hidden="true" className="h-5 w-5 text-blue-500" />
-                      <div><p className="text-xs text-slate-500">Saldo após movimentação</p><p className="mt-1 text-2xl font-bold text-slate-950 dark:text-slate-50">{preview.resulting === null ? "Saldo insuficiente" : `${formatStockQuantity(preview.resulting)} ${stockUnitShortLabel(selectedProduct.unit)}`}</p></div>
+                    <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                      <div className="rounded-xl bg-white/80 p-3 dark:bg-slate-900/80">
+                        <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Saldo atual
+                        </p>
+                        <p className="mt-0.5 text-xl font-bold text-slate-950 dark:text-slate-50">
+                          {formatStockQuantity(preview.current)}{" "}
+                          <span className="text-xs font-semibold text-slate-500">
+                            {stockUnitShortLabel(selectedProduct.unit)}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-center gap-1">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            preview.insufficient
+                              ? "bg-rose-200 text-rose-900 dark:bg-rose-900 dark:text-rose-100"
+                              : currentDirection === "in"
+                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"
+                                : "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200"
+                          }`}
+                        >
+                          {preview.change} {stockUnitShortLabel(selectedProduct.unit)}
+                        </span>
+                        <ArrowRight aria-hidden="true" className="h-4 w-4 text-slate-400" />
+                      </div>
+
+                      <div className="rounded-xl bg-white/80 p-3 dark:bg-slate-900/80">
+                        <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Saldo após movimentação
+                        </p>
+                        <p
+                          className={`mt-0.5 text-xl font-bold ${
+                            preview.insufficient
+                              ? "text-rose-700 dark:text-rose-300"
+                              : "text-slate-950 dark:text-slate-50"
+                          }`}
+                        >
+                          {preview.resulting === null
+                            ? "Saldo insuficiente"
+                            : `${formatStockQuantity(preview.resulting)} ${stockUnitShortLabel(selectedProduct.unit)}`}
+                        </p>
+                      </div>
                     </div>
-                  ) : <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Informe uma quantidade positiva para visualizar o novo saldo.</p>}
-                  <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">Prévia informativa; o saldo definitivo será validado pelo servidor.</p>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                      Informe uma quantidade positiva para visualizar o saldo previsto.
+                    </p>
+                  )}
+                  <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+                    Prévia informativa; o saldo definitivo será validado pelo servidor.
+                  </p>
                 </div>
               )}
-              <label className="block rounded-2xl border border-slate-200 p-4 dark:border-slate-800"><FieldLabel>3. Motivo</FieldLabel><Textarea required minLength={3} maxLength={500} rows={3} placeholder="Explique por que esta movimentação está sendo feita" className="dark:border-slate-700 dark:bg-slate-950" value={form.reason} onChange={event => setForm({ ...form, reason: event.target.value })} /></label>
-              {move.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-950/30 dark:text-rose-200">{move.error.message}</p>}
-              <DialogFooter><Button type="button" variant="outline" onClick={() => setForm(null)}>Cancelar</Button><Button type="submit" disabled={move.isPending || !form.productPublicId || !preview || preview.insufficient || form.reason.trim().length < 3}>{move.isPending ? "Registrando…" : "Registrar movimentação"}</Button></DialogFooter>
+
+              {/* Etapa 3: Motivo com sugestões rápidas */}
+              <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                <FieldLabel>3. Motivo / observação</FieldLabel>
+                <div className="mb-2.5 flex flex-wrap gap-1.5">
+                  {QUICK_REASONS[currentDirection].map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      type="button"
+                      onClick={() => setForm({ ...form, reason: suggestion })}
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+                <Textarea
+                  required
+                  minLength={3}
+                  maxLength={500}
+                  rows={2}
+                  placeholder="Explique o motivo desta movimentação (mínimo 3 caracteres)"
+                  className="rounded-xl dark:border-slate-700 dark:bg-slate-900"
+                  value={form.reason}
+                  onChange={(event) => setForm({ ...form, reason: event.target.value })}
+                />
+              </div>
+
+              {move.error && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200"
+                >
+                  {move.error.message}
+                </p>
+              )}
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setForm(null);
+                    setModalProductSearch("");
+                  }}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={
+                    move.isPending ||
+                    !form.productPublicId ||
+                    !preview ||
+                    preview.insufficient ||
+                    form.reason.trim().length < 3
+                  }
+                >
+                  {move.isPending ? "Registrando…" : "Registrar movimentação"}
+                </Button>
+              </DialogFooter>
             </form>
           )}
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(reverse)} onOpenChange={open => !open && setReverse(null)}>
+      {/* MODAL: CONFIRMAR REVERSÃO */}
+      <Dialog open={Boolean(reverse)} onOpenChange={(open) => !open && setReverse(null)}>
         <DialogContent className="dark:border-slate-800 dark:bg-slate-950">
-          <DialogHeader><DialogTitle>Confirmar reversão</DialogTitle><DialogDescription>Esta ação cria uma movimentação compensatória e não apaga o histórico original.</DialogDescription></DialogHeader>
+          <DialogHeader>
+            <DialogTitle>Confirmar reversão</DialogTitle>
+            <DialogDescription>
+              Esta ação cria uma movimentação compensatória e não apaga o histórico original.
+            </DialogDescription>
+          </DialogHeader>
           {reverse && (
             <form onSubmit={submitReversal} className="space-y-4">
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100"><p className="font-semibold">{reverse.movement.productName}</p><p className="mt-1">{movementTypeLabel(reverse.movement.type)} · {signedMovementQuantity(reverse.movement)}</p><p className="mt-2 text-xs opacity-80">O saldo será recalculado pelo servidor e a reversão ficará registrada no histórico.</p></div>
-              <label className="block"><FieldLabel>Motivo da reversão</FieldLabel><Textarea required minLength={3} maxLength={500} rows={3} placeholder="Explique por que a movimentação precisa ser revertida" className="dark:border-slate-700 dark:bg-slate-950" value={reverse.reason} onChange={event => setReverse({ ...reverse, reason: event.target.value })} /></label>
-              {reverseMutation.error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-950/30 dark:text-rose-200">{reverseMutation.error.message}</p>}
-              <DialogFooter><Button type="button" variant="outline" onClick={() => setReverse(null)}>Cancelar</Button><Button type="submit" disabled={reverseMutation.isPending || reverse.reason.trim().length < 3}>{reverseMutation.isPending ? "Revertendo…" : "Confirmar reversão"}</Button></DialogFooter>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+                <p className="font-semibold">{reverse.movement.productName}</p>
+                <p className="mt-1">
+                  {movementTypeLabel(reverse.movement.type)} ·{" "}
+                  {signedMovementQuantity(reverse.movement)}
+                </p>
+                <p className="mt-2 text-xs opacity-80">
+                  O saldo será recalculado pelo servidor e a reversão ficará registrada no
+                  histórico.
+                </p>
+              </div>
+              <label className="block">
+                <FieldLabel>Motivo da reversão</FieldLabel>
+                <Textarea
+                  required
+                  minLength={3}
+                  maxLength={500}
+                  rows={3}
+                  placeholder="Explique por que a movimentação precisa ser revertida"
+                  className="rounded-xl dark:border-slate-700 dark:bg-slate-900"
+                  value={reverse.reason}
+                  onChange={(event) => setReverse({ ...reverse, reason: event.target.value })}
+                />
+              </label>
+              {reverseMutation.error && (
+                <p
+                  role="alert"
+                  className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700 dark:bg-rose-950/30 dark:text-rose-200"
+                >
+                  {reverseMutation.error.message}
+                </p>
+              )}
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setReverse(null)}>
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={reverseMutation.isPending || reverse.reason.trim().length < 3}
+                >
+                  {reverseMutation.isPending ? "Revertendo…" : "Confirmar reversão"}
+                </Button>
+              </DialogFooter>
             </form>
           )}
         </DialogContent>
