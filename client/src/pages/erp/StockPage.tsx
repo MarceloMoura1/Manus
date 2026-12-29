@@ -6,6 +6,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   History,
   Minus,
@@ -34,7 +36,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ErpPageHeader } from "@/components/erp/ErpPageHeader";
-import { Pagination } from "@/components/erp/Pagination";
 
 export type StockMovementType =
   | "initial"
@@ -339,6 +340,35 @@ export function filterStockProductsLocally<T extends Pick<StockProductView, "nam
   });
 }
 
+export function stockPaginationRange(input: {
+  page: number;
+  pageSize: number;
+  total: number;
+}): { start: number; end: number; total: number } {
+  const safeTotal = Math.max(0, Math.floor(input.total));
+  if (safeTotal === 0) return { start: 0, end: 0, total: 0 };
+  const safePage = Math.max(1, Math.floor(input.page));
+  const safeSize = Math.max(1, Math.floor(input.pageSize));
+  const start = Math.min(safeTotal, (safePage - 1) * safeSize + 1);
+  const end = Math.min(safeTotal, safePage * safeSize);
+  return { start, end, total: safeTotal };
+}
+
+export function buildPaginationPages(page: number, totalPages: number): Array<number | "ellipsis"> {
+  if (totalPages <= 1) return [1];
+  if (totalPages <= 5) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+  }
+  const pages: Array<number | "ellipsis"> = [1];
+  if (page > 3) pages.push("ellipsis");
+  const start = Math.max(2, page - 1);
+  const end = Math.min(totalPages - 1, page + 1);
+  for (let p = start; p <= end; p += 1) pages.push(p);
+  if (page < totalPages - 2) pages.push("ellipsis");
+  pages.push(totalPages);
+  return pages;
+}
+
 export function canReverseStockMovement(
   movement: Pick<StockMovementView, "type" | "reversed">
 ): boolean {
@@ -496,8 +526,110 @@ function StockSelect(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
       {...props}
-      className={`min-h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${props.className ?? ""}`}
+      className={`h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${props.className ?? ""}`}
     />
+  );
+}
+
+function StockPaginationBar({
+  page,
+  totalPages,
+  pageSize,
+  total,
+  itemLabel,
+  onPage,
+  onPageSize,
+}: {
+  page: number;
+  totalPages: number;
+  pageSize: number;
+  total: number;
+  itemLabel: string;
+  onPage: (page: number) => void;
+  onPageSize: (size: number) => void;
+}) {
+  if (total <= 0) return null;
+  const safeTotalPages = Math.max(1, totalPages);
+  const range = stockPaginationRange({ page, pageSize, total });
+  const pages = buildPaginationPages(page, safeTotalPages);
+
+  return (
+    <nav
+      aria-label={`Paginação de ${itemLabel}`}
+      data-testid="stock-pagination-bar"
+      className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-950 px-4 py-3 text-slate-200 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm">
+        <span className="font-medium text-slate-300">
+          Mostrando{" "}
+          <strong className="font-semibold text-white">
+            {range.start}–{range.end}
+          </strong>{" "}
+          de <strong className="font-semibold text-white">{range.total}</strong> {itemLabel}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+        <label className="flex items-center gap-2 text-xs font-medium text-slate-300">
+          <span>Por página</span>
+          <select
+            aria-label={`${itemLabel} por página`}
+            value={String(pageSize)}
+            onChange={(event) => onPageSize(Number(event.target.value))}
+            className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900 outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <option value="10">10</option>
+            <option value="20">20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={page <= 1}
+            onClick={() => onPage(page - 1)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ChevronLeft aria-hidden="true" className="h-3.5 w-3.5" />
+            Anterior
+          </button>
+
+          {pages.map((entry, idx) =>
+            entry === "ellipsis" ? (
+              <span key={`e-${idx}`} className="px-1.5 text-xs text-slate-400">
+                …
+              </span>
+            ) : (
+              <button
+                key={entry}
+                type="button"
+                aria-current={entry === page ? "page" : undefined}
+                onClick={() => onPage(entry)}
+                className={`inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-xs font-semibold transition ${
+                  entry === page
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}
+              >
+                {entry}
+              </button>
+            )
+          )}
+
+          <button
+            type="button"
+            disabled={page >= safeTotalPages}
+            onClick={() => onPage(page + 1)}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Próxima
+            <ChevronRight aria-hidden="true" className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </nav>
   );
 }
 
@@ -514,14 +646,19 @@ function MovementActions({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      <Button size="sm" variant="outline" onClick={onDetail}>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-8 rounded-lg border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+        onClick={onDetail}
+      >
         Detalhes
       </Button>
       {canWrite && canReverseStockMovement(movement) && (
         <Button
           size="sm"
           variant="outline"
-          className="text-amber-800 hover:bg-amber-50 hover:text-amber-900 dark:text-amber-300 dark:hover:bg-amber-950/40"
+          className="h-8 rounded-lg border-amber-300 bg-amber-50/70 text-xs text-amber-800 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
           onClick={onReverse}
         >
           <RotateCcw aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
@@ -668,9 +805,10 @@ export function StockPage() {
       ? projectStockBalancePreview(selectedProduct.quantity, form.quantity, form.type)
       : null;
 
+  const trimmedModalSearch = modalProductSearch.trim();
   const filteredModalProducts = React.useMemo(
-    () => filterStockProductsLocally(allCatalogItems, modalProductSearch),
-    [allCatalogItems, modalProductSearch]
+    () => (trimmedModalSearch ? filterStockProductsLocally(allCatalogItems, trimmedModalSearch) : []),
+    [allCatalogItems, trimmedModalSearch]
   );
 
   const filtersActive = Boolean(search || productFilter || typeFilter !== "all" || from || to);
@@ -680,14 +818,9 @@ export function StockPage() {
     setMessage("");
     move.reset();
     setModalProductSearch("");
-    const defaultType: ManualStockMovementType =
-      preselectedProduct &&
-      stockAttentionLevel(preselectedProduct.quantity, preselectedProduct.minimumStock) !== "normal"
-        ? "manual_in"
-        : "manual_in";
     setForm({
       productPublicId: preselectedProduct?.publicId ?? "",
-      type: defaultType,
+      type: "manual_in",
       quantity: "",
       reason: "",
       idempotencyKey: crypto.randomUUID(),
@@ -771,14 +904,19 @@ export function StockPage() {
       : "0.000";
 
   return (
-    <div className="space-y-5" data-testid="erp-stock-page">
+    <div className="space-y-5 pb-4" data-testid="erp-stock-page">
       <ErpPageHeader
         title="Estoque"
         eyebrow="Operação"
         description="Acompanhe produtos, saldos atuais, alertas de reposição e o histórico completo de movimentações."
         actions={
           canWrite && (
-            <Button onClick={() => openMovementForm()} className="gap-2 rounded-xl shadow-sm">
+            <Button
+              type="button"
+              data-testid="stock-new-movement-btn"
+              onClick={() => openMovementForm()}
+              className="gap-2 rounded-xl bg-blue-600 px-4 font-semibold text-white shadow-md shadow-blue-600/20 transition hover:bg-blue-700 active:scale-[0.99] dark:bg-blue-600 dark:text-white dark:hover:bg-blue-500"
+            >
               <Plus aria-hidden="true" className="h-4 w-4" />
               Nova movimentação
             </Button>
@@ -786,7 +924,7 @@ export function StockPage() {
         }
       />
 
-      {/* KPI Strip compacto e interativo */}
+      {/* Cards de resumo do estoque com acentos semânticos vivos */}
       <section
         data-testid="stock-overview-panel"
         aria-label="Resumo do estoque"
@@ -796,25 +934,25 @@ export function StockPage() {
           type="button"
           onClick={() => selectSummaryFilter("available")}
           data-testid="stock-overview-available"
-          className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left transition hover:border-blue-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-slate-950 ${
+          className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br from-white to-emerald-50/50 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-400 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:from-slate-950 dark:to-emerald-950/25 ${
             activeTab === "products" && productStockFilter === "available"
-              ? "border-blue-500 ring-1 ring-blue-500/30 dark:border-blue-400"
-              : "border-slate-200 dark:border-slate-800"
+              ? "border-emerald-500 ring-2 ring-emerald-500/25 dark:border-emerald-400"
+              : "border-emerald-200/80 dark:border-emerald-500/25"
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <span className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
               Em estoque
             </span>
-            <span className="rounded-xl bg-blue-50 p-2 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300">
+            <span className="rounded-xl bg-emerald-500/15 p-2 text-emerald-600 ring-1 ring-emerald-500/20 dark:bg-emerald-500/20 dark:text-emerald-300">
               <PackageCheck aria-hidden="true" className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+            <p className="text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
               {metricLoading ? "—" : metricValues.available}
             </p>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
               Produtos ativos com saldo
             </p>
           </div>
@@ -824,25 +962,25 @@ export function StockPage() {
           type="button"
           onClick={() => selectSummaryFilter("low")}
           data-testid="stock-overview-low"
-          className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left transition hover:border-amber-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:bg-slate-950 ${
+          className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br from-white to-amber-50/60 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-amber-400 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:from-slate-950 dark:to-amber-950/25 ${
             activeTab === "products" && productStockFilter === "low"
-              ? "border-amber-500 ring-1 ring-amber-500/30 dark:border-amber-400"
-              : "border-slate-200 dark:border-slate-800"
+              ? "border-amber-500 ring-2 ring-amber-500/25 dark:border-amber-400"
+              : "border-amber-200/80 dark:border-amber-500/25"
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <span className="text-xs font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
               Estoque baixo
             </span>
-            <span className="rounded-xl bg-amber-50 p-2 text-amber-600 dark:bg-amber-500/15 dark:text-amber-300">
+            <span className="rounded-xl bg-amber-500/15 p-2 text-amber-600 ring-1 ring-amber-500/20 dark:bg-amber-500/20 dark:text-amber-300">
               <AlertTriangle aria-hidden="true" className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+            <p className="text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
               {metricLoading ? "—" : metricValues.low}
             </p>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
               No limite mínimo
             </p>
           </div>
@@ -852,25 +990,25 @@ export function StockPage() {
           type="button"
           onClick={() => selectSummaryFilter("empty")}
           data-testid="stock-overview-empty"
-          className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left transition hover:border-rose-300 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:bg-slate-950 ${
+          className={`group relative overflow-hidden rounded-2xl border bg-gradient-to-br from-white to-rose-50/60 p-4 text-left transition-all hover:-translate-y-0.5 hover:border-rose-400 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:from-slate-950 dark:to-rose-950/25 ${
             activeTab === "products" && productStockFilter === "empty"
-              ? "border-rose-500 ring-1 ring-rose-500/30 dark:border-rose-400"
-              : "border-slate-200 dark:border-slate-800"
+              ? "border-rose-500 ring-2 ring-rose-500/25 dark:border-rose-400"
+              : "border-rose-200/80 dark:border-rose-500/25"
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <span className="text-xs font-bold uppercase tracking-wide text-rose-700 dark:text-rose-300">
               Zerados
             </span>
-            <span className="rounded-xl bg-rose-50 p-2 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300">
+            <span className="rounded-xl bg-rose-500/15 p-2 text-rose-600 ring-1 ring-rose-500/20 dark:bg-rose-500/20 dark:text-rose-300">
               <PackageX aria-hidden="true" className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+            <p className="text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
               {metricLoading ? "—" : metricValues.empty}
             </p>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
               Sem saldo disponível
             </p>
           </div>
@@ -878,21 +1016,21 @@ export function StockPage() {
 
         <div
           data-testid="stock-overview-value"
-          className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950"
+          className="relative overflow-hidden rounded-2xl border border-blue-200/80 bg-gradient-to-br from-white to-blue-50/50 p-4 dark:border-blue-500/25 dark:from-slate-950 dark:to-blue-950/25"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <span className="text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
               Valor em estoque
             </span>
-            <span className="rounded-xl bg-emerald-50 p-2 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300">
+            <span className="rounded-xl bg-blue-500/15 p-2 text-blue-600 ring-1 ring-blue-500/20 dark:bg-blue-500/20 dark:text-blue-300">
               <WalletCards aria-hidden="true" className="h-4 w-4" />
             </span>
           </div>
           <div className="mt-3">
-            <p className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+            <p className="text-2xl font-extrabold tracking-tight text-slate-950 dark:text-white sm:text-3xl">
               {metricLoading ? "—" : metricValues.value}
             </p>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            <p className="mt-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
               Baseado no custo atual cadastrado
             </p>
           </div>
@@ -968,11 +1106,12 @@ export function StockPage() {
       {/* ABA 1: PRODUTOS E SALDOS */}
       {activeTab === "products" && (
         <section aria-label="Produtos e saldos em estoque" className="space-y-4">
+          {/* Barra de filtros limpa e alinhada em linha única no desktop */}
           <div
             data-testid="stock-products-toolbar"
-            className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-950 lg:flex-row lg:items-center lg:justify-between"
+            className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-950 lg:flex-row lg:items-center lg:gap-3"
           >
-            <label className="relative min-w-0 flex-1 lg:max-w-md">
+            <label className="relative min-w-0 flex-1">
               <span className="sr-only">Buscar produto por nome ou SKU</span>
               <Search
                 aria-hidden="true"
@@ -986,38 +1125,44 @@ export function StockPage() {
                   setProductPage(1);
                 }}
                 placeholder="Buscar produto por nome ou SKU..."
-                className="rounded-xl border-slate-200 bg-slate-50 pl-9 shadow-none dark:border-slate-800 dark:bg-slate-900"
+                className="h-10 rounded-xl border-slate-200 bg-slate-50 pl-9 shadow-none dark:border-slate-800 dark:bg-slate-900"
               />
             </label>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  { id: "all", label: "Todos" },
-                  { id: "available", label: "Em estoque" },
-                  { id: "low", label: "Baixo" },
-                  { id: "empty", label: "Zerados" },
-                ] as const
-              ).map((pill) => {
-                const active = productStockFilter === pill.id;
-                return (
-                  <button
-                    key={pill.id}
-                    type="button"
-                    onClick={() => {
-                      setProductStockFilter(pill.id);
-                      setProductPage(1);
-                    }}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                      active
-                        ? "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-950"
-                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                    }`}
-                  >
-                    {pill.label}
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+              <div
+                role="group"
+                aria-label="Filtrar por status de estoque"
+                className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900"
+              >
+                {(
+                  [
+                    { id: "all", label: "Todos" },
+                    { id: "available", label: "Em estoque" },
+                    { id: "low", label: "Baixo" },
+                    { id: "empty", label: "Zerados" },
+                  ] as const
+                ).map((pill) => {
+                  const active = productStockFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => {
+                        setProductStockFilter(pill.id);
+                        setProductPage(1);
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                        active
+                          ? "bg-blue-600 text-white shadow-sm"
+                          : "text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
 
               <StockSelect
                 aria-label="Ordenar produtos"
@@ -1026,25 +1171,11 @@ export function StockPage() {
                   setProductSort(event.target.value as StockProductSort);
                   setProductPage(1);
                 }}
-                className="min-h-9 w-auto rounded-xl text-xs"
+                className="w-40 shrink-0 text-xs font-medium"
               >
-                <option value="name_asc">Nome (A–Z)</option>
-                <option value="stock_asc">Menor saldo</option>
-                <option value="stock_desc">Maior saldo</option>
-              </StockSelect>
-
-              <StockSelect
-                aria-label="Produtos por página"
-                value={String(productPageSize)}
-                onChange={(event) => {
-                  setProductPageSize(Number(event.target.value));
-                  setProductPage(1);
-                }}
-                className="min-h-9 w-auto rounded-xl text-xs"
-              >
-                <option value="10">10 / pág</option>
-                <option value="20">20 / pág</option>
-                <option value="50">50 / pág</option>
+                <option value="name_asc">Ordenar: Nome (A–Z)</option>
+                <option value="stock_asc">Ordenar: Menor saldo</option>
+                <option value="stock_desc">Ordenar: Maior saldo</option>
               </StockSelect>
             </div>
           </div>
@@ -1117,7 +1248,6 @@ export function StockPage() {
               data-testid="stock-products-list"
               className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950"
             >
-              {/* Cabeçalho discreto em telas largas */}
               <div className="hidden grid-cols-[minmax(240px,1.7fr)_minmax(180px,1fr)_120px_auto] items-center gap-4 border-b border-slate-200 bg-slate-50/80 px-5 py-2.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400 lg:grid">
                 <span>Produto</span>
                 <span>Saldo e mínimo</span>
@@ -1142,7 +1272,6 @@ export function StockPage() {
                     data-testid={`stock-product-row-${status.level}`}
                     className="grid gap-3 border-b border-slate-200 px-4 py-3.5 transition-colors last:border-b-0 hover:bg-slate-50/70 dark:border-slate-800 dark:hover:bg-slate-900/50 sm:px-5 lg:grid-cols-[minmax(240px,1.7fr)_minmax(180px,1fr)_120px_auto] lg:items-center lg:gap-4"
                   >
-                    {/* Produto + Foto */}
                     <div className="flex min-w-0 items-center gap-3.5">
                       <StockProductThumb product={product} />
                       <div className="min-w-0 flex-1">
@@ -1163,7 +1292,6 @@ export function StockPage() {
                       </div>
                     </div>
 
-                    {/* Saldo atual + barra de nível mínimo */}
                     <div className="min-w-0">
                       <div className="flex items-baseline justify-between gap-2">
                         <p className="text-base font-bold text-slate-950 dark:text-slate-50">
@@ -1195,7 +1323,6 @@ export function StockPage() {
                       )}
                     </div>
 
-                    {/* Status badge */}
                     <div className="flex items-center">
                       <span
                         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${status.badgeClass}`}
@@ -1208,13 +1335,12 @@ export function StockPage() {
                       </span>
                     </div>
 
-                    {/* Ações rápidas */}
                     <div className="flex flex-wrap items-center justify-start gap-2 lg:justify-end">
                       {canWrite && (
                         <Button
                           size="sm"
-                          variant="default"
-                          className="h-8 gap-1.5 rounded-lg text-xs"
+                          type="button"
+                          className="h-8 gap-1.5 rounded-lg bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-500"
                           onClick={() => openMovementForm(product)}
                         >
                           <ArrowLeftRight aria-hidden="true" className="h-3.5 w-3.5" />
@@ -1223,8 +1349,9 @@ export function StockPage() {
                       )}
                       <Button
                         size="sm"
+                        type="button"
                         variant="outline"
-                        className="h-8 gap-1.5 rounded-lg text-xs"
+                        className="h-8 gap-1.5 rounded-lg border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                         onClick={() => openProductHistory(product)}
                       >
                         <History aria-hidden="true" className="h-3.5 w-3.5" />
@@ -1237,11 +1364,18 @@ export function StockPage() {
             </div>
           )}
 
-          {listedProducts.data && listedProducts.data.totalPages > 1 && (
-            <Pagination
+          {listedProducts.data && (
+            <StockPaginationBar
               page={productPage}
               totalPages={listedProducts.data.totalPages}
+              pageSize={productPageSize}
+              total={listedProducts.data.total}
+              itemLabel="produtos"
               onPage={setProductPage}
+              onPageSize={(size) => {
+                setProductPageSize(size);
+                setProductPage(1);
+              }}
             />
           )}
         </section>
@@ -1259,7 +1393,7 @@ export function StockPage() {
             className="rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950"
             aria-label="Consulta de movimentações"
           >
-            <div className="flex flex-col gap-2 p-3 lg:flex-row lg:items-center">
+            <div className="flex flex-col gap-2.5 p-3 lg:flex-row lg:items-center">
               <label className="relative min-w-0 flex-1">
                 <span className="sr-only">Buscar produto ou SKU</span>
                 <Search
@@ -1268,7 +1402,7 @@ export function StockPage() {
                 />
                 <Input
                   aria-label="Buscar produto ou SKU"
-                  className="rounded-xl border-slate-200 bg-slate-50 pl-9 shadow-none dark:border-slate-800 dark:bg-slate-900"
+                  className="h-10 rounded-xl border-slate-200 bg-slate-50 pl-9 shadow-none dark:border-slate-800 dark:bg-slate-900"
                   value={search}
                   onChange={(event) => {
                     setSearch(event.target.value);
@@ -1278,49 +1412,51 @@ export function StockPage() {
                 />
               </label>
 
-              <StockSelect
-                aria-label="Tipo de movimentação"
-                className="lg:w-52"
-                value={typeFilter}
-                onChange={(event) => {
-                  setTypeFilter(event.target.value as StockFilterType);
-                  setPage(1);
-                }}
-              >
-                <option value="all">Todos os tipos</option>
-                {(Object.keys(movementLabels) as StockMovementType[]).map((type) => (
-                  <option key={type} value={type}>
-                    {movementLabels[type]}
-                  </option>
-                ))}
-              </StockSelect>
+              <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
+                <StockSelect
+                  aria-label="Tipo de movimentação"
+                  className="w-52 shrink-0"
+                  value={typeFilter}
+                  onChange={(event) => {
+                    setTypeFilter(event.target.value as StockFilterType);
+                    setPage(1);
+                  }}
+                >
+                  <option value="all">Todos os tipos</option>
+                  {(Object.keys(movementLabels) as StockMovementType[]).map((type) => (
+                    <option key={type} value={type}>
+                      {movementLabels[type]}
+                    </option>
+                  ))}
+                </StockSelect>
 
-              <Button
-                type="button"
-                variant={from || to ? "secondary" : "outline"}
-                className="rounded-xl"
-                aria-expanded={showPeriodFilters}
-                onClick={() => setShowPeriodFilters((value) => !value)}
-              >
-                Período{from || to ? " ativo" : ""}
-              </Button>
+                <Button
+                  type="button"
+                  variant={from || to ? "secondary" : "outline"}
+                  className="h-10 rounded-xl"
+                  aria-expanded={showPeriodFilters}
+                  onClick={() => setShowPeriodFilters((value) => !value)}
+                >
+                  Período{from || to ? " ativo" : ""}
+                </Button>
 
-              <Button
-                type="button"
-                variant={productFilter ? "secondary" : "outline"}
-                className="rounded-xl"
-                aria-expanded={showMoreFilters}
-                onClick={() => setShowMoreFilters((value) => !value)}
-              >
-                <SlidersHorizontal aria-hidden="true" className="mr-2 h-4 w-4" />
-                Mais filtros
-              </Button>
+                <Button
+                  type="button"
+                  variant={productFilter ? "secondary" : "outline"}
+                  className="h-10 rounded-xl"
+                  aria-expanded={showMoreFilters}
+                  onClick={() => setShowMoreFilters((value) => !value)}
+                >
+                  <SlidersHorizontal aria-hidden="true" className="mr-2 h-4 w-4" />
+                  Mais filtros
+                </Button>
+              </div>
             </div>
 
             {(showPeriodFilters || showMoreFilters) && (
               <div
                 data-testid="stock-filter-drawer"
-                className="grid gap-3 border-t border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50 sm:grid-cols-2 lg:grid-cols-4"
+                className="grid gap-3 border-t border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50 sm:grid-cols-2 lg:grid-cols-3"
               >
                 {showPeriodFilters && (
                   <>
@@ -1353,41 +1489,25 @@ export function StockPage() {
                   </>
                 )}
                 {showMoreFilters && (
-                  <>
-                    <label>
-                      <FieldLabel>Produto</FieldLabel>
-                      <StockSelect
-                        aria-label="Produto"
-                        value={productFilter}
-                        onChange={(event) => {
-                          setProductFilter(event.target.value);
-                          setPage(1);
-                        }}
-                      >
-                        <option value="">Todos os produtos</option>
-                        {allCatalogItems.map((product) => (
-                          <option key={product.publicId} value={product.publicId}>
-                            {product.name}
-                          </option>
-                        ))}
-                      </StockSelect>
-                    </label>
-                    <label>
-                      <FieldLabel>Por página</FieldLabel>
-                      <StockSelect
-                        aria-label="Movimentações por página"
-                        value={String(pageSize)}
-                        onChange={(event) => {
-                          setPageSize(Number(event.target.value));
-                          setPage(1);
-                        }}
-                      >
-                        <option value="10">10 por página</option>
-                        <option value="20">20 por página</option>
-                        <option value="50">50 por página</option>
-                      </StockSelect>
-                    </label>
-                  </>
+                  <label>
+                    <FieldLabel>Produto</FieldLabel>
+                    <StockSelect
+                      aria-label="Produto"
+                      className="w-full"
+                      value={productFilter}
+                      onChange={(event) => {
+                        setProductFilter(event.target.value);
+                        setPage(1);
+                      }}
+                    >
+                      <option value="">Todos os produtos</option>
+                      {allCatalogItems.map((product) => (
+                        <option key={product.publicId} value={product.publicId}>
+                          {product.name}
+                        </option>
+                      ))}
+                    </StockSelect>
+                  </label>
                 )}
               </div>
             )}
@@ -1570,14 +1690,25 @@ export function StockPage() {
           )}
 
           {movements.data && (
-            <Pagination page={page} totalPages={movements.data.totalPages} onPage={setPage} />
+            <StockPaginationBar
+              page={page}
+              totalPages={movements.data.totalPages}
+              pageSize={pageSize}
+              total={movements.data.total}
+              itemLabel="movimentações"
+              onPage={setPage}
+              onPageSize={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+            />
           )}
         </section>
       )}
 
       {/* MODAL: DETALHES DA MOVIMENTAÇÃO */}
       <Dialog open={Boolean(detail)} onOpenChange={(open) => !open && setDetail(null)}>
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto dark:border-slate-800 dark:bg-slate-950">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl dark:border-slate-800 dark:bg-slate-950">
           <DialogHeader>
             <DialogTitle>Detalhes da movimentação</DialogTitle>
             <DialogDescription>
@@ -1689,14 +1820,19 @@ export function StockPage() {
             </div>
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDetail(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-xl border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+              onClick={() => setDetail(null)}
+            >
               Fechar
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* MODAL REFEITO: NOVA MOVIMENTAÇÃO */}
+      {/* MODAL REFEITO: NOVA MOVIMENTAÇÃO (amplo, sem lista aberta de cara, botões coloridos) */}
       <Dialog
         open={Boolean(form)}
         onOpenChange={(open) => {
@@ -1706,29 +1842,30 @@ export function StockPage() {
           }
         }}
       >
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto dark:border-slate-800 dark:bg-slate-950">
+        <DialogContent className="max-h-[92vh] overflow-y-auto rounded-2xl p-6 sm:max-w-3xl dark:border-slate-800 dark:bg-slate-950">
           <DialogHeader>
-            <DialogTitle>Nova movimentação</DialogTitle>
+            <DialogTitle className="text-xl font-bold text-slate-950 dark:text-white">
+              Nova movimentação
+            </DialogTitle>
             <DialogDescription>
-              Selecione o produto, defina a operação e confira a prévia do saldo antes de registrar.
+              Busque o produto, escolha a operação e confira a prévia do saldo antes de confirmar.
             </DialogDescription>
           </DialogHeader>
 
           {form && (
             <form onSubmit={submitMovement} className="space-y-4">
-              {/* Etapa 1: Produto com busca integrada + Operação + Quantidade */}
-              <div className="space-y-4 rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+              {/* Etapa 1: Produto com busca progressiva (recolhido até digitar) */}
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/40 p-4 dark:border-slate-800 dark:bg-slate-900/30">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
                   1. Produto e operação
                 </p>
 
-                {/* Seletor de produto com busca e saldo */}
                 <div>
                   <FieldLabel>Produto</FieldLabel>
                   {selectedProduct ? (
                     <div
                       data-testid="stock-modal-selected-product"
-                      className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3 dark:border-blue-500/30 dark:bg-blue-950/25"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/60 p-3 dark:border-blue-500/35 dark:bg-blue-950/30"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <StockProductThumb product={selectedProduct} sizeClass="h-10 w-10" />
@@ -1738,7 +1875,7 @@ export function StockPage() {
                           </p>
                           <p className="text-xs text-slate-600 dark:text-slate-300">
                             SKU {selectedProduct.sku} · Saldo atual:{" "}
-                            <strong className="text-slate-950 dark:text-slate-50">
+                            <strong className="text-slate-950 dark:text-white">
                               {formatStockQuantity(selectedProduct.quantity)}{" "}
                               {stockUnitShortLabel(selectedProduct.unit)}
                             </strong>{" "}
@@ -1750,7 +1887,7 @@ export function StockPage() {
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="shrink-0 rounded-lg text-xs"
+                        className="shrink-0 rounded-lg border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                         onClick={() => {
                           setForm({ ...form, productPublicId: "" });
                           setModalProductSearch("");
@@ -1768,143 +1905,170 @@ export function StockPage() {
                         />
                         <Input
                           aria-label="Buscar produto para movimentar"
+                          autoFocus
                           value={modalProductSearch}
                           onChange={(event) => setModalProductSearch(event.target.value)}
-                          placeholder="Buscar produto por nome ou SKU..."
-                          className="rounded-xl pl-9 dark:border-slate-700 dark:bg-slate-900"
+                          placeholder="Digite o nome ou SKU do produto..."
+                          className="h-11 rounded-xl border-slate-300 bg-white pl-9 pr-9 text-sm dark:border-slate-700 dark:bg-slate-900"
                         />
-                      </div>
-                      <div
-                        data-testid="stock-modal-product-picker"
-                        className="max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900"
-                      >
-                        {filteredModalProducts.length === 0 ? (
-                          <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                            Nenhum produto encontrado para "{modalProductSearch}".
-                          </p>
-                        ) : (
-                          filteredModalProducts.map((product) => {
-                            const status = stockStatusPresentation(
-                              product.quantity,
-                              product.minimumStock
-                            );
-                            return (
-                              <button
-                                key={product.publicId}
-                                type="button"
-                                onClick={() =>
-                                  setForm({ ...form, productPublicId: product.publicId })
-                                }
-                                className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left transition hover:bg-slate-50 focus-visible:bg-blue-50 focus-visible:outline-none dark:hover:bg-slate-800/80 dark:focus-visible:bg-blue-950/30"
-                              >
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                  <StockProductThumb product={product} sizeClass="h-9 w-9" />
-                                  <div className="min-w-0">
-                                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                      {product.name}
-                                    </p>
-                                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                      SKU {product.sku} · {stockUnitLabel(product.unit)}
-                                    </p>
-                                  </div>
-                                </div>
-                                <div className="flex shrink-0 items-center gap-2">
-                                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                                    {formatStockQuantity(product.quantity)}{" "}
-                                    {stockUnitShortLabel(product.unit)}
-                                  </span>
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.badgeClass}`}
-                                  >
-                                    {status.label}
-                                  </span>
-                                </div>
-                              </button>
-                            );
-                          })
+                        {modalProductSearch && (
+                          <button
+                            type="button"
+                            aria-label="Limpar busca de produto"
+                            onClick={() => setModalProductSearch("")}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
                         )}
                       </div>
+
+                      {!trimmedModalSearch ? (
+                        <p
+                          data-testid="stock-modal-search-hint"
+                          className="text-xs text-slate-500 dark:text-slate-400"
+                        >
+                          Digite pelo menos 1 caractere do nome ou SKU para localizar o produto.
+                        </p>
+                      ) : (
+                        <div
+                          data-testid="stock-modal-product-picker"
+                          className="max-h-52 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-sm dark:divide-slate-800 dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          {filteredModalProducts.length === 0 ? (
+                            <p className="px-4 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                              Nenhum produto encontrado para "{trimmedModalSearch}".
+                            </p>
+                          ) : (
+                            filteredModalProducts.slice(0, 12).map((product) => {
+                              const status = stockStatusPresentation(
+                                product.quantity,
+                                product.minimumStock
+                              );
+                              return (
+                                <button
+                                  key={product.publicId}
+                                  type="button"
+                                  onClick={() => {
+                                    setForm({ ...form, productPublicId: product.publicId });
+                                    setModalProductSearch("");
+                                  }}
+                                  className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-blue-50/70 focus-visible:bg-blue-50 focus-visible:outline-none dark:hover:bg-slate-800 dark:focus-visible:bg-blue-950/30"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <StockProductThumb product={product} sizeClass="h-9 w-9" />
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                        {product.name}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        SKU {product.sku} · {stockUnitLabel(product.unit)}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-2">
+                                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                                      {formatStockQuantity(product.quantity)}{" "}
+                                      {stockUnitShortLabel(product.unit)}
+                                    </span>
+                                    <span
+                                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${status.badgeClass}`}
+                                    >
+                                      {status.label}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
 
-                {/* Tipo de movimentação em cards claros */}
-                <div>
-                  <FieldLabel>Tipo de movimentação</FieldLabel>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {MANUAL_MOVEMENT_OPTIONS.map((opt) => {
-                      const active = form.type === opt.value;
-                      const isIn = opt.direction === "in";
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          data-testid={`stock-move-type-${opt.value}`}
-                          onClick={() => setForm({ ...form, type: opt.value })}
-                          className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                            active
-                              ? isIn
-                                ? "border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/20 dark:border-emerald-400 dark:bg-emerald-500/15 dark:text-emerald-100"
-                                : "border-rose-500 bg-rose-50 text-rose-900 ring-1 ring-rose-500/20 dark:border-rose-400 dark:bg-rose-500/15 dark:text-rose-100"
-                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 text-xs font-bold">
-                            {isIn ? (
-                              <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                            ) : (
-                              <Minus aria-hidden="true" className="h-3.5 w-3.5" />
-                            )}
-                            {opt.shortLabel}
-                          </span>
-                          <span className="mt-1 text-[11px] leading-tight opacity-75">
-                            {opt.hint}
-                          </span>
-                        </button>
-                      );
-                    })}
+                {/* Tipo + Quantidade organizados com folga */}
+                <div className="grid gap-4 md:grid-cols-[1.5fr_1fr]">
+                  <div>
+                    <FieldLabel>Tipo de movimentação</FieldLabel>
+                    <div className="grid grid-cols-2 gap-2">
+                      {MANUAL_MOVEMENT_OPTIONS.map((opt) => {
+                        const active = form.type === opt.value;
+                        const isIn = opt.direction === "in";
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            data-testid={`stock-move-type-${opt.value}`}
+                            onClick={() => setForm({ ...form, type: opt.value })}
+                            className={`flex flex-col items-start rounded-xl border px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                              active
+                                ? isIn
+                                  ? "border-emerald-500 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-500/25 dark:border-emerald-400 dark:bg-emerald-500/15 dark:text-emerald-100"
+                                  : "border-rose-500 bg-rose-50 text-rose-900 ring-1 ring-rose-500/25 dark:border-rose-400 dark:bg-rose-500/15 dark:text-rose-100"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 text-xs font-bold">
+                              {isIn ? (
+                                <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                              ) : (
+                                <Minus aria-hidden="true" className="h-3.5 w-3.5" />
+                              )}
+                              {opt.shortLabel}
+                            </span>
+                            <span className="mt-0.5 text-[11px] leading-tight opacity-75">
+                              {opt.hint}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
 
-                {/* Quantidade + atalho de reposição mínima */}
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <FieldLabel>
-                      Quantidade{" "}
-                      {selectedProduct ? `(${stockUnitShortLabel(selectedProduct.unit)})` : ""}
-                    </FieldLabel>
-                    {selectedProduct &&
-                      currentDirection === "in" &&
-                      Number(selectedShortage) > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setForm({
-                              ...form,
-                              quantity: formatStockQuantity(selectedShortage),
-                            })
-                          }
-                          className="mb-1.5 text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
-                        >
-                          Repor mínimo (+{formatStockQuantity(selectedShortage)}{" "}
-                          {stockUnitShortLabel(selectedProduct.unit)})
-                        </button>
-                      )}
-                  </div>
-                  <div className="relative">
-                    <Input
-                      required
-                      inputMode="decimal"
-                      placeholder="Ex.: 10 ou 2,5"
-                      className="rounded-xl pr-14 dark:border-slate-700 dark:bg-slate-900"
-                      value={form.quantity}
-                      onChange={(event) => setForm({ ...form, quantity: event.target.value })}
-                    />
-                    {selectedProduct && (
-                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                        {stockUnitShortLabel(selectedProduct.unit)}
-                      </span>
-                    )}
+                  <div className="flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <FieldLabel>
+                          Quantidade{" "}
+                          {selectedProduct ? `(${stockUnitShortLabel(selectedProduct.unit)})` : ""}
+                        </FieldLabel>
+                        {selectedProduct &&
+                          currentDirection === "in" &&
+                          Number(selectedShortage) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setForm({
+                                  ...form,
+                                  quantity: formatStockQuantity(selectedShortage),
+                                })
+                              }
+                              className="mb-1.5 text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                            >
+                              Repor +{formatStockQuantity(selectedShortage)}
+                            </button>
+                          )}
+                      </div>
+                      <div className="relative">
+                        <Input
+                          required
+                          inputMode="decimal"
+                          placeholder="Ex.: 10 ou 2,5"
+                          className="h-11 rounded-xl border-slate-300 bg-white pr-14 text-base font-semibold dark:border-slate-700 dark:bg-slate-900"
+                          value={form.quantity}
+                          onChange={(event) => setForm({ ...form, quantity: event.target.value })}
+                        />
+                        {selectedProduct && (
+                          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {stockUnitShortLabel(selectedProduct.unit)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      Aceita inteiros ou decimais com até 3 casas.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1915,20 +2079,25 @@ export function StockPage() {
                   data-testid="stock-balance-preview"
                   className={`rounded-2xl border p-4 ${
                     preview?.insufficient
-                      ? "border-rose-200 bg-rose-50 dark:border-rose-900 dark:bg-rose-950/30"
-                      : "border-blue-200 bg-blue-50/70 dark:border-blue-900/70 dark:bg-blue-950/25"
+                      ? "border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/35"
+                      : "border-blue-200 bg-blue-50/70 dark:border-blue-800/80 dark:bg-blue-950/25"
                   }`}
                 >
-                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-600 dark:text-slate-300">
-                    2. Efeito no saldo
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-600 dark:text-slate-300">
+                      2. Efeito no saldo
+                    </p>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Prévia validada pelo servidor
+                    </span>
+                  </div>
                   {preview ? (
                     <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-                      <div className="rounded-xl bg-white/80 p-3 dark:bg-slate-900/80">
+                      <div className="rounded-xl bg-white/90 p-3 dark:bg-slate-900/90">
                         <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           Saldo atual
                         </p>
-                        <p className="mt-0.5 text-xl font-bold text-slate-950 dark:text-slate-50">
+                        <p className="mt-0.5 text-xl font-bold text-slate-950 dark:text-white">
                           {formatStockQuantity(preview.current)}{" "}
                           <span className="text-xs font-semibold text-slate-500">
                             {stockUnitShortLabel(selectedProduct.unit)}
@@ -1951,7 +2120,7 @@ export function StockPage() {
                         <ArrowRight aria-hidden="true" className="h-4 w-4 text-slate-400" />
                       </div>
 
-                      <div className="rounded-xl bg-white/80 p-3 dark:bg-slate-900/80">
+                      <div className="rounded-xl bg-white/90 p-3 dark:bg-slate-900/90">
                         <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           Saldo após movimentação
                         </p>
@@ -1959,7 +2128,7 @@ export function StockPage() {
                           className={`mt-0.5 text-xl font-bold ${
                             preview.insufficient
                               ? "text-rose-700 dark:text-rose-300"
-                              : "text-slate-950 dark:text-slate-50"
+                              : "text-slate-950 dark:text-white"
                           }`}
                         >
                           {preview.resulting === null
@@ -1973,9 +2142,6 @@ export function StockPage() {
                       Informe uma quantidade positiva para visualizar o saldo previsto.
                     </p>
                   )}
-                  <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
-                    Prévia informativa; o saldo definitivo será validado pelo servidor.
-                  </p>
                 </div>
               )}
 
@@ -1988,7 +2154,7 @@ export function StockPage() {
                       key={suggestion}
                       type="button"
                       onClick={() => setForm({ ...form, reason: suggestion })}
-                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
                     >
                       {suggestion}
                     </button>
@@ -2000,7 +2166,7 @@ export function StockPage() {
                   maxLength={500}
                   rows={2}
                   placeholder="Explique o motivo desta movimentação (mínimo 3 caracteres)"
-                  className="rounded-xl dark:border-slate-700 dark:bg-slate-900"
+                  className="rounded-xl border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900"
                   value={form.reason}
                   onChange={(event) => setForm({ ...form, reason: event.target.value })}
                 />
@@ -2015,10 +2181,12 @@ export function StockPage() {
                 </p>
               )}
 
-              <DialogFooter>
+              <DialogFooter className="gap-2 pt-2">
                 <Button
                   type="button"
+                  data-testid="stock-modal-cancel-btn"
                   variant="outline"
+                  className="rounded-xl border-slate-300 bg-slate-100 px-4 font-semibold text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
                   onClick={() => {
                     setForm(null);
                     setModalProductSearch("");
@@ -2028,6 +2196,7 @@ export function StockPage() {
                 </Button>
                 <Button
                   type="submit"
+                  data-testid="stock-modal-submit-btn"
                   disabled={
                     move.isPending ||
                     !form.productPublicId ||
@@ -2035,6 +2204,7 @@ export function StockPage() {
                     preview.insufficient ||
                     form.reason.trim().length < 3
                   }
+                  className="rounded-xl bg-blue-600 px-5 font-semibold text-white shadow-sm hover:bg-blue-700 disabled:bg-blue-600/45 disabled:text-white/90 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-500"
                 >
                   {move.isPending ? "Registrando…" : "Registrar movimentação"}
                 </Button>
@@ -2046,7 +2216,7 @@ export function StockPage() {
 
       {/* MODAL: CONFIRMAR REVERSÃO */}
       <Dialog open={Boolean(reverse)} onOpenChange={(open) => !open && setReverse(null)}>
-        <DialogContent className="dark:border-slate-800 dark:bg-slate-950">
+        <DialogContent className="rounded-2xl sm:max-w-lg dark:border-slate-800 dark:bg-slate-950">
           <DialogHeader>
             <DialogTitle>Confirmar reversão</DialogTitle>
             <DialogDescription>
@@ -2074,7 +2244,7 @@ export function StockPage() {
                   maxLength={500}
                   rows={3}
                   placeholder="Explique por que a movimentação precisa ser revertida"
-                  className="rounded-xl dark:border-slate-700 dark:bg-slate-900"
+                  className="rounded-xl border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900"
                   value={reverse.reason}
                   onChange={(event) => setReverse({ ...reverse, reason: event.target.value })}
                 />
@@ -2087,13 +2257,19 @@ export function StockPage() {
                   {reverseMutation.error.message}
                 </p>
               )}
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setReverse(null)}>
+              <DialogFooter className="gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="rounded-xl border-slate-300 bg-slate-100 font-semibold text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                  onClick={() => setReverse(null)}
+                >
                   Cancelar
                 </Button>
                 <Button
                   type="submit"
                   disabled={reverseMutation.isPending || reverse.reason.trim().length < 3}
+                  className="rounded-xl bg-amber-600 font-semibold text-white hover:bg-amber-700 disabled:bg-amber-600/45 disabled:text-white/90"
                 >
                   {reverseMutation.isPending ? "Revertendo…" : "Confirmar reversão"}
                 </Button>

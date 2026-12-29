@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildPaginationPages,
   canReverseStockMovement,
   filterStockProductsLocally,
   movementReferenceLabel,
@@ -13,6 +14,7 @@ import {
   signedMovementQuantity,
   stockAttentionLevel,
   stockHealthProgressPercent,
+  stockPaginationRange,
   stockShortageToMinimum,
   stockStatusPresentation,
   stockSummaryValues,
@@ -37,7 +39,7 @@ const serviceSource = fs.readFileSync(
   "utf8"
 );
 
-describe("ERP Estoque — painel operacional redesenhado", () => {
+describe("ERP Estoque — painel operacional, modal progressivo e paginação", () => {
   it("1. calcula os quatro indicadores com a semântica apresentada", () => {
     expect(
       stockSummaryValues({
@@ -131,6 +133,26 @@ describe("ERP Estoque — painel operacional redesenhado", () => {
     expect(filterStockProductsLocally(items, "")).toHaveLength(3);
   });
 
+  it("4d. calcula intervalo e páginas da barra de paginação inferior corretamente", () => {
+    expect(stockPaginationRange({ page: 1, pageSize: 20, total: 45 })).toEqual({
+      start: 1,
+      end: 20,
+      total: 45,
+    });
+    expect(stockPaginationRange({ page: 3, pageSize: 20, total: 45 })).toEqual({
+      start: 41,
+      end: 45,
+      total: 45,
+    });
+    expect(stockPaginationRange({ page: 1, pageSize: 20, total: 0 })).toEqual({
+      start: 0,
+      end: 0,
+      total: 0,
+    });
+    expect(buildPaginationPages(1, 3)).toEqual([1, 2, 3]);
+    expect(buildPaginationPages(5, 10)).toEqual([1, "ellipsis", 4, 5, 6, "ellipsis", 10]);
+  });
+
   it("5. apresenta todas as unidades controladas com rótulos legíveis", () => {
     expect(
       [
@@ -191,10 +213,14 @@ describe("ERP Estoque — painel operacional redesenhado", () => {
     expect(stockSource).toContain("T23:59:59.999Z");
   });
 
-  it("16. preserva paginação e opções de quantidade por página", () => {
-    expect(stockSource).toContain("<Pagination page={page}");
-    expect(stockSource).toContain('<option value="10">10 por página</option>');
-    expect(stockSource).toContain('<option value="50">50 por página</option>');
+  it("16. oferece barra de paginação inferior completa com 10, 20, 50 e 100 por página", () => {
+    expect(stockSource).toContain('data-testid="stock-pagination-bar"');
+    expect(stockSource).toContain("<StockPaginationBar");
+    expect(stockSource).toContain("Mostrando");
+    expect(stockSource).toContain('<option value="10">10</option>');
+    expect(stockSource).toContain('<option value="20">20</option>');
+    expect(stockSource).toContain('<option value="50">50</option>');
+    expect(stockSource).toContain('<option value="100">100</option>');
   });
 
   it("17. detalhes explicam produto, tipo, saldo, motivo, origem e responsável", () => {
@@ -234,12 +260,17 @@ describe("ERP Estoque — painel operacional redesenhado", () => {
     );
   });
 
-  it("20. nova movimentação mantém operações manuais, seletor com busca e idempotência", () => {
+  it("20. modal de nova movimentação mantém lista fechada até digitar, largura ampla e botões com destaque", () => {
     for (const type of ["manual_in", "manual_out", "adjustment_in", "adjustment_out"]) {
       expect(stockSource).toContain(`value: "${type}"`);
     }
+    expect(stockSource).toContain('data-testid="stock-modal-search-hint"');
     expect(stockSource).toContain('data-testid="stock-modal-product-picker"');
     expect(stockSource).toContain('data-testid="stock-modal-selected-product"');
+    expect(stockSource).toContain("sm:max-w-3xl");
+    expect(stockSource).toContain('data-testid="stock-new-movement-btn"');
+    expect(stockSource).toContain('data-testid="stock-modal-cancel-btn"');
+    expect(stockSource).toContain('data-testid="stock-modal-submit-btn"');
     expect(stockSource).toContain("crypto.randomUUID()");
     expect(stockSource).toContain("trpc.erp.stock.move.useMutation");
     expect(normalizeStockQuantityInput(" 1,250 ")).toBe("1.250");
@@ -267,11 +298,15 @@ describe("ERP Estoque — painel operacional redesenhado", () => {
     });
   });
 
-  it("22-23. possui tratamentos explícitos para light e dark mode", () => {
+  it("22-23. possui tratamentos explícitos para light e dark mode e cards semânticos", () => {
     expect(stockSource).toContain("bg-white");
     expect(stockSource).toContain("dark:bg-slate-950");
     expect(stockSource).toContain("dark:text-slate-100");
     expect(stockSource).toContain("focus-visible:ring-2");
+    expect(stockSource).toContain("to-emerald-50/50");
+    expect(stockSource).toContain("to-amber-50/60");
+    expect(stockSource).toContain("to-rose-50/60");
+    expect(stockSource).toContain("to-blue-50/50");
   });
 
   it("24. integra a nova página sem alterar a implementação aprovada de Produtos", () => {
@@ -306,32 +341,5 @@ describe("ERP Estoque — painel operacional redesenhado", () => {
     expect(serviceSource).toContain('original.type === "purchase_in"');
     expect(serviceSource).toContain('original.type === "sale_out"');
     expect(serviceSource).toContain("ALREADY_REVERSED");
-  });
-
-  it("oferece visão unificada de produtos + saldos com foto, ações rápidas e abas sem scroll duplo", () => {
-    expect(stockSource).toContain('data-testid="stock-overview-panel"');
-    expect(stockSource).toContain('data-testid="stock-tab-products"');
-    expect(stockSource).toContain('data-testid="stock-tab-movements"');
-    expect(stockSource).toContain('data-testid="stock-products-toolbar"');
-    expect(stockSource).toContain('data-testid="stock-products-list"');
-    expect(stockSource).toContain('data-testid="stock-filter-toolbar"');
-    expect(stockSource).toContain('data-testid="stock-filter-drawer"');
-    expect(stockSource).toContain('data-testid="stock-movement-ledger"');
-    expect(stockSource).toContain("StockProductThumb");
-    expect(stockSource).toContain("openProductHistory");
-    expect(stockSource).not.toContain("<table");
-    expect(stockSource).not.toMatch(/\{item\.type\}/);
-  });
-
-  it("apresenta filtros progressivos com chips removíveis e modal em 3 etapas com prévia de saldo", () => {
-    expect(stockSource).toContain("showPeriodFilters");
-    expect(stockSource).toContain("showMoreFilters");
-    expect(stockSource).toContain("Filtros ativos:");
-    expect(stockSource).toContain("Limpar tudo");
-    expect(stockSource).toContain("1. Produto e operação");
-    expect(stockSource).toContain("2. Efeito no saldo");
-    expect(stockSource).toContain("3. Motivo / observação");
-    expect(stockSource).toContain("Saldo após movimentação");
-    expect(stockSource).toContain("Registrar movimentação");
   });
 });
