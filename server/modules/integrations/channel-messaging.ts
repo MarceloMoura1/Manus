@@ -1280,6 +1280,129 @@ export async function applyInboundChannelReadReceipts(
   return { updatedMessages };
 }
 
+export interface NormalizedInboundChannelDeliveryReceipt {
+  provider: AttendanceMessagingIntegrationId;
+  mids: string[];
+  receivedAt: Date;
+}
+
+/**
+ * Extrai confirmações reais de entrega (`delivery.mids` ou `message.is_echo` com `mid`)
+ * enviadas pela Meta para Facebook/Instagram, comprovando que a mensagem outbound chegou à thread.
+ */
+export function extractInboundChannelDeliveryReceipts(
+  provider: AttendanceMessagingIntegrationId,
+  body: unknown
+): NormalizedInboundChannelDeliveryReceipt[] {
+  if ((provider !== "instagram" && provider !== "facebook") || !body || typeof body !== "object") {
+    return [];
+  }
+  const obj = body as Record<string, unknown>;
+  if (!Array.isArray(obj.entry)) return [];
+
+  const mids = new Set<string>();
+  for (const entry of obj.entry) {
+    if (!entry || typeof entry !== "object") continue;
+    const e = entry as Record<string, unknown>;
+    if (Array.isArray(e.messaging)) {
+      for (const item of e.messaging) {
+        if (!item || typeof item !== "object") continue;
+        const m = item as Record<string, unknown>;
+        const deliveryObj =
+          m.delivery && typeof m.delivery === "object"
+            ? (m.delivery as Record<string, unknown>)
+            : null;
+        if (deliveryObj && Array.isArray(deliveryObj.mids)) {
+          for (const rawMid of deliveryObj.mids) {
+            const clean = typeof rawMid === "string" ? rawMid.trim() : "";
+            if (clean) mids.add(clean);
+          }
+        }
+        const msgObj =
+          m.message && typeof m.message === "object"
+            ? (m.message as Record<string, unknown>)
+            : null;
+        if (msgObj?.is_echo && typeof msgObj.mid === "string" && msgObj.mid.trim()) {
+          mids.add(msgObj.mid.trim());
+        }
+      }
+    }
+  }
+
+  if (mids.size === 0) return [];
+  return [
+    {
+      provider,
+      mids: Array.from(mids),
+      receivedAt: new Date(),
+    },
+  ];
+}
+
+/**
+ * Aplica confirmações reais de entrega (`delivered`) nas mensagens outbound do tenant/canal,
+ * sem rebaixar mensagens já marcadas como `read` e sem tocar em `wa_*`.
+ */
+export async function applyInboundChannelDeliveryReceipts(
+  params: {
+    clientId: string;
+    provider: AttendanceMessagingIntegrationId;
+    receipts: ReadonlyArray<NormalizedInboundChannelDeliveryReceipt>;
+    emitEvent?: (clientId: string, event: string, payload: unknown) => Promise<unknown>;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<{ updatedMessages: number }> {
+  const safeClientId = params.clientId.trim();
+  if (!safeClientId || params.receipts.length === 0) return { updatedMessages: 0 };
+
+  const emitter = params.emitEvent ?? emitOperationalTenantEventAsync;
+  let updatedMessages = 0;
+
+  for (const receipt of params.receipts) {
+    for (const mid of receipt.mids) {
+      const [rows] = (await pool.execute(
+        `SELECT message_id, conversation_id, external_message_id
+         FROM megadesk_domain_conversations_messages
+         WHERE client_id = ? AND provider = ? AND direction = 'outbound'
+           AND external_message_id = ?
+           AND status IN ('pending', 'sent')
+         LIMIT 1`,
+        [safeClientId, params.provider, mid]
+      )) as any[];
+      const row = rows?.[0];
+      if (!row?.message_id) continue;
+
+      const [res] = (await pool.execute(
+        `UPDATE megadesk_domain_conversations_messages
+         SET status = 'delivered', updated_at = NOW()
+         WHERE client_id = ? AND provider = ? AND message_id = ? AND direction = 'outbound' AND status IN ('pending', 'sent')`,
+        [safeClientId, params.provider, row.message_id]
+      )) as any[];
+      if (Number(res?.affectedRows ?? 0) > 0) {
+        updatedMessages += 1;
+        const payload = {
+          clientId: safeClientId,
+          conversationId: row.conversation_id,
+          messageId: row.message_id,
+          externalMessageId: row.external_message_id ?? mid,
+          status: "delivered",
+          receivedAt: receipt.receivedAt.toISOString(),
+        };
+        try {
+          await Promise.allSettled([
+            emitter(safeClientId, "conversation:receipt", payload),
+            emitter(safeClientId, "message:status_updated", payload),
+          ]);
+        } catch {
+          // Melhor esforço pós-persistência
+        }
+      }
+    }
+  }
+
+  return { updatedMessages };
+}
+
 /**
  * Registra as rotas HTTP de webhook multiplataforma (`facebook`, `instagram`, `olx`)
  * para sincronização de mensagens no Atendimento, isoladas por `client_id`.
@@ -1344,6 +1467,7 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
       }
 
       const extracted = extractInboundChannelMessages(provider, req.body);
+      const deliveryReceipts = extractInboundChannelDeliveryReceipts(provider, req.body);
       const readReceipts = extractInboundChannelReadReceipts(provider, req.body);
       let persisted = 0;
       let duplicates = 0;
@@ -1351,6 +1475,16 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
         const outcome = await ingestInboundChannelMessage({ clientId, message });
         if (outcome.outcome === "persisted") persisted += 1;
         else duplicates += 1;
+      }
+
+      let deliveryReceiptsApplied = 0;
+      if (deliveryReceipts.length > 0) {
+        const applied = await applyInboundChannelDeliveryReceipts({
+          clientId,
+          provider,
+          receipts: deliveryReceipts,
+        });
+        deliveryReceiptsApplied = applied.updatedMessages;
       }
 
       let readReceiptsApplied = 0;
@@ -1364,7 +1498,7 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
       }
 
       console.info(
-        `[ChannelWebhook] POST processado: provider=${provider} clientId=${clientId} received=${extracted.length} persisted=${persisted} duplicates=${duplicates} readReceipts=${readReceiptsApplied}`
+        `[ChannelWebhook] POST processado: provider=${provider} clientId=${clientId} received=${extracted.length} persisted=${persisted} duplicates=${duplicates} deliveryReceipts=${deliveryReceiptsApplied} readReceipts=${readReceiptsApplied}`
       );
 
       return res.status(200).json({
@@ -1374,6 +1508,7 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
         received: extracted.length,
         persisted,
         duplicates,
+        deliveryReceipts: deliveryReceiptsApplied,
         readReceipts: readReceiptsApplied,
       });
     } catch (err: any) {

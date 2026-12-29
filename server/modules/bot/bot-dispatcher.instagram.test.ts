@@ -9,6 +9,7 @@ import {
   resolveInstagramOutboundRecipient,
   safeOutboundProviderMessage,
 } from "../../evolution/outbound-recipient";
+import { isDefinitiveOutboundProviderFailure } from "../../conversation-outbound";
 
 function createIntegrationMockPool(
   integrationsByClient: Record<
@@ -356,10 +357,11 @@ describe("Instagram Bot Dispatcher (sendInstagramDirectText / sendInstagramDirec
     expect(uploadedFile.name).toBe("audio-gravado.m4a");
     expect(uploadedFile.type).toBe("audio/mp4");
 
-    // Vídeo acima de 25 MB é rejeitado imediatamente antes de chamar a Graph API
+    // Vídeo acima de 25 MB é rejeitado imediatamente antes de chamar a Graph API como falha definitiva
     const oversizedVideo = Buffer.alloc(26 * 1024 * 1024);
-    await expect(
-      sendInstagramDirectMedia(
+    let capturedErr: unknown = null;
+    try {
+      await sendInstagramDirectMedia(
         {
           clientId: "tenant-jc",
           recipientId: "2952891881746493",
@@ -370,8 +372,13 @@ describe("Instagram Bot Dispatcher (sendInstagramDirectText / sendInstagramDirec
           fetchImpl: mockFetch as any,
         },
         pool
-      )
-    ).rejects.toThrow(/excede o limite de 25 MB/i);
+      );
+    } catch (err) {
+      capturedErr = err;
+    }
+    expect(capturedErr).toBeInstanceOf(Error);
+    expect((capturedErr as Error).message).toMatch(/excede o limite de 25 MB/i);
+    expect(isDefinitiveOutboundProviderFailure(capturedErr)).toBe(true);
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

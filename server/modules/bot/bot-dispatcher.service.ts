@@ -13,6 +13,15 @@ import { getTypebotStorageDir, detectMimeType } from "./typebot-storage-proxy";
 import { getPool } from "../../db";
 import { decryptIntegrationCredential, type QueryExecutor } from "../integrations/service";
 import { normalizeInstagramOutboundAudio } from "../../outbound-audio-normalization";
+import { OutboundPreProviderFailureError } from "../../conversation-outbound";
+
+function createInstagramProviderError(message: string, status?: number): Error & { status?: number } {
+  const err = new Error(message) as Error & { status?: number };
+  if (typeof status === "number" && Number.isFinite(status)) {
+    err.status = status;
+  }
+  return err;
+}
 
 export type BotDispatcherProvider = "evolution" | "meta_cloud" | "instagram";
 
@@ -84,7 +93,9 @@ export async function sendInstagramDirectText(
   const recipientId = params.recipientId.replace(/\D/g, "").trim();
   const text = params.text.trim();
   if (!safeClientId || !recipientId || !text) {
-    throw new Error("Parâmetros obrigatórios ausentes para envio no Instagram.");
+    throw new OutboundPreProviderFailureError(
+      new Error("Parâmetros obrigatórios ausentes para envio no Instagram.")
+    );
   }
 
   const [rows] = (await pool.execute(
@@ -96,14 +107,18 @@ export async function sendInstagramDirectText(
   )) as any[];
   const row = rows?.[0];
   if (!row || !Boolean(row.enabled) || !row.credential_encrypted) {
-    throw new Error(
-      `Integração Instagram não está ativa ou sem token configurado para o tenant ${safeClientId}.`
+    throw new OutboundPreProviderFailureError(
+      new Error(
+        `Integração Instagram não está ativa ou sem token configurado para o tenant ${safeClientId}.`
+      )
     );
   }
 
   const accessToken = decryptIntegrationCredential(row.credential_encrypted);
   if (!accessToken) {
-    throw new Error(`Falha ao decifrar token do Instagram para o tenant ${safeClientId}.`);
+    throw new OutboundPreProviderFailureError(
+      new Error(`Falha ao decifrar token do Instagram para o tenant ${safeClientId}.`)
+    );
   }
 
   const fetchImpl = params.fetchImpl ?? fetch;
@@ -132,7 +147,10 @@ export async function sendInstagramDirectText(
     const body = (await response.json().catch(() => null)) as Record<string, any> | null;
     if (!response.ok) {
       const apiErr = body?.error?.message || `HTTP ${response.status}`;
-      throw new Error(`Instagram Graph API falhou ao enviar mensagem: ${apiErr}`);
+      throw createInstagramProviderError(
+        `Instagram Graph API falhou ao enviar mensagem: ${apiErr}`,
+        response.status
+      );
     }
     return {
       externalMessageId:
@@ -177,8 +195,10 @@ export async function sendInstagramDirectMedia(
 
   if (!igAttachmentType) {
     if (hasBytes) {
-      throw new Error(
-        "Instagram Graph API falhou ao enviar mídia: o Instagram aceita apenas imagem, vídeo ou áudio (documentos e figurinhas não são suportados)."
+      throw new OutboundPreProviderFailureError(
+        new Error(
+          "Instagram Graph API falhou ao enviar mídia: o Instagram aceita apenas imagem, vídeo ou áudio (documentos e figurinhas não são suportados)."
+        )
       );
     }
     const fallbackText = [params.caption?.trim(), /^https?:\/\//i.test(mediaUrl) ? mediaUrl : ""]
@@ -223,8 +243,10 @@ export async function sendInstagramDirectMedia(
     };
     if (params.bytes.length > maxBytesByKind[igAttachmentType]) {
       const limitMb = Math.round(maxBytesByKind[igAttachmentType] / (1024 * 1024));
-      throw new Error(
-        `Instagram Graph API falhou ao enviar mídia: arquivo excede o limite de ${limitMb} MB suportado pelo Instagram.`
+      throw new OutboundPreProviderFailureError(
+        new Error(
+          `Instagram Graph API falhou ao enviar mídia: arquivo excede o limite de ${limitMb} MB suportado pelo Instagram.`
+        )
       );
     }
   }
@@ -238,13 +260,17 @@ export async function sendInstagramDirectMedia(
   )) as any[];
   const row = rows?.[0];
   if (!row || !Boolean(row.enabled) || !row.credential_encrypted) {
-    throw new Error(
-      `Integração Instagram não está ativa ou sem token configurado para o tenant ${safeClientId}.`
+    throw new OutboundPreProviderFailureError(
+      new Error(
+        `Integração Instagram não está ativa ou sem token configurado para o tenant ${safeClientId}.`
+      )
     );
   }
   const accessToken = decryptIntegrationCredential(row.credential_encrypted);
   if (!accessToken) {
-    throw new Error(`Falha ao decifrar token do Instagram para o tenant ${safeClientId}.`);
+    throw new OutboundPreProviderFailureError(
+      new Error(`Falha ao decifrar token do Instagram para o tenant ${safeClientId}.`)
+    );
   }
 
   // Converte áudios não nativos (ogg/webm/mp3) para M4A/AAC aceito pela Instagram Messaging API
@@ -263,8 +289,10 @@ export async function sendInstagramDirectMedia(
       uploadMime = normalized.mimeType;
       uploadFileName = normalized.fileName;
     } catch (audioErr: any) {
-      throw new Error(
-        `Instagram Graph API falhou ao converter áudio para M4A/AAC: ${audioErr?.message || "formato de áudio não suportado."}`
+      throw new OutboundPreProviderFailureError(
+        new Error(
+          `Instagram Graph API falhou ao converter áudio para M4A/AAC: ${audioErr?.message || "formato de áudio não suportado."}`
+        )
       );
     }
   }
@@ -278,6 +306,7 @@ export async function sendInstagramDirectMedia(
   const accountId = resolveInstagramGraphAccountId(row);
   const url = `${graphBase}/${accountId}/messages`;
 
+  const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let externalMessageId: string | undefined;
@@ -291,7 +320,7 @@ export async function sendInstagramDirectMedia(
         JSON.stringify({
           attachment: {
             type: igAttachmentType,
-            payload: { is_reusable: true },
+            payload: {},
           },
         })
       );
@@ -330,8 +359,15 @@ export async function sendInstagramDirectMedia(
     const body = (await response.json().catch(() => null)) as Record<string, any> | null;
     if (!response.ok) {
       const apiErr = body?.error?.message || `HTTP ${response.status}`;
-      throw new Error(`Instagram Graph API falhou ao enviar mídia: ${apiErr}`);
+      throw createInstagramProviderError(
+        `Instagram Graph API falhou ao enviar mídia: ${apiErr}`,
+        response.status
+      );
     }
+    const elapsedMs = Date.now() - startedAt;
+    console.info(
+      `[InstagramMedia] Enviado kind=${igAttachmentType} clientId=${safeClientId} bytes=${uploadBytes?.length ?? 0} elapsedMs=${elapsedMs}`
+    );
     externalMessageId =
       typeof body?.message_id === "string" && body.message_id.trim()
         ? body.message_id.trim()

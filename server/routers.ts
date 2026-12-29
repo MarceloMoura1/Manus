@@ -1569,7 +1569,8 @@ export const appRouter = router({
           // reuses the object when its contents are identical.
           objectId: input.clientAttemptId,
         });
-      } catch {
+      } catch (prepErr: any) {
+        console.error("[SendAttachment] Falha ao preparar anexo:", prepErr?.stage || prepErr?.message || prepErr);
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível preparar o anexo com segurança." });
       }
 

@@ -55,7 +55,14 @@ export function outboundAudioRuntimeExecutable(
   tool: OutboundAudioRuntimeTool,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  if (platform === "linux") return `/usr/bin/${tool}`;
+  if (platform === "linux") {
+    const systemPath = `/usr/bin/${tool}`;
+    try {
+      if (statSync(systemPath).isFile()) return systemPath;
+    } catch {
+      // Fallback seguro para binário empacotado (ffmpeg-static / ffprobe-static) quando /usr/bin/ffmpeg não existir no container
+    }
+  }
   return packagedAudioExecutable(tool);
 }
 
