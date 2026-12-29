@@ -1220,7 +1220,10 @@ export async function applyInboundChannelReadReceipts(
         )) as any[];
         targetRows = Array.isArray(candidates) ? candidates : [];
       }
-    } else if (receipt.senderId && receipt.watermark) {
+    }
+
+    if (targetRows.length === 0 && receipt.senderId) {
+      const cutoff = new Date((receipt.watermark ?? receipt.receivedAt).getTime() + 10_000);
       const [convRows] = (await pool.execute(
         `SELECT c.conversation_id
          FROM megadesk_domain_conversations c
@@ -1242,7 +1245,7 @@ export async function applyInboundChannelReadReceipts(
              AND timestamp <= ?
            ORDER BY timestamp DESC
            LIMIT 50`,
-          [safeClientId, params.provider, conversationId, receipt.watermark]
+          [safeClientId, params.provider, conversationId, cutoff]
         )) as any[];
         targetRows = Array.isArray(candidates) ? candidates : [];
       }
@@ -1283,6 +1286,8 @@ export async function applyInboundChannelReadReceipts(
 export interface NormalizedInboundChannelDeliveryReceipt {
   provider: AttendanceMessagingIntegrationId;
   mids: string[];
+  contactExternalId?: string | null;
+  watermark?: Date | null;
   receivedAt: Date;
 }
 
@@ -1300,7 +1305,7 @@ export function extractInboundChannelDeliveryReceipts(
   const obj = body as Record<string, unknown>;
   if (!Array.isArray(obj.entry)) return [];
 
-  const mids = new Set<string>();
+  const receipts: NormalizedInboundChannelDeliveryReceipt[] = [];
   for (const entry of obj.entry) {
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Record<string, unknown>;
@@ -1313,9 +1318,26 @@ export function extractInboundChannelDeliveryReceipts(
             ? (m.delivery as Record<string, unknown>)
             : null;
         if (deliveryObj && Array.isArray(deliveryObj.mids)) {
-          for (const rawMid of deliveryObj.mids) {
-            const clean = typeof rawMid === "string" ? rawMid.trim() : "";
-            if (clean) mids.add(clean);
+          const mids = deliveryObj.mids
+            .map((rawMid) => (typeof rawMid === "string" ? rawMid.trim() : ""))
+            .filter(Boolean);
+          const senderObj =
+            m.sender && typeof m.sender === "object" ? (m.sender as Record<string, unknown>) : {};
+          const contactExternalId = String(senderObj.id ?? "").trim() || null;
+          const watermark =
+            deliveryObj.watermark != null
+              ? parseTimestamp(deliveryObj.watermark)
+              : m.timestamp != null
+                ? parseTimestamp(m.timestamp)
+                : null;
+          if (mids.length > 0 || contactExternalId) {
+            receipts.push({
+              provider,
+              mids,
+              contactExternalId,
+              watermark,
+              receivedAt: new Date(),
+            });
           }
         }
         const msgObj =
@@ -1323,20 +1345,25 @@ export function extractInboundChannelDeliveryReceipts(
             ? (m.message as Record<string, unknown>)
             : null;
         if (msgObj?.is_echo && typeof msgObj.mid === "string" && msgObj.mid.trim()) {
-          mids.add(msgObj.mid.trim());
+          const recipientObj =
+            m.recipient && typeof m.recipient === "object"
+              ? (m.recipient as Record<string, unknown>)
+              : {};
+          const contactExternalId = String(recipientObj.id ?? "").trim() || null;
+          const watermark = m.timestamp != null ? parseTimestamp(m.timestamp) : null;
+          receipts.push({
+            provider,
+            mids: [msgObj.mid.trim()],
+            contactExternalId,
+            watermark,
+            receivedAt: new Date(),
+          });
         }
       }
     }
   }
 
-  if (mids.size === 0) return [];
-  return [
-    {
-      provider,
-      mids: Array.from(mids),
-      receivedAt: new Date(),
-    },
-  ];
+  return receipts;
 }
 
 /**
@@ -1359,6 +1386,12 @@ export async function applyInboundChannelDeliveryReceipts(
   let updatedMessages = 0;
 
   for (const receipt of params.receipts) {
+    let targetRows: Array<{
+      message_id: string;
+      conversation_id: string;
+      external_message_id: string | null;
+    }> = [];
+
     for (const mid of receipt.mids) {
       const [rows] = (await pool.execute(
         `SELECT message_id, conversation_id, external_message_id
@@ -1370,8 +1403,40 @@ export async function applyInboundChannelDeliveryReceipts(
         [safeClientId, params.provider, mid]
       )) as any[];
       const row = rows?.[0];
-      if (!row?.message_id) continue;
+      if (row?.message_id) targetRows.push(row);
+    }
 
+    // Fallback seguro quando a Meta envia `mid` em formato de webhook (`aWdf...`) diferente do `message_id` retornado no POST (`bmV3X...`)
+    if (targetRows.length === 0 && receipt.contactExternalId) {
+      const cutoff = new Date((receipt.watermark ?? receipt.receivedAt).getTime() + 10_000);
+      const [convRows] = (await pool.execute(
+        `SELECT c.conversation_id
+         FROM megadesk_domain_conversations c
+         INNER JOIN megadesk_conversation_contacts ct
+           ON ct.contact_id = c.contact_id AND ct.client_id = c.client_id
+         WHERE c.client_id = ? AND c.provider = ? AND ct.external_identity = ?
+         ORDER BY c.updated_at DESC
+         LIMIT 1`,
+        [safeClientId, params.provider, receipt.contactExternalId]
+      )) as any[];
+      const conversationId = convRows?.[0]?.conversation_id;
+      if (conversationId) {
+        const [candidates] = (await pool.execute(
+          `SELECT message_id, conversation_id, external_message_id
+           FROM megadesk_domain_conversations_messages
+           WHERE client_id = ? AND provider = ? AND conversation_id = ?
+             AND direction = 'outbound'
+             AND status IN ('pending', 'sent')
+             AND timestamp <= ?
+           ORDER BY timestamp DESC
+           LIMIT 20`,
+          [safeClientId, params.provider, conversationId, cutoff]
+        )) as any[];
+        targetRows = Array.isArray(candidates) ? candidates : [];
+      }
+    }
+
+    for (const row of targetRows) {
       const [res] = (await pool.execute(
         `UPDATE megadesk_domain_conversations_messages
          SET status = 'delivered', updated_at = NOW()
@@ -1384,7 +1449,7 @@ export async function applyInboundChannelDeliveryReceipts(
           clientId: safeClientId,
           conversationId: row.conversation_id,
           messageId: row.message_id,
-          externalMessageId: row.external_message_id ?? mid,
+          externalMessageId: row.external_message_id ?? receipt.mids[0] ?? null,
           status: "delivered",
           receivedAt: receipt.receivedAt.toISOString(),
         };
@@ -1498,7 +1563,7 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
       }
 
       console.info(
-        `[ChannelWebhook] POST processado: provider=${provider} clientId=${clientId} received=${extracted.length} persisted=${persisted} duplicates=${duplicates} deliveryReceipts=${deliveryReceiptsApplied} readReceipts=${readReceiptsApplied}`
+        `[ChannelWebhook] POST processado: provider=${provider} clientId=${clientId} received=${extracted.length} persisted=${persisted} duplicates=${duplicates} deliveryEvents=${deliveryReceipts.length} deliveryReceipts=${deliveryReceiptsApplied} readEvents=${readReceipts.length} readReceipts=${readReceiptsApplied}`
       );
 
       return res.status(200).json({

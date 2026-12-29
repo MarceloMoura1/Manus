@@ -1149,5 +1149,85 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
     });
     expect(queries.some((q) => /\bwa_/i.test(q))).toBe(false);
   });
+
+  it("faz fallback seguro por contato (IGSID) quando o mid do webhook Meta (aWdf...) difere do message_id salvo no POST (bmV3X...)", async () => {
+    const readPayload = {
+      object: "instagram",
+      entry: [
+        {
+          id: "17841424014547710",
+          messaging: [
+            {
+              sender: { id: "2952891881746493" },
+              recipient: { id: "17841424014547710" },
+              timestamp: 1798548000000,
+              read: { mid: "aWdfZAG1faXRlbToxOklHTWVzc2FnZAUlEO_webhook_format" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const receipts = extractInboundChannelReadReceipts("instagram", readPayload);
+    expect(receipts).toHaveLength(1);
+
+    const emitted: Array<{ clientId: string; event: string; payload: any }> = [];
+    const fakePool = {
+      async execute(sql: string, params?: any[]) {
+        // Busca exata por external_message_id não bate porque o banco guarda `bmV3X...`
+        if (sql.includes("external_message_id = ?")) {
+          return [[], []];
+        }
+        // Fallback resolve a conversa pelo IGSID do contato dentro do mesmo client_id
+        if (sql.includes("ct.external_identity = ?")) {
+          if (params?.[0] === "tenant-jc" && params?.[2] === "2952891881746493") {
+            return [[{ conversation_id: "conv-ig-fallback-1" }], []];
+          }
+          return [[], []];
+        }
+        if (sql.includes("AND timestamp <= ?")) {
+          return [
+            [
+              {
+                message_id: "msg-out-fallback-1",
+                conversation_id: "conv-ig-fallback-1",
+                external_message_id: "bmV3X2lnX2RtX2l0ZAW06MTpJR01lc3NhZA",
+              },
+            ],
+            [],
+          ];
+        }
+        if (sql.startsWith("UPDATE megadesk_domain_conversations_messages")) {
+          return [{ affectedRows: 1 }, []];
+        }
+        return [[], []];
+      },
+    };
+
+    const res = await applyInboundChannelReadReceipts(
+      {
+        clientId: "tenant-jc",
+        provider: "instagram",
+        receipts,
+        emitEvent: async (clientId, event, payload) => {
+          emitted.push({ clientId, event, payload });
+        },
+      },
+      fakePool as any
+    );
+
+    expect(res).toEqual({ updatedMessages: 1 });
+    expect(emitted[0]).toMatchObject({
+      clientId: "tenant-jc",
+      event: "conversation:receipt",
+      payload: {
+        clientId: "tenant-jc",
+        conversationId: "conv-ig-fallback-1",
+        messageId: "msg-out-fallback-1",
+        externalMessageId: "bmV3X2lnX2RtX2l0ZAW06MTpJR01lc3NhZA",
+        status: "read",
+      },
+    });
+  });
 });
 
