@@ -1,10 +1,12 @@
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  applyInboundChannelReadReceipts,
   authenticateChannelWebhookRequest,
   backfillInstagramProfilesForTenant,
   ensureTenantMessagingChannelScaffolds,
   extractInboundChannelMessages,
+  extractInboundChannelReadReceipts,
   fetchInstagramSenderProfile,
   formatInstagramSenderDisplay,
   ingestInboundChannelMessage,
@@ -992,6 +994,88 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
       ],
     });
     expect(echoChanges).toHaveLength(0);
+  });
+
+  it("processa eventos reais de visualização (messaging_seen / read) no Instagram e emite conversation:receipt isolado por client_id", async () => {
+    const seenPayload = {
+      object: "instagram",
+      entry: [
+        {
+          id: "17841424014547710",
+          messaging: [
+            {
+              sender: { id: "2952891881746493" },
+              recipient: { id: "17841424014547710" },
+              timestamp: 1735400500000,
+              read: { mid: "mid.ig.out.100" },
+            },
+          ],
+        },
+      ],
+    };
+
+    const receipts = extractInboundChannelReadReceipts("instagram", seenPayload);
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({
+      provider: "instagram",
+      senderId: "2952891881746493",
+      mid: "mid.ig.out.100",
+    });
+
+    const emitted: Array<{ clientId: string; event: string; payload: any }> = [];
+    const queries: string[] = [];
+    const fakePool = {
+      async execute(sql: string, params?: any[]) {
+        queries.push(sql);
+        if (sql.includes("external_message_id = ?")) {
+          if (params?.[0] === "tenant-jc" && params?.[2] === "mid.ig.out.100") {
+            return [
+              [{ message_id: "msg-out-1", conversation_id: "conv-ig-1", timestamp: new Date("2026-12-29T04:00:00Z") }],
+              [],
+            ];
+          }
+          return [[], []];
+        }
+        if (sql.includes("AND timestamp <= ?")) {
+          return [
+            [{ message_id: "msg-out-1", conversation_id: "conv-ig-1", external_message_id: "mid.ig.out.100" }],
+            [],
+          ];
+        }
+        if (sql.startsWith("UPDATE megadesk_domain_conversations_messages")) {
+          return [{ affectedRows: 1 }, []];
+        }
+        return [[], []];
+      },
+    };
+
+    const res = await applyInboundChannelReadReceipts(
+      {
+        clientId: "tenant-jc",
+        provider: "instagram",
+        receipts,
+        emitEvent: async (clientId, event, payload) => {
+          emitted.push({ clientId, event, payload });
+        },
+      },
+      fakePool as any
+    );
+
+    expect(res).toEqual({ updatedMessages: 1 });
+    expect(emitted).toHaveLength(2);
+    expect(emitted[0]).toMatchObject({
+      clientId: "tenant-jc",
+      event: "conversation:receipt",
+      payload: {
+        clientId: "tenant-jc",
+        conversationId: "conv-ig-1",
+        messageId: "msg-out-1",
+        externalMessageId: "mid.ig.out.100",
+        status: "read",
+      },
+    });
+    expect(emitted[1].event).toBe("message:status_updated");
+    expect(queries.some((q) => /\bwa_/i.test(q))).toBe(false);
   });
 });
 

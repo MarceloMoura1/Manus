@@ -298,3 +298,94 @@ export async function normalizeOutboundAudio(
     if (cleanupError) throw cleanupError;
   }
 }
+
+const INSTAGRAM_NATIVE_AUDIO_MIME_TYPES = new Set([
+  "audio/mp4",
+  "audio/m4a",
+  "audio/x-m4a",
+  "audio/aac",
+  "audio/wav",
+  "audio/x-wav",
+]);
+
+/**
+ * Converte áudios incompatíveis com a Instagram Messaging API (ex.: audio/ogg, audio/webm, audio/mpeg)
+ * para M4A/AAC (`audio/mp4`) usando o FFmpeg isolado em diretório temporário, mantendo passthrough
+ * instantâneo para formatos já aceitos nativamente pela Meta (m4a, aac, wav, mp4).
+ */
+export async function normalizeInstagramOutboundAudio(
+  input: { bytes: Buffer; mimeType: string; fileName?: string },
+  dependencies: {
+    execute?: AudioNormalizerExecFile;
+    ffmpegPath?: string;
+    temporaryParent?: string;
+    timeoutMs?: number;
+    createId?: () => string;
+    removeWorkspace?: (workspace: string) => Promise<void>;
+  } = {},
+): Promise<{ bytes: Buffer; mimeType: string; fileName: string; transcoded: boolean }> {
+  const mimeType = normalizedMimeType(input.mimeType);
+  if (INSTAGRAM_NATIVE_AUDIO_MIME_TYPES.has(mimeType)) {
+    const ext = mimeType.includes("wav") ? "wav" : mimeType.includes("aac") ? "aac" : "m4a";
+    const safeMime = mimeType === "audio/m4a" || mimeType === "audio/x-m4a"
+      ? "audio/mp4"
+      : mimeType === "audio/x-wav"
+        ? "audio/wav"
+        : mimeType;
+    const baseName = (input.fileName || `audio.${ext}`).replace(/\.[^.]+$/, "");
+    return {
+      bytes: input.bytes,
+      mimeType: safeMime,
+      fileName: `${baseName}.${ext}`,
+      transcoded: false,
+    };
+  }
+
+  const execute: AudioNormalizerExecFile =
+    dependencies.execute ?? (execFile as unknown as AudioNormalizerExecFile);
+  const ffmpegPath = dependencies.ffmpegPath ?? OUTBOUND_AUDIO_FFMPEG_EXECUTABLE;
+  const timeoutMs = dependencies.timeoutMs ?? OUTBOUND_AUDIO_FFMPEG_TIMEOUT_MS;
+  const createId = dependencies.createId ?? randomUUID;
+  const removeWorkspace =
+    dependencies.removeWorkspace ?? (dir => rm(dir, { recursive: true, force: true }));
+  const temporaryParent = path.resolve(dependencies.temporaryParent ?? os.tmpdir());
+
+  const workspace = await mkdtemp(path.join(temporaryParent, "megadesk-ig-audio-"));
+  await chmod(workspace, 0o700);
+  try {
+    const inputPath = path.join(workspace, `${createId()}.${inputExtension(mimeType)}`);
+    const outputPath = path.join(workspace, `${createId()}.m4a`);
+    await writePrivateFile(inputPath, input.bytes);
+    await executeFfmpeg({
+      executable: ffmpegPath,
+      args: [
+        "-hide_banner",
+        "-nostdin",
+        "-y",
+        "-i", inputPath,
+        "-map", "0:a:0",
+        "-vn",
+        "-c:a", "aac",
+        "-b:a", "96k",
+        "-movflags", "+faststart",
+        "-f", "mp4",
+        outputPath,
+      ],
+      timeoutMs,
+      execute,
+    });
+    const converted = await readFile(outputPath);
+    if (!converted.length) {
+      throw new OutboundAudioNormalizationError("output_invalid");
+    }
+    const baseName = (input.fileName || "audio").replace(/\.[^.]+$/, "");
+    return {
+      bytes: converted,
+      mimeType: "audio/mp4",
+      fileName: `${baseName}.m4a`,
+      transcoded: true,
+    };
+  } finally {
+    await removeWorkspace(workspace);
+  }
+}

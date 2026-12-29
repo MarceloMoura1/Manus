@@ -12,6 +12,7 @@ import { listWaAccounts } from "../whatsapp/repositories/whatsapp.repo";
 import { getTypebotStorageDir, detectMimeType } from "./typebot-storage-proxy";
 import { getPool } from "../../db";
 import { decryptIntegrationCredential, type QueryExecutor } from "../integrations/service";
+import { normalizeInstagramOutboundAudio } from "../../outbound-audio-normalization";
 
 export type BotDispatcherProvider = "evolution" | "meta_cloud" | "instagram";
 
@@ -156,6 +157,7 @@ export async function sendInstagramDirectMedia(
     caption?: string;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
+    normalizeAudio?: typeof normalizeInstagramOutboundAudio;
   },
   pool: QueryExecutor = getPool()
 ): Promise<{ externalMessageId?: string }> {
@@ -212,6 +214,21 @@ export async function sendInstagramDirectMedia(
     );
   }
 
+  // Validação antecipada de tamanho suportado pela Meta Instagram Messaging API
+  if (hasBytes && params.bytes) {
+    const maxBytesByKind = {
+      image: 8 * 1024 * 1024,
+      audio: 25 * 1024 * 1024,
+      video: 25 * 1024 * 1024,
+    };
+    if (params.bytes.length > maxBytesByKind[igAttachmentType]) {
+      const limitMb = Math.round(maxBytesByKind[igAttachmentType] / (1024 * 1024));
+      throw new Error(
+        `Instagram Graph API falhou ao enviar mídia: arquivo excede o limite de ${limitMb} MB suportado pelo Instagram.`
+      );
+    }
+  }
+
   const [rows] = (await pool.execute(
     `SELECT enabled, identifier, credential_encrypted, config_json
      FROM megadesk_tenant_integrations
@@ -230,8 +247,31 @@ export async function sendInstagramDirectMedia(
     throw new Error(`Falha ao decifrar token do Instagram para o tenant ${safeClientId}.`);
   }
 
+  // Converte áudios não nativos (ogg/webm/mp3) para M4A/AAC aceito pela Instagram Messaging API
+  let uploadBytes = params.bytes;
+  let uploadMime = (params.mimeType || "application/octet-stream").trim();
+  let uploadFileName = (params.fileName || `${igAttachmentType}.bin`).trim();
+  if (hasBytes && uploadBytes && igAttachmentType === "audio") {
+    const normalizer = params.normalizeAudio ?? normalizeInstagramOutboundAudio;
+    try {
+      const normalized = await normalizer({
+        bytes: uploadBytes,
+        mimeType: uploadMime,
+        fileName: uploadFileName,
+      });
+      uploadBytes = normalized.bytes;
+      uploadMime = normalized.mimeType;
+      uploadFileName = normalized.fileName;
+    } catch (audioErr: any) {
+      throw new Error(
+        `Instagram Graph API falhou ao converter áudio para M4A/AAC: ${audioErr?.message || "formato de áudio não suportado."}`
+      );
+    }
+  }
+
   const fetchImpl = params.fetchImpl ?? fetch;
-  const timeoutMs = params.timeoutMs ?? 15_000;
+  const defaultTimeoutByKind = { image: 20_000, audio: 30_000, video: 60_000 };
+  const timeoutMs = params.timeoutMs ?? defaultTimeoutByKind[igAttachmentType];
   const graphBase = accessToken.startsWith("IG")
     ? "https://graph.instagram.com/v21.0"
     : "https://graph.facebook.com/v21.0";
@@ -243,7 +283,7 @@ export async function sendInstagramDirectMedia(
   let externalMessageId: string | undefined;
   try {
     let response: Response;
-    if (hasBytes && params.bytes) {
+    if (hasBytes && uploadBytes) {
       const form = new FormData();
       form.append("recipient", JSON.stringify({ id: recipientId }));
       form.append(
@@ -255,9 +295,11 @@ export async function sendInstagramDirectMedia(
           },
         })
       );
-      const safeMime = (params.mimeType || "application/octet-stream").trim();
-      const safeName = (params.fileName || `${igAttachmentType}.bin`).trim();
-      form.append("filedata", new Blob([new Uint8Array(params.bytes)], { type: safeMime }), safeName);
+      form.append(
+        "filedata",
+        new Blob([new Uint8Array(uploadBytes)], { type: uploadMime }),
+        uploadFileName
+      );
       response = await fetchImpl(url, {
         method: "POST",
         headers: {

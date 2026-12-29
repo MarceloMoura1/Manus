@@ -311,5 +311,68 @@ describe("Instagram Bot Dispatcher (sendInstagramDirectText / sendInstagramDirec
       )
     ).rejects.toThrow(/imagem, vídeo ou áudio/i);
   });
+
+  it("normaliza áudio ogg/webm para M4A/AAC antes do upload no Instagram e valida limite de tamanho para vídeo", async () => {
+    const encrypted = encryptIntegrationCredential("EAATestAudioVideoToken");
+    const { pool } = createIntegrationMockPool({
+      "tenant-jc": {
+        enabled: 1,
+        identifier: "17841424014547710",
+        credential_encrypted: encrypted,
+      },
+    });
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ message_id: "m_ig_audio_m4a_001" }),
+    });
+    const mockNormalizeAudio = vi.fn().mockResolvedValue({
+      bytes: Buffer.from("converted-m4a-bytes"),
+      mimeType: "audio/mp4",
+      fileName: "audio-gravado.m4a",
+      transcoded: true,
+    });
+
+    const audioRes = await sendInstagramDirectMedia(
+      {
+        clientId: "tenant-jc",
+        recipientId: "2952891881746493",
+        bytes: Buffer.from("raw-webm-audio"),
+        mimeType: "audio/webm",
+        fileName: "audio-gravado.webm",
+        kind: "audio",
+        fetchImpl: mockFetch as any,
+        normalizeAudio: mockNormalizeAudio as any,
+      },
+      pool
+    );
+
+    expect(audioRes).toEqual({ externalMessageId: "m_ig_audio_m4a_001" });
+    expect(mockNormalizeAudio).toHaveBeenCalledTimes(1);
+    const [, init] = mockFetch.mock.calls[0];
+    const form = init.body as FormData;
+    const uploadedFile = form.get("filedata") as File;
+    expect(uploadedFile.name).toBe("audio-gravado.m4a");
+    expect(uploadedFile.type).toBe("audio/mp4");
+
+    // Vídeo acima de 25 MB é rejeitado imediatamente antes de chamar a Graph API
+    const oversizedVideo = Buffer.alloc(26 * 1024 * 1024);
+    await expect(
+      sendInstagramDirectMedia(
+        {
+          clientId: "tenant-jc",
+          recipientId: "2952891881746493",
+          bytes: oversizedVideo,
+          mimeType: "video/mp4",
+          fileName: "video-grande.mp4",
+          kind: "video",
+          fetchImpl: mockFetch as any,
+        },
+        pool
+      )
+    ).rejects.toThrow(/excede o limite de 25 MB/i);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
 });
 

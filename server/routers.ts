@@ -1605,8 +1605,8 @@ export const appRouter = router({
               clientId: outboundConversation.clientId,
               recipientId: recipient,
               bytes: media.bytes,
-              mimeType: mediaReference.mimeType,
-              fileName: mediaReference.fileName || undefined,
+              mimeType: media.mimeType,
+              fileName: input.fileName || mediaReference.fileName || undefined,
               kind: input.kind,
               caption: input.caption?.trim() || undefined,
             });

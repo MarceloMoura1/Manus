@@ -1064,6 +1064,222 @@ export async function ensureTenantMessagingChannelScaffolds(
   return { clientId: safeClientId, channels, inserted };
 }
 
+export interface NormalizedInboundChannelReadReceipt {
+  provider: AttendanceMessagingIntegrationId;
+  senderId: string;
+  mid: string | null;
+  watermark: Date | null;
+  receivedAt: Date;
+}
+
+/**
+ * Extrai eventos reais de visualização (`messaging_seen` / `read`) enviados pela Meta
+ * para Facebook Messenger e Instagram Direct, sem fabricar status quando ausentes.
+ */
+export function extractInboundChannelReadReceipts(
+  provider: AttendanceMessagingIntegrationId,
+  body: unknown
+): NormalizedInboundChannelReadReceipt[] {
+  if ((provider !== "instagram" && provider !== "facebook") || !body || typeof body !== "object") {
+    return [];
+  }
+  const obj = body as Record<string, unknown>;
+  if (!Array.isArray(obj.entry)) return [];
+
+  const receipts: NormalizedInboundChannelReadReceipt[] = [];
+  for (const entry of obj.entry) {
+    if (!entry || typeof entry !== "object") continue;
+    const e = entry as Record<string, unknown>;
+
+    if (Array.isArray(e.messaging)) {
+      for (const item of e.messaging) {
+        if (!item || typeof item !== "object") continue;
+        const m = item as Record<string, unknown>;
+        const readObj =
+          m.read && typeof m.read === "object" ? (m.read as Record<string, unknown>) : null;
+        if (!readObj) continue;
+
+        const senderObj =
+          m.sender && typeof m.sender === "object" ? (m.sender as Record<string, unknown>) : {};
+        const senderId = String(senderObj.id ?? "").trim();
+        const mid = typeof readObj.mid === "string" && readObj.mid.trim() ? readObj.mid.trim() : null;
+        const watermark =
+          readObj.watermark != null
+            ? parseTimestamp(readObj.watermark)
+            : m.timestamp != null
+              ? parseTimestamp(m.timestamp)
+              : null;
+
+        if (!mid && !senderId) continue;
+        receipts.push({
+          provider,
+          senderId,
+          mid,
+          watermark,
+          receivedAt: new Date(),
+        });
+      }
+    }
+
+    if (Array.isArray(e.changes)) {
+      for (const change of e.changes) {
+        if (!change || typeof change !== "object") continue;
+        const ch = change as Record<string, unknown>;
+        const field = String(ch.field ?? "").trim().toLowerCase();
+        const val =
+          ch.value && typeof ch.value === "object" ? (ch.value as Record<string, unknown>) : null;
+        if (!val) continue;
+        const readObj =
+          val.read && typeof val.read === "object"
+            ? (val.read as Record<string, unknown>)
+            : field === "messaging_seen"
+              ? val
+              : null;
+        if (!readObj) continue;
+
+        const senderObj =
+          val.sender && typeof val.sender === "object"
+            ? (val.sender as Record<string, unknown>)
+            : {};
+        const senderId = String(senderObj.id ?? val.sender_id ?? "").trim();
+        const mid =
+          typeof readObj.mid === "string" && readObj.mid.trim()
+            ? readObj.mid.trim()
+            : typeof val.mid === "string" && val.mid.trim()
+              ? val.mid.trim()
+              : null;
+        const watermark =
+          readObj.watermark != null
+            ? parseTimestamp(readObj.watermark)
+            : val.timestamp != null
+              ? parseTimestamp(val.timestamp)
+              : null;
+
+        if (!mid && !senderId) continue;
+        receipts.push({
+          provider,
+          senderId,
+          mid,
+          watermark,
+          receivedAt: new Date(),
+        });
+      }
+    }
+  }
+
+  return receipts;
+}
+
+/**
+ * Aplica recibos reais de visualização (`read`) nas mensagens outbound do tenant/canal,
+ * respeitando isolamento estrito por `client_id` e emitindo `conversation:receipt` +
+ * `message:status_updated` no Socket.IO sem tocar em `wa_*`.
+ */
+export async function applyInboundChannelReadReceipts(
+  params: {
+    clientId: string;
+    provider: AttendanceMessagingIntegrationId;
+    receipts: ReadonlyArray<NormalizedInboundChannelReadReceipt>;
+    emitEvent?: (clientId: string, event: string, payload: unknown) => Promise<unknown>;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<{ updatedMessages: number }> {
+  const safeClientId = params.clientId.trim();
+  if (!safeClientId || params.receipts.length === 0) return { updatedMessages: 0 };
+
+  const emitter = params.emitEvent ?? emitOperationalTenantEventAsync;
+  let updatedMessages = 0;
+
+  for (const receipt of params.receipts) {
+    let targetRows: Array<{
+      message_id: string;
+      conversation_id: string;
+      external_message_id: string | null;
+    }> = [];
+
+    if (receipt.mid) {
+      const [anchorRows] = (await pool.execute(
+        `SELECT message_id, conversation_id, timestamp
+         FROM megadesk_domain_conversations_messages
+         WHERE client_id = ? AND provider = ? AND direction = 'outbound' AND external_message_id = ?
+         LIMIT 1`,
+        [safeClientId, params.provider, receipt.mid]
+      )) as any[];
+      const anchor = anchorRows?.[0];
+      if (anchor?.conversation_id) {
+        const [candidates] = (await pool.execute(
+          `SELECT message_id, conversation_id, external_message_id
+           FROM megadesk_domain_conversations_messages
+           WHERE client_id = ? AND provider = ? AND conversation_id = ?
+             AND direction = 'outbound'
+             AND status IN ('pending', 'sent', 'delivered')
+             AND timestamp <= ?
+           ORDER BY timestamp DESC
+           LIMIT 50`,
+          [safeClientId, params.provider, anchor.conversation_id, anchor.timestamp]
+        )) as any[];
+        targetRows = Array.isArray(candidates) ? candidates : [];
+      }
+    } else if (receipt.senderId && receipt.watermark) {
+      const [convRows] = (await pool.execute(
+        `SELECT c.conversation_id
+         FROM megadesk_domain_conversations c
+         INNER JOIN megadesk_conversation_contacts ct
+           ON ct.contact_id = c.contact_id AND ct.client_id = c.client_id
+         WHERE c.client_id = ? AND c.provider = ? AND ct.external_identity = ?
+         ORDER BY c.updated_at DESC
+         LIMIT 1`,
+        [safeClientId, params.provider, receipt.senderId]
+      )) as any[];
+      const conversationId = convRows?.[0]?.conversation_id;
+      if (conversationId) {
+        const [candidates] = (await pool.execute(
+          `SELECT message_id, conversation_id, external_message_id
+           FROM megadesk_domain_conversations_messages
+           WHERE client_id = ? AND provider = ? AND conversation_id = ?
+             AND direction = 'outbound'
+             AND status IN ('pending', 'sent', 'delivered')
+             AND timestamp <= ?
+           ORDER BY timestamp DESC
+           LIMIT 50`,
+          [safeClientId, params.provider, conversationId, receipt.watermark]
+        )) as any[];
+        targetRows = Array.isArray(candidates) ? candidates : [];
+      }
+    }
+
+    for (const row of targetRows) {
+      const [res] = (await pool.execute(
+        `UPDATE megadesk_domain_conversations_messages
+         SET status = 'read', updated_at = NOW()
+         WHERE client_id = ? AND provider = ? AND message_id = ? AND direction = 'outbound' AND status IN ('pending', 'sent', 'delivered')`,
+        [safeClientId, params.provider, row.message_id]
+      )) as any[];
+      if (Number(res?.affectedRows ?? 0) > 0) {
+        updatedMessages += 1;
+        const payload = {
+          clientId: safeClientId,
+          conversationId: row.conversation_id,
+          messageId: row.message_id,
+          externalMessageId: row.external_message_id ?? receipt.mid ?? null,
+          status: "read",
+          receivedAt: receipt.receivedAt.toISOString(),
+        };
+        try {
+          await Promise.allSettled([
+            emitter(safeClientId, "conversation:receipt", payload),
+            emitter(safeClientId, "message:status_updated", payload),
+          ]);
+        } catch {
+          // Melhor esforço pós-persistência
+        }
+      }
+    }
+  }
+
+  return { updatedMessages };
+}
+
 /**
  * Registra as rotas HTTP de webhook multiplataforma (`facebook`, `instagram`, `olx`)
  * para sincronização de mensagens no Atendimento, isoladas por `client_id`.
@@ -1128,6 +1344,7 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
       }
 
       const extracted = extractInboundChannelMessages(provider, req.body);
+      const readReceipts = extractInboundChannelReadReceipts(provider, req.body);
       let persisted = 0;
       let duplicates = 0;
       for (const message of extracted) {
@@ -1136,8 +1353,18 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
         else duplicates += 1;
       }
 
+      let readReceiptsApplied = 0;
+      if (readReceipts.length > 0) {
+        const applied = await applyInboundChannelReadReceipts({
+          clientId,
+          provider,
+          receipts: readReceipts,
+        });
+        readReceiptsApplied = applied.updatedMessages;
+      }
+
       console.info(
-        `[ChannelWebhook] POST processado: provider=${provider} clientId=${clientId} received=${extracted.length} persisted=${persisted} duplicates=${duplicates}`
+        `[ChannelWebhook] POST processado: provider=${provider} clientId=${clientId} received=${extracted.length} persisted=${persisted} duplicates=${duplicates} readReceipts=${readReceiptsApplied}`
       );
 
       return res.status(200).json({
@@ -1147,6 +1374,7 @@ export function registerChannelMessagingWebhookRoutes(app: Express): void {
         received: extracted.length,
         persisted,
         duplicates,
+        readReceipts: readReceiptsApplied,
       });
     } catch (err: any) {
       console.error(

@@ -259,9 +259,10 @@ export class AudioRecordingController {
       };
       void this.callbacks.onSend(payload).then(
         () => { if (this.isCurrent(session)) this.cleanup(session, "idle", false); },
-        () => {
+        (err: unknown) => {
           if (!this.isCurrent(session)) return;
-          this.callbacks.onNotice("Erro ao enviar áudio.", "error");
+          const detail = err instanceof Error && err.message.trim() ? err.message.trim() : "Erro ao enviar áudio.";
+          this.callbacks.onNotice(detail, "error");
           this.cleanup(session, "error", false);
         },
       );
