@@ -4,6 +4,7 @@ import type { Pool, PoolConnection } from "mysql2/promise";
 import { getPool } from "../../db";
 import { persistCanonicalMessage } from "../../conversation-message-store";
 import { withPublicCodeRetry } from "../../conversation-public-code";
+import { isSafeContactAvatarUrl } from "../../contact-avatar";
 import { emitOperationalTenantEventAsync } from "../whatsapp/socket/whatsapp.socket";
 import {
   isAttendanceMessagingIntegrationId,
@@ -21,9 +22,138 @@ export interface NormalizedInboundChannelMessage {
   senderId: string;
   senderName: string;
   senderPhone: string;
+  senderAvatarUrl?: string | null;
   text: string;
   timestamp: Date;
   listingTitle?: string | null;
+}
+
+export interface InstagramSenderProfile {
+  name: string | null;
+  username: string | null;
+  profilePic: string | null;
+}
+
+export function formatInstagramSenderDisplay(
+  profile: InstagramSenderProfile | null | undefined,
+  senderId: string,
+  fallbackName?: string
+): { displayName: string; handleOrId: string; avatarUrl: string | null } {
+  const cleanId = senderId.trim();
+  const cleanName = typeof profile?.name === "string" ? profile.name.trim() : "";
+  const rawUsername = typeof profile?.username === "string" ? profile.username.trim().replace(/^@+/, "") : "";
+  const atUsername = rawUsername ? `@${rawUsername}` : "";
+  const avatarUrl = isSafeContactAvatarUrl(profile?.profilePic)
+    ? profile!.profilePic!.trim()
+    : null;
+
+  let displayName: string;
+  if (cleanName && atUsername) {
+    displayName =
+      cleanName.toLowerCase() === rawUsername.toLowerCase()
+        ? atUsername
+        : `${cleanName} (${atUsername})`;
+  } else if (atUsername) {
+    displayName = atUsername;
+  } else if (cleanName) {
+    displayName = cleanName;
+  } else if (fallbackName && fallbackName.trim()) {
+    displayName = fallbackName.trim();
+  } else {
+    displayName = `Instagram ${cleanId.slice(-6)}`;
+  }
+
+  return {
+    displayName: displayName.slice(0, 180),
+    handleOrId: (atUsername || cleanId).slice(0, 40),
+    avatarUrl,
+  };
+}
+
+/**
+ * Consulta resiliente da Graph API para obter `name`, `username` e `profile_pic` de um IGSID do Instagram.
+ * Detecta automaticamente tokens `IG...` (graph.instagram.com) vs `EAA...` (graph.facebook.com/v21.0)
+ * com fallback entre ambos, timeout curto e sem nunca lançar erro que interrompa a persistência da mensagem.
+ */
+export async function fetchInstagramSenderProfile(params: {
+  senderId: string;
+  accessToken: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<InstagramSenderProfile | null> {
+  const senderId = params.senderId.trim();
+  const accessToken = params.accessToken.trim();
+  if (!senderId || !accessToken || senderId === "0") return null;
+
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const timeoutMs = params.timeoutMs ?? 4_000;
+  const endpoints = accessToken.startsWith("IG")
+    ? [
+        `https://graph.instagram.com/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
+      ]
+    : [
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
+        `https://graph.instagram.com/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
+      ];
+
+  for (const url of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(url, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!response.ok) continue;
+      const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!data || typeof data !== "object") continue;
+
+      const name = typeof data.name === "string" && data.name.trim() ? data.name.trim() : null;
+      const username =
+        typeof data.username === "string" && data.username.trim()
+          ? data.username.trim().replace(/^@+/, "")
+          : null;
+      const rawPic =
+        typeof data.profile_pic === "string"
+          ? data.profile_pic.trim()
+          : typeof data.profile_picture_url === "string"
+            ? data.profile_picture_url.trim()
+            : null;
+      const profilePic = isSafeContactAvatarUrl(rawPic) ? rawPic : null;
+
+      if (name || username || profilePic) {
+        return { name, username, profilePic };
+      }
+    } catch {
+      // Silencioso e resiliente: timeout, 404 ou permissão nunca bloqueiam a mensagem
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
+async function resolveTenantInstagramAccessToken(
+  clientId: string,
+  executor: QueryExecutor
+): Promise<string | null> {
+  try {
+    const [rows] = (await executor.execute(
+      `SELECT enabled, credential_encrypted
+       FROM megadesk_tenant_integrations
+       WHERE client_id = ? AND provider = 'instagram'
+       LIMIT 1`,
+      [clientId]
+    )) as any[];
+    const row = rows?.[0];
+    if (!row || !row.credential_encrypted) return null;
+    return decryptIntegrationCredential(row.credential_encrypted);
+  } catch {
+    return null;
+  }
 }
 
 export interface ChannelMessagingAuthResult {
@@ -418,6 +548,10 @@ export async function ingestInboundChannelMessage(
     clientId: string;
     message: NormalizedInboundChannelMessage;
     emitEvent?: (clientId: string, event: string, payload: unknown) => Promise<unknown>;
+    fetchInstagramProfile?: (args: {
+      senderId: string;
+      accessToken: string;
+    }) => Promise<InstagramSenderProfile | null>;
   },
   pool: Pick<Pool, "getConnection" | "execute"> = getPool()
 ): Promise<{
@@ -433,6 +567,40 @@ export async function ingestInboundChannelMessage(
   const integrationId = `integration:${provider}:${clientId}`;
   const activeKey = `${clientId}:${provider}:${message.senderId}`;
   const emitter = params.emitEvent ?? emitOperationalTenantEventAsync;
+
+  // Enriquecimento resiliente de perfil do Instagram (@username, nome e foto) antes da transação
+  let effectiveSenderName = message.senderName;
+  let effectivePhoneOrHandle = message.senderPhone || message.senderId.slice(0, 40);
+  let effectiveAvatarUrl: string | null = isSafeContactAvatarUrl(message.senderAvatarUrl)
+    ? message.senderAvatarUrl.trim()
+    : null;
+
+  if (provider === "instagram" && message.senderId) {
+    try {
+      const accessToken = await resolveTenantInstagramAccessToken(clientId, pool);
+      if (accessToken) {
+        const lookup = params.fetchInstagramProfile ?? fetchInstagramSenderProfile;
+        const profile = await lookup({
+          senderId: message.senderId,
+          accessToken,
+        });
+        if (profile) {
+          const formatted = formatInstagramSenderDisplay(
+            profile,
+            message.senderId,
+            message.senderName
+          );
+          effectiveSenderName = formatted.displayName;
+          effectivePhoneOrHandle = formatted.handleOrId;
+          if (formatted.avatarUrl) {
+            effectiveAvatarUrl = formatted.avatarUrl;
+          }
+        }
+      }
+    } catch {
+      // Nunca interrompe a persistência da mensagem
+    }
+  }
 
   const connection: PoolConnection = await pool.getConnection();
   let transactionStarted = false;
@@ -454,24 +622,29 @@ export async function ingestInboundChannelMessage(
       contactId = String(existingContacts[0].contact_id);
       await connection.execute(
         `UPDATE megadesk_conversation_contacts
-         SET display_name = COALESCE(NULLIF(?, ''), display_name), updated_at = NOW()
+         SET display_name = COALESCE(NULLIF(?, ''), display_name),
+             avatar_url = COALESCE(?, avatar_url),
+             avatar_fetched_at = CASE WHEN ? IS NOT NULL THEN NOW() ELSE avatar_fetched_at END,
+             updated_at = NOW()
          WHERE contact_id = ? AND client_id = ?`,
-        [message.senderName, contactId, clientId]
+        [effectiveSenderName, effectiveAvatarUrl, effectiveAvatarUrl, contactId, clientId]
       );
     } else {
       contactId = `contact-${randomUUID()}`;
       await connection.execute(
         `INSERT INTO megadesk_conversation_contacts
-         (contact_id, client_id, display_name, company_text, canonical_phone, channel, provider, external_identity)
-         VALUES (?, ?, ?, '', ?, ?, ?, ?)`,
+         (contact_id, client_id, display_name, company_text, canonical_phone, channel, provider, external_identity, avatar_url, avatar_fetched_at)
+         VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?)`,
         [
           contactId,
           clientId,
-          message.senderName.slice(0, 180),
+          effectiveSenderName.slice(0, 180),
           message.senderPhone || null,
           provider,
           provider,
           message.senderId.slice(0, 180),
+          effectiveAvatarUrl,
+          effectiveAvatarUrl ? new Date() : null,
         ]
       );
     }
@@ -492,6 +665,14 @@ export async function ingestInboundChannelMessage(
     if (existingConvs?.[0]?.conversation_id) {
       conversationId = String(existingConvs[0].conversation_id);
       publicCode = existingConvs[0].public_code ? String(existingConvs[0].public_code) : null;
+      if (provider === "instagram" && effectiveSenderName !== message.senderName) {
+        await connection.execute(
+          `UPDATE megadesk_domain_conversations
+           SET customer_name = ?, phone = ?
+           WHERE conversation_id = ? AND client_id = ?`,
+          [effectiveSenderName.slice(0, 180), effectivePhoneOrHandle.slice(0, 40), conversationId, clientId]
+        );
+      }
     } else {
       conversationId = `conv-${randomUUID()}`;
       createdConversation = true;
@@ -516,8 +697,8 @@ export async function ingestInboundChannelMessage(
             provider,
             integrationId,
             activeKey,
-            message.senderName.slice(0, 180),
-            message.senderPhone || message.senderId.slice(0, 40),
+            effectiveSenderName.slice(0, 180),
+            effectivePhoneOrHandle.slice(0, 40),
             message.text.slice(0, 255),
             timeLabel,
           ]
@@ -538,12 +719,12 @@ export async function ingestInboundChannelMessage(
       direction: "inbound",
       messageType: "text",
       sender: "customer",
-      senderNameSnapshot: message.senderName,
+      senderNameSnapshot: effectiveSenderName,
       text: message.text,
       status: "received",
       timestamp: message.timestamp,
       legacyMessage: {
-        senderName: message.senderName,
+        senderName: effectiveSenderName,
         channel: provider,
         provider,
         ...(message.listingTitle ? { listingTitle: message.listingTitle } : {}),
@@ -595,8 +776,9 @@ export async function ingestInboundChannelMessage(
           clientId,
           conversation: {
             id: conversationId,
-            name: message.senderName,
-            phone: message.senderPhone || message.senderId,
+            name: effectiveSenderName,
+            phone: effectivePhoneOrHandle,
+            avatarUrl: effectiveAvatarUrl,
             company: "",
             status: "bot",
             assignedUserId: "bot_system",
@@ -625,7 +807,7 @@ export async function ingestInboundChannelMessage(
             message: message.text,
             timestamp: message.timestamp.toISOString(),
             status: "received",
-            senderName: message.senderName,
+            senderName: effectiveSenderName,
           },
         });
       }
@@ -648,6 +830,70 @@ export async function ingestInboundChannelMessage(
   } finally {
     connection.release();
   }
+}
+
+/**
+ * Executa backfill seguro de `@username`, nome e `profile_pic` para contatos/conversas Instagram
+ * já existentes de um `client_id` específico (sem afetar outros tenants nem `wa_*`).
+ */
+export async function backfillInstagramProfilesForTenant(
+  params: {
+    clientId: string;
+    fetchInstagramProfile?: (args: {
+      senderId: string;
+      accessToken: string;
+    }) => Promise<InstagramSenderProfile | null>;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<{ checked: number; updated: number }> {
+  const safeClientId = params.clientId.trim();
+  if (!safeClientId) return { checked: 0, updated: 0 };
+
+  const accessToken = await resolveTenantInstagramAccessToken(safeClientId, pool);
+  if (!accessToken) return { checked: 0, updated: 0 };
+
+  const [contacts] = (await pool.execute(
+    `SELECT contact_id, display_name, external_identity, avatar_url
+     FROM megadesk_conversation_contacts
+     WHERE client_id = ? AND channel = 'instagram' AND provider = 'instagram'
+     ORDER BY updated_at DESC
+     LIMIT 100`,
+    [safeClientId]
+  )) as any[];
+
+  const lookup = params.fetchInstagramProfile ?? fetchInstagramSenderProfile;
+  let checked = 0;
+  let updated = 0;
+
+  for (const contact of contacts || []) {
+    const senderId = String(contact?.external_identity ?? "").trim();
+    const contactId = String(contact?.contact_id ?? "").trim();
+    if (!senderId || !contactId) continue;
+    checked += 1;
+
+    const profile = await lookup({ senderId, accessToken });
+    if (!profile) continue;
+
+    const formatted = formatInstagramSenderDisplay(profile, senderId, contact.display_name);
+    await pool.execute(
+      `UPDATE megadesk_conversation_contacts
+       SET display_name = ?,
+           avatar_url = COALESCE(?, avatar_url),
+           avatar_fetched_at = CASE WHEN ? IS NOT NULL THEN NOW() ELSE avatar_fetched_at END,
+           updated_at = NOW()
+       WHERE client_id = ? AND contact_id = ?`,
+      [formatted.displayName, formatted.avatarUrl, formatted.avatarUrl, safeClientId, contactId]
+    );
+    await pool.execute(
+      `UPDATE megadesk_domain_conversations
+       SET customer_name = ?, phone = ?
+       WHERE client_id = ? AND contact_id = ? AND channel = 'instagram'`,
+      [formatted.displayName, formatted.handleOrId, safeClientId, contactId]
+    );
+    updated += 1;
+  }
+
+  return { checked, updated };
 }
 
 const CHANNEL_SCAFFOLD_STATUS_MESSAGES: Record<AttendanceMessagingIntegrationId, string> = {

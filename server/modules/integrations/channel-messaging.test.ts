@@ -2,8 +2,11 @@ import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   authenticateChannelWebhookRequest,
+  backfillInstagramProfilesForTenant,
   ensureTenantMessagingChannelScaffolds,
   extractInboundChannelMessages,
+  fetchInstagramSenderProfile,
+  formatInstagramSenderDisplay,
   ingestInboundChannelMessage,
   verifyChannelWebhookChallenge,
 } from "./channel-messaging";
@@ -50,7 +53,10 @@ function createInMemoryChannelAttendancePool() {
     }
 
     if (normalized.includes("FROM megadesk_tenant_integrations")) {
-      const [clientId, provider] = params;
+      const clientId = params[0];
+      const provider =
+        params[1] ??
+        (normalized.includes("provider = 'instagram'") ? "instagram" : undefined);
       const found = integrations.get(`${clientId}::${provider}`);
       return [found ? [{ ...found }] : [], []] as any;
     }
@@ -72,9 +78,25 @@ function createInMemoryChannelAttendancePool() {
       return [found ? [{ contact_id: found.contact_id }] : [], []] as any;
     }
 
+    if (normalized.includes("FROM megadesk_conversation_contacts") && normalized.includes("SELECT contact_id, display_name")) {
+      const [clientId] = params;
+      const list = Array.from(contacts.values())
+        .filter((c) => c.client_id === clientId && c.channel === "instagram" && c.provider === "instagram")
+        .map((c) => ({ ...c }));
+      return [list, []] as any;
+    }
+
     if (normalized.startsWith("INSERT INTO megadesk_conversation_contacts")) {
-      const [contactId, clientId, displayName, canonicalPhone, channel, provider, externalIdentity] =
-        params;
+      const [
+        contactId,
+        clientId,
+        displayName,
+        canonicalPhone,
+        channel,
+        provider,
+        externalIdentity,
+        avatarUrl,
+      ] = params;
       const key = `${clientId}::${channel}::${provider}::${externalIdentity}`;
       contacts.set(key, {
         contact_id: contactId,
@@ -84,11 +106,39 @@ function createInMemoryChannelAttendancePool() {
         channel,
         provider,
         external_identity: externalIdentity,
+        avatar_url: avatarUrl ?? null,
       });
       return [{ affectedRows: 1 }, []] as any;
     }
 
     if (normalized.startsWith("UPDATE megadesk_conversation_contacts")) {
+      const displayName = params[0];
+      const avatarUrl = params[1];
+      const contactId = params[params.length - 1];
+      const clientId = params[params.length - 2];
+      for (const c of contacts.values()) {
+        if (
+          (c.contact_id === contactId && c.client_id === clientId) ||
+          (c.contact_id === clientId && c.client_id === contactId)
+        ) {
+          if (displayName) c.display_name = displayName;
+          if (avatarUrl) c.avatar_url = avatarUrl;
+        }
+      }
+      return [{ affectedRows: 1 }, []] as any;
+    }
+
+    if (normalized.startsWith("UPDATE megadesk_domain_conversations SET customer_name = ?")) {
+      const [customerName, phone, third, fourth] = params;
+      for (const conv of conversations.values()) {
+        if (
+          (conv.conversation_id === third && conv.client_id === fourth) ||
+          (conv.client_id === third && conv.contact_id === fourth)
+        ) {
+          conv.customer_name = customerName;
+          conv.phone = phone;
+        }
+      }
       return [{ affectedRows: 1 }, []] as any;
     }
 
@@ -694,6 +744,131 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
     expect(createdConv.channel).toBe("instagram");
     expect(emitted[0].event).toBe("conversation:new");
     expect(emitted[0].payload.conversation.status).toBe("bot");
+  });
+
+  it("busca @username, nome e profile_pic na Graph API (com fallback resiliente) e enriquece contato/conversa e backfill do Instagram", async () => {
+    // 1. Formatação com nome + @username, apenas @username e fallback para ID
+    expect(
+      formatInstagramSenderDisplay(
+        {
+          name: "Marcelo Moura",
+          username: "marceelom_",
+          profilePic: "https://scontent.cdninstagram.com/pic.jpg",
+        },
+        "2952891881746493"
+      )
+    ).toEqual({
+      displayName: "Marcelo Moura (@marceelom_)",
+      handleOrId: "@marceelom_",
+      avatarUrl: "https://scontent.cdninstagram.com/pic.jpg",
+    });
+
+    expect(
+      formatInstagramSenderDisplay(
+        { name: null, username: "@marceelom_", profilePic: "javascript:alert(1)" },
+        "2952891881746493"
+      )
+    ).toEqual({
+      displayName: "@marceelom_",
+      handleOrId: "@marceelom_",
+      avatarUrl: null,
+    });
+
+    expect(formatInstagramSenderDisplay(null, "2952891881746493")).toEqual({
+      displayName: "Instagram 746493",
+      handleOrId: "2952891881746493",
+      avatarUrl: null,
+    });
+
+    // 2. fetchInstagramSenderProfile usa graph.facebook.com para token EAA... e cai graciosamente em erro/404
+    const calledUrls: string[] = [];
+    const okFetch = async (url: any) => {
+      calledUrls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          name: "Marcelo Moura",
+          username: "marceelom_",
+          profile_pic: "https://scontent.cdninstagram.com/avatar.jpg",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    const profile = await fetchInstagramSenderProfile({
+      senderId: "2952891881746493",
+      accessToken: "EAA_TOKEN_EXEMPLO",
+      fetchImpl: okFetch as any,
+    });
+    expect(calledUrls[0]).toContain("https://graph.facebook.com/v21.0/2952891881746493");
+    expect(profile).toEqual({
+      name: "Marcelo Moura",
+      username: "marceelom_",
+      profilePic: "https://scontent.cdninstagram.com/avatar.jpg",
+    });
+
+    const failingFetch = async () => new Response("not found", { status: 404 });
+    expect(
+      await fetchInstagramSenderProfile({
+        senderId: "2952891881746493",
+        accessToken: "EAA_TOKEN_EXEMPLO",
+        fetchImpl: failingFetch as any,
+      })
+    ).toBeNull();
+
+    // 3. Ingestão + backfill enriquecem contato e conversa com @username e avatarUrl sem tocar em wa_*
+    const { pool, integrations, contacts, conversations, executedSql } =
+      createInMemoryChannelAttendancePool();
+    const jcClientId = "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3";
+    integrations.set(`${jcClientId}::instagram`, {
+      client_id: jcClientId,
+      provider: "instagram",
+      enabled: 1,
+      status: "active",
+      identifier: "17841424014547710",
+      credential_encrypted: encryptIntegrationCredential("EAA_TOKEN_EXEMPLO"),
+    });
+
+    // Primeiro ingere com falha na Graph API -> mensagem persiste com fallback limpo
+    const fallbackIngest = await ingestInboundChannelMessage(
+      {
+        clientId: jcClientId,
+        message: {
+          provider: "instagram",
+          externalMessageId: "ig-msg-1",
+          senderId: "2952891881746493",
+          senderName: "Instagram 746493",
+          senderPhone: "",
+          text: "Oi, queria orçamento!",
+          timestamp: new Date("2026-12-29T00:05:00.000Z"),
+        },
+        fetchInstagramProfile: async () => null,
+        emitEvent: async () => {},
+      },
+      pool
+    );
+    expect(fallbackIngest.outcome).toBe("persisted");
+    expect(conversations.get(fallbackIngest.conversationId).customer_name).toBe("Instagram 746493");
+
+    // Backfill atualiza a conversa e contato existentes com @marceelom_ + foto
+    const backfillRes = await backfillInstagramProfilesForTenant(
+      {
+        clientId: jcClientId,
+        fetchInstagramProfile: async () => ({
+          name: "Marcelo Moura",
+          username: "marceelom_",
+          profilePic: "https://scontent.cdninstagram.com/avatar.jpg",
+        }),
+      },
+      pool
+    );
+    expect(backfillRes).toEqual({ checked: 1, updated: 1 });
+    expect(conversations.get(fallbackIngest.conversationId).customer_name).toBe(
+      "Marcelo Moura (@marceelom_)"
+    );
+    expect(conversations.get(fallbackIngest.conversationId).phone).toBe("@marceelom_");
+    const savedContact = Array.from(contacts.values())[0];
+    expect(savedContact.display_name).toBe("Marcelo Moura (@marceelom_)");
+    expect(savedContact.avatar_url).toBe("https://scontent.cdninstagram.com/avatar.jpg");
+    expect(executedSql.some((s) => /\bwa_/.test(s))).toBe(false);
   });
 });
 
