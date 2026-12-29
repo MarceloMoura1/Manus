@@ -472,7 +472,7 @@
     convs.forEach((c) => c.addEventListener("click", () => showChannel(c.dataset.ch)));
   })();
 
-  /* ---------- 12e. Filtro de Integrações & Tabs Site do Cliente ---------- */
+  /* ---------- 12e. Filtro de Integrações & Tabs Seu Site ---------- */
   (function integrationsUI() {
     const bar = $("#intFilters"), grid = $("#intGrid");
     if (bar && grid) {

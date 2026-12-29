@@ -583,7 +583,7 @@ b, strong { font-weight: 700; }
 .ch-strip > div .ic { width: 26px; height: 26px; color: var(--cyan); }
 .ch-strip b { color: #fff; }
 
-/* ============ INTEGRAÇÕES + SITE DO CLIENTE ============ */
+/* ============ INTEGRAÇÕES + SEU SITE ============ */
 .int-filters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 34px; }
 .int-filters button {
   display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 999px;
