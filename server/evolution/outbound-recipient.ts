@@ -8,12 +8,34 @@ export type OutboundConversation = {
   conversationId: string;
   clientId: string;
   integrationId: string;
+  channel?: string | null;
+  provider?: string | null;
+  contactExternalIdentity?: string | null;
   conversationPhone: string;
   conversationStatus?: string | null;
   assignedUserId?: string | null;
   crmWhatsapp: string | null;
   crmPhone: string | null;
 };
+
+export function isInstagramConversation(
+  conversation: Pick<OutboundConversation, "channel" | "provider">
+): boolean {
+  const ch = String(conversation.channel ?? "").trim().toLowerCase();
+  const prov = String(conversation.provider ?? "").trim().toLowerCase();
+  return ch === "instagram" || prov === "instagram";
+}
+
+export function resolveInstagramOutboundRecipient(
+  conversation: Pick<OutboundConversation, "contactExternalIdentity" | "conversationPhone">
+): string {
+  const candidates = [conversation.contactExternalIdentity, conversation.conversationPhone];
+  for (const candidate of candidates) {
+    const digits = String(candidate ?? "").replace(/\D/g, "").trim();
+    if (digits.length >= 5) return digits;
+  }
+  throw new Error("A conversa do Instagram não possui um destinatário (IGSID) válido.");
+}
 
 export type OutboundRecipientInput = {
   conversationPhone?: string | null;
@@ -75,12 +97,18 @@ export async function loadOutboundConversation(
     `SELECT c.conversation_id AS conversationId,
             c.client_id AS clientId,
             COALESCE(c.integration_id, CONCAT('megadesk-', c.client_id)) AS integrationId,
+            c.channel AS channel,
+            c.provider AS provider,
+            ct.external_identity AS contactExternalIdentity,
             c.phone AS conversationPhone,
             c.status AS conversationStatus,
             c.assigned_user_id AS assignedUserId,
             crm.whatsapp AS crmWhatsapp,
             crm.phone AS crmPhone
        FROM megadesk_domain_conversations c
+       LEFT JOIN megadesk_conversation_contacts ct
+         ON ct.contact_id = c.contact_id
+        AND ct.client_id = c.client_id
        LEFT JOIN megadesk_crm_clients crm
          ON crm.crm_client_id = c.crm_client_id
         AND crm.client_id = c.client_id
@@ -94,6 +122,10 @@ export async function loadOutboundConversation(
     conversationId: String(row.conversationId),
     clientId: String(row.clientId),
     integrationId: String(row.integrationId),
+    channel: typeof row.channel === "string" ? row.channel : null,
+    provider: typeof row.provider === "string" ? row.provider : null,
+    contactExternalIdentity:
+      typeof row.contactExternalIdentity === "string" ? row.contactExternalIdentity : null,
     conversationPhone: String(row.conversationPhone ?? ""),
     conversationStatus: typeof row.conversationStatus === "string" ? row.conversationStatus : null,
     assignedUserId: typeof row.assignedUserId === "string" ? row.assignedUserId : null,
@@ -116,6 +148,10 @@ export function safeOutboundProviderMessage(error: unknown): string {
     return "O envio está aguardando confirmação. Não reenvie esta mensagem; atualize a conversa para acompanhar o status.";
   }
   if (message === "A conversa não possui um destinatário de WhatsApp seguro.") return message;
+  if (message === "A conversa do Instagram não possui um destinatário (IGSID) válido.") return message;
+  if (/Integração Instagram não está ativa|Falha ao decifrar token do Instagram|Instagram Graph API falhou/i.test(message)) {
+    return message;
+  }
   if (status === 400 || status === 422) return "A Evolution rejeitou o destinatário ou o conteúdo da mensagem.";
   if (status === 401 || status === 403) return "A Evolution recusou a autenticação configurada.";
   if (status === 404) return "A instância do WhatsApp não foi encontrada na Evolution.";

@@ -4,6 +4,11 @@ import {
   sendInstagramDirectText,
 } from "./bot-dispatcher.service";
 import { encryptIntegrationCredential, type QueryExecutor } from "../integrations/service";
+import {
+  isInstagramConversation,
+  resolveInstagramOutboundRecipient,
+  safeOutboundProviderMessage,
+} from "../../evolution/outbound-recipient";
 
 function createIntegrationMockPool(
   integrationsByClient: Record<
@@ -59,7 +64,7 @@ describe("Instagram Bot Dispatcher (sendInstagramDirectText / sendInstagramDirec
     expect(res).toEqual({ externalMessageId: "m_ig_out_001" });
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, init] = mockFetch.mock.calls[0];
-    expect(url).toBe("https://graph.facebook.com/v21.0/me/messages");
+    expect(url).toBe("https://graph.facebook.com/v21.0/17841424014547710/messages");
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bearer EAATestPageAccessToken123");
     expect(JSON.parse(init.body)).toEqual({
@@ -225,6 +230,31 @@ describe("Instagram Bot Dispatcher (sendInstagramDirectText / sendInstagramDirec
       recipient: { id: "2952891881746493" },
       message: { text: "Confira nosso catálogo!" },
     });
+  });
+
+  it("identifica conversas Instagram, resolve IGSID e preserva mensagens de erro seguras sem confundir com WhatsApp", () => {
+    expect(isInstagramConversation({ channel: "instagram", provider: "instagram" })).toBe(true);
+    expect(isInstagramConversation({ channel: "whatsapp", provider: "evolution" })).toBe(false);
+
+    expect(
+      resolveInstagramOutboundRecipient({
+        contactExternalIdentity: "2952891881746493",
+        conversationPhone: "2952891881746493",
+      })
+    ).toBe("2952891881746493");
+
+    expect(() =>
+      resolveInstagramOutboundRecipient({
+        contactExternalIdentity: "",
+        conversationPhone: "",
+      })
+    ).toThrow(/IGSID/i);
+
+    expect(
+      safeOutboundProviderMessage(
+        new Error("Instagram Graph API falhou ao enviar mensagem: (#10) outside allowed window")
+      )
+    ).toContain("Instagram Graph API falhou");
   });
 });
 

@@ -41,6 +41,30 @@ export interface WhatsAppSender {
   }): Promise<{ externalMessageId?: string } | void>;
 }
 
+function resolveInstagramGraphAccountId(row: {
+  identifier?: unknown;
+  config_json?: unknown;
+}): string {
+  const direct = String(row.identifier ?? "").replace(/\D/g, "").trim();
+  if (direct) return direct;
+  let cfg: Record<string, any> = {};
+  if (typeof row.config_json === "string") {
+    try {
+      cfg = JSON.parse(row.config_json);
+    } catch {
+      cfg = {};
+    }
+  } else if (row.config_json && typeof row.config_json === "object") {
+    cfg = row.config_json as Record<string, any>;
+  }
+  const fromCfg = String(
+    cfg.accountId ?? cfg.instagramAccountId ?? cfg.pageId ?? ""
+  )
+    .replace(/\D/g, "")
+    .trim();
+  return fromCfg || "me";
+}
+
 /**
  * Envia mensagem de texto pelo Instagram Messaging API (Graph API) usando o token cifrado
  * da integração `instagram` isolada por `client_id` (sem tocar em `wa_*`).
@@ -63,7 +87,7 @@ export async function sendInstagramDirectText(
   }
 
   const [rows] = (await pool.execute(
-    `SELECT enabled, identifier, credential_encrypted
+    `SELECT enabled, identifier, credential_encrypted, config_json
      FROM megadesk_tenant_integrations
      WHERE client_id = ? AND provider = 'instagram'
      LIMIT 1`,
@@ -86,7 +110,8 @@ export async function sendInstagramDirectText(
   const graphBase = accessToken.startsWith("IG")
     ? "https://graph.instagram.com/v21.0"
     : "https://graph.facebook.com/v21.0";
-  const url = `${graphBase}/me/messages`;
+  const accountId = resolveInstagramGraphAccountId(row);
+  const url = `${graphBase}/${accountId}/messages`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -162,7 +187,7 @@ export async function sendInstagramDirectMedia(
   }
 
   const [rows] = (await pool.execute(
-    `SELECT enabled, credential_encrypted
+    `SELECT enabled, identifier, credential_encrypted, config_json
      FROM megadesk_tenant_integrations
      WHERE client_id = ? AND provider = 'instagram'
      LIMIT 1`,
@@ -184,7 +209,8 @@ export async function sendInstagramDirectMedia(
   const graphBase = accessToken.startsWith("IG")
     ? "https://graph.instagram.com/v21.0"
     : "https://graph.facebook.com/v21.0";
-  const url = `${graphBase}/me/messages`;
+  const accountId = resolveInstagramGraphAccountId(row);
+  const url = `${graphBase}/${accountId}/messages`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

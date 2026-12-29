@@ -47,7 +47,13 @@ import { provisionClientAtomically } from "./_core/client-provisioning";
 import { resolveTenantLoginCandidates } from "./_core/tenant-login";
 import { runPostCommitBestEffort } from "./_core/post-commit";
 import { normalizeEvolutionRecipient } from "./evolution/client";
-import { loadOutboundConversation, resolveOutboundRecipient, safeOutboundProviderMessage } from "./evolution/outbound-recipient";
+import {
+  isInstagramConversation,
+  loadOutboundConversation,
+  resolveInstagramOutboundRecipient,
+  resolveOutboundRecipient,
+  safeOutboundProviderMessage,
+} from "./evolution/outbound-recipient";
 import { assertOperationalCsrf, clearOperationalSessionCookie, createOperationalSession, revokeOperationalSession } from "./_core/megadesk-session";
 import { erpRouter } from "./modules/erp/router";
 import { hasHumanContactName, normalizeContactPhone } from "../shared/contact-phone";
@@ -1383,25 +1389,54 @@ export const appRouter = router({
       let persistedMessageId = messageId;
       let persistedExternalMessageId: string | null = null;
       try {
-        const { evoSendText } = evolutionClientMod;
-        const { instanceNameFor } = sessionStoreMod;
-        // Resolve local/pre-provider validation before creating a pending row.
-        // A failure here proves no provider request was attempted.
-        const recipient = resolveOutboundRecipient(outboundConversation);
-        const formattedWhatsAppMessage = formatOperatorWhatsAppMessage(operatorName, input.message);
+        const isInstagram = isInstagramConversation(outboundConversation);
+        const outboundProvider = isInstagram ? "instagram" : "evolution";
+        const recipient = isInstagram
+          ? resolveInstagramOutboundRecipient(outboundConversation)
+          : resolveOutboundRecipient(outboundConversation);
+        let sendProviderFn: () => Promise<{ key: Record<string, unknown> & { id: string }; message: Record<string, unknown> }>;
+        if (isInstagram) {
+          const { sendInstagramDirectText } = await import("./modules/bot/bot-dispatcher.service");
+          sendProviderFn = async () => {
+            const igResult = await sendInstagramDirectText({
+              clientId: outboundConversation.clientId,
+              recipientId: recipient,
+              text: input.message,
+            });
+            return {
+              key: {
+                id: igResult.externalMessageId || messageId,
+                provider: "instagram",
+                recipientId: recipient,
+              },
+              message: { text: input.message },
+            };
+          };
+        } else {
+          const { evoSendText } = evolutionClientMod;
+          const { instanceNameFor } = sessionStoreMod;
+          const formattedWhatsAppMessage = formatOperatorWhatsAppMessage(operatorName, input.message);
+          sendProviderFn = () =>
+            evoSendText(
+              instanceNameFor(outboundConversation.clientId),
+              recipient,
+              formattedWhatsAppMessage,
+              replyReference
+            );
+        }
         const sent = await executeOutboundAttempt(getPool(), { messageId, clientAttemptId: input.clientAttemptId, conversationId: input.conversationId,
-          clientId: ctx.tenantId, provider: "evolution", integrationId: outboundConversation.integrationId,
+          clientId: ctx.tenantId, provider: outboundProvider, integrationId: outboundConversation.integrationId,
           recipient,
           messageType: "text",
           sender: "agent", senderUserId: ctx.operationalUserId, senderNameSnapshot: operatorName,
           text: input.message, timestamp: sentAt, legacyMessage: outgoingMessage, replyToMessageId: input.replyToMessageId ?? null },
-          () => evoSendText(instanceNameFor(outboundConversation.clientId), recipient, formattedWhatsAppMessage, replyReference));
+          sendProviderFn);
         persistedMessageId = sent.messageId;
         persistedExternalMessageId = sent.externalMessageId ?? null;
         if (conversation) {
           conversation.messages.push(canonicalMessageMirror({ messageId: sent.messageId, externalMessageId: sent.externalMessageId,
             clientAttemptId: input.clientAttemptId, conversationId: input.conversationId, clientId: ctx.tenantId,
-            provider: "evolution", integrationId: outboundConversation.integrationId, direction: "outbound", messageType: "text",
+            provider: outboundProvider, integrationId: outboundConversation.integrationId, direction: "outbound", messageType: "text",
             sender: "agent", senderUserId: ctx.operationalUserId, senderNameSnapshot: operatorName, text: input.message,
             status: sent.status, timestamp: sentAt, legacyMessage: outgoingMessage, replyToMessageId: input.replyToMessageId ?? null }) as Conversation["messages"][number]);
           conversation.lastMessage = input.message;
@@ -1498,6 +1533,12 @@ export const appRouter = router({
       const outboundConversation = await loadOutboundConversation(getPool(), ctx.tenantId, input.conversationId);
       if (!outboundConversation) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Conversa não encontrada." });
+      }
+      if (isInstagramConversation(outboundConversation)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Envio manual de anexos pelo Instagram ainda não está disponível; envie uma mensagem de texto.",
+        });
       }
       const conversation = conversations.find((item) => item.id === input.conversationId && item.clientId === ctx.tenantId);
       const client = getReleasedClientOrThrow(ctx.tenantId);
