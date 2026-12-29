@@ -68,7 +68,9 @@
           "@id": "https://megadesk.online/#organization"
         },
         "featureList": [
-          "Atendimento empresarial multi-atendente com WhatsApp integrado e IA",
+          "Atendimento empresarial multiplataforma com WhatsApp, Instagram Direct, Facebook Messenger e OLX integrados com IA",
+          "Campanhas segmentadas para captar leads frios e reativar clientes com mídia e cadência segura",
+          "Integrações via API com Mercado Livre, Amazon, Shopee, iFood, 99Food, Bling, Mercado Pago, Google Sheets, Gmail/Webhooks e sincronização com o site do cliente",
           "Gestão de tickets de suporte, ordens de serviço e fluxo restaurante",
           "CRM comercial com funil Kanban, propostas em PDF e Prospecção B2B",
           "ERP operacional com catálogo de produtos e serviços, estoque, vendas, compras, fornecedores, financeiro e fiscal",
@@ -83,7 +85,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
   <script>document.documentElement.classList.add("js");</script>
-  <link rel="stylesheet" href="css/styles.css?v=2" />
+  <link rel="stylesheet" href="css/styles.css?v=3" />
 </head>
 <body>
 
@@ -135,6 +137,9 @@
     <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M3 11v2a1 1 0 0 0 1 1h2l4.5 5H12v-5.5L19.5 17V5L12 8.5H4a1 1 0 0 0-1 1z"/><path d="M19.5 9a3 3 0 0 1 0 4"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/></symbol>
   </defs>
 </svg>
 
@@ -158,7 +163,8 @@
         <a href="#proposta" data-sec="proposta">Proposta</a>
         <a href="#plataforma" data-sec="plataforma">Plataforma</a>
         <a href="#modulos" data-sec="modulos">Por dentro</a>
-        <a href="#ia" data-sec="ia">Inteligência</a>
+        <a href="#integracoes" data-sec="integracoes">Integrações</a>
+        <a href="campanhas/" data-sec="campanhas">Campanhas</a>
         <a href="#nichos" data-sec="nichos">Nichos</a>
         <a href="#planos" data-sec="planos">Planos</a>
         <a href="#contato" data-sec="contato">Contato</a>
@@ -180,6 +186,8 @@
     <a href="#proposta">Proposta</a>
     <a href="#plataforma">Plataforma</a>
     <a href="#modulos">Por dentro</a>
+    <a href="#integracoes">Integrações</a>
+    <a href="campanhas/">Campanhas</a>
     <a href="#ia">Inteligência</a>
     <a href="#nichos">Nichos</a>
     <a href="#planos">Planos</a>
@@ -434,9 +442,9 @@
       <article class="b-card spot" data-reveal="up" style="--d:.07s" data-tilt>
         <span class="card-num">02</span>
         <span class="b-ico"><svg class="ic"><use href="#i-message"/></svg></span>
-        <h3>Atendimento</h3>
-        <p>Inbox omnichannel do WhatsApp em tempo real para toda a equipe usar o mesmo número com filas, áudios, anexos e notas internas.</p>
-        <ul class="tags"><li>Multi-atendente</li><li>Notas @menções</li></ul>
+        <h3>Atendimento Multiplataforma</h3>
+        <p>Caixa unificada em tempo real para <b>WhatsApp, Instagram Direct, Facebook Messenger e OLX</b>, com filas, áudios, anexos e notas internas.</p>
+        <ul class="tags"><li>WhatsApp + IG + FB + OLX</li><li>Notas @menções</li></ul>
       </article>
       <article class="b-card spot" data-reveal="up" style="--d:.14s" data-tilt>
         <span class="card-num">03</span>
@@ -511,31 +519,41 @@
         <!-- Atendimento -->
         <div class="tabpanel active" role="tabpanel" id="p-atend" aria-labelledby="t-atend">
           <div class="tp-copy">
-            <h3>Inbox omnichannel do WhatsApp</h3>
-            <p>A espinha dorsal da operação: todas as conversas da empresa, em tempo real, para vários atendentes usarem o mesmo número ao mesmo tempo.</p>
+            <h3>Inbox omnichannel: WhatsApp, Instagram, Facebook e OLX</h3>
+            <p>A espinha dorsal da operação: centralize conversas de múltiplos canais em tempo real para toda a equipe atender em uma única fila, sem dividir celulares nem trocar de aplicativo.</p>
             <ul class="ticks">
-              <li>Filas e filtros: <b>Todos</b>, <b>Meus</b> e <b>BOT</b></li>
-              <li>Texto, áudio, imagens e PDFs, com citação de mensagens</li>
-              <li>Rascunhos individuais por conversa</li>
-              <li>Notas internas invisíveis ao cliente, com <b>@menções</b></li>
-              <li>Respostas rápidas por atalho (<code>/</code>), etiquetas e encerramento</li>
-              <li>Painel de detalhes: contato, vínculo com cliente/lead, histórico e chamados</li>
+              <li>Canais integrados no mesmo chat: <b>WhatsApp</b>, <b>Instagram Direct</b>, <b>Facebook Messenger</b> e <b>OLX</b></li>
+              <li>Filas e filtros por status (<b>Todos</b>, <b>Meus</b> e <b>BOT</b>) com badge visual do canal de origem</li>
+              <li>Texto, áudio, imagens e PDFs, citação de mensagens e rascunhos isolados por conversa</li>
+              <li>Notas internas invisíveis ao cliente com <b>@menções</b> e respostas rápidas por atalho (<code>/</code>)</li>
+              <li>Bot visual e IA atuando na triagem com transferência fluida para atendimento humano</li>
+              <li>Painel lateral com detalhes do contato, vínculo com cliente/lead, histórico e tickets</li>
             </ul>
           </div>
           <div class="tp-visual">
-            <div class="mock mock-inbox">
-              <div class="mock-bar"><i></i><i></i><i></i><span>MegaDesk · Atendimento</span></div>
+            <div class="mock mock-inbox" id="inboxMock">
+              <div class="mock-bar">
+                <i></i><i></i><i></i><span>MegaDesk · Atendimento</span>
+                <div class="ch-filter" role="tablist" aria-label="Filtrar canal do atendimento">
+                  <button type="button" class="on" data-ch-filter="all">Todos</button>
+                  <button type="button" data-ch-filter="whatsapp">WhatsApp</button>
+                  <button type="button" data-ch-filter="instagram">Instagram</button>
+                  <button type="button" data-ch-filter="facebook">Facebook</button>
+                  <button type="button" data-ch-filter="olx">OLX</button>
+                </div>
+              </div>
               <div class="inbox">
                 <aside class="inbox-list">
                   <div class="pills"><b class="on">Todos</b><b>Meus</b><b>BOT</b></div>
-                  <div class="conv on"><span class="av a1">MC</span><div><strong>Mariana Costa</strong><small>Queria um orçamento…</small></div><em>2</em></div>
-                  <div class="conv"><span class="av a2">RS</span><div><strong>Rafael Souza</strong><small>🎤 Áudio · 0:14</small></div></div>
-                  <div class="conv"><span class="av a3">LP</span><div><strong>Loja Primavera</strong><small>Pode me enviar o PDF?</small></div><em>1</em></div>
-                  <div class="conv"><span class="av a4">TG</span><div><strong>Tiago Gomes</strong><small><span class="bot-tag">BOT</span> Triagem em andamento</small></div></div>
+                  <div class="conv on" data-ch="whatsapp"><span class="av a1">MC</span><div><strong>Mariana Costa</strong><small><span class="ch-pill wa">WA</span> Queria um orçamento…</small></div><em>2</em></div>
+                  <div class="conv" data-ch="instagram"><span class="av a2">CL</span><div><strong>@camila.lopes</strong><small><span class="ch-pill ig">IG</span> Qual o valor desse kit?</small></div><em>1</em></div>
+                  <div class="conv" data-ch="facebook"><span class="av a3">LP</span><div><strong>Loja Primavera</strong><small><span class="ch-pill fb">FB</span> Enviam para Curitiba?</small></div></div>
+                  <div class="conv" data-ch="olx"><span class="av a4">TG</span><div><strong>Tiago Gomes</strong><small><span class="ch-pill olx">OLX</span> Ainda disponível?</small></div></div>
                 </aside>
                 <section class="inbox-chat">
-                  <div class="msg in">Oi! Queria um orçamento para amanhã 👋</div>
-                  <div class="msg out">Claro, Mariana! Já preparo sua proposta.</div>
+                  <div class="chat-ch-bar" id="chatChBar"><span class="ch-pill wa">WhatsApp</span><b>Mariana Costa</b><small>Atendimento humano · em tempo real</small></div>
+                  <div class="msg in" id="chatMsgIn">Oi! Queria um orçamento para amanhã 👋</div>
+                  <div class="msg out" id="chatMsgOut">Claro, Mariana! Já preparo sua proposta.</div>
                   <div class="msg note"><svg class="ic"><use href="#i-lock"/></svg> Nota interna · <b>@Rafael</b> confirma o prazo?</div>
                   <div class="msg in audio"><span class="play"></span><span class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><small>0:14</small></div>
                   <div class="msg out typing"><i></i><i></i><i></i></div>
@@ -543,9 +561,9 @@
                 </section>
                 <aside class="inbox-side">
                   <h5>Detalhes da conversa</h5>
-                  <div class="kv"><small>Contato</small><b>Mariana Costa</b></div>
+                  <div class="kv"><small>Canal</small><b id="chatSideCh">WhatsApp</b></div>
+                  <div class="kv"><small>Contato</small><b id="chatSideName">Mariana Costa</b></div>
                   <div class="kv"><small>Vínculo</small><b class="ok">Lead · Qualificação</b></div>
-                  <div class="kv"><small>Chamados</small><b>0 abertos</b></div>
                   <button class="mini-btn">Cadastrar cliente</button>
                   <button class="mini-btn ghost">Classificar lead</button>
                 </aside>
@@ -724,6 +742,219 @@
   </div>
 </section>
 
+<!-- ============ CANAIS DE CHAT DENTRO DO ATENDIMENTO ============ -->
+<section class="section channels-sec" id="canais">
+  <div class="sec-ambient amb-plat" aria-hidden="true"></div>
+  <div class="container">
+    <div class="sec-head center" data-reveal="up">
+      <span class="eyebrow"><i class="pulse-dot"></i>Atendimento multiplataforma</span>
+      <h2>Todos os canais de chat <span class="grad">na mesma tela de Atendimento</span></h2>
+      <p>Pare de alternar entre aplicativos, abas e celulares. Conversas vindas do <b>WhatsApp</b>, <b>Instagram Direct</b>, <b>Facebook Messenger</b> e <b>OLX</b> entram no mesmo fluxo de Atendimento com identificação visual do canal, histórico unificado e resposta em tempo real.</p>
+    </div>
+
+    <div class="ch-grid">
+      <article class="ch-card spot" style="--accent:#19d38a" data-reveal="up" data-tilt>
+        <div class="ch-top">
+          <span class="ch-badge wa">WhatsApp</span>
+          <span class="ch-live"><i></i>Tempo real</span>
+        </div>
+        <h3>WhatsApp Multi-atendente</h3>
+        <p>Toda a equipe atendendo pelo mesmo número oficial com filas, áudios, anexos, PDFs, bot visual e IA comercial operando 24/7.</p>
+        <ul class="tags"><li>Múltiplos atendentes</li><li>Bot &amp; IA</li><li>Envio de propostas</li></ul>
+      </article>
+
+      <article class="ch-card spot" style="--accent:#ec4899;--d:.07s" data-reveal="up" data-tilt>
+        <div class="ch-top">
+          <span class="ch-badge ig">Instagram Direct</span>
+          <span class="ch-live"><i></i>Graph API</span>
+        </div>
+        <h3>Direct integrado ao fluxo</h3>
+        <p>Receba mensagens do Instagram com nome, <b>@usuário</b> e foto de perfil, faça triagem automática no BOT e responda direto da caixa de Atendimento.</p>
+        <ul class="tags"><li>Perfil &amp; @usuário</li><li>Bot + Humano</li><li>Badge do canal</li></ul>
+      </article>
+
+      <article class="ch-card spot" style="--accent:#2468ff;--d:.14s" data-reveal="up" data-tilt>
+        <div class="ch-top">
+          <span class="ch-badge fb">Facebook</span>
+          <span class="ch-live"><i></i>Messenger</span>
+        </div>
+        <h3>Página do Facebook unificada</h3>
+        <p>Centralize dúvidas e mensagens da sua Página do Facebook junto ao atendimento diário, preservando o histórico e vinculando ao CRM.</p>
+        <ul class="tags"><li>Caixa unificada</li><li>Vínculo ao CRM</li><li>Histórico completo</li></ul>
+      </article>
+
+      <article class="ch-card spot" style="--accent:#9333ea;--d:.21s" data-reveal="up" data-tilt>
+        <div class="ch-top">
+          <span class="ch-badge olx">OLX</span>
+          <span class="ch-live"><i></i>Anúncios</span>
+        </div>
+        <h3>Chats de anúncios da OLX</h3>
+        <p>Traga perguntas de interessados nos seus anúncios OLX direto para o Atendimento, qualifique leads rapidamente e transforme em venda no funil.</p>
+        <ul class="tags"><li>Perguntas de anúncios</li><li>Qualificação rápida</li><li>Sem perder lead</li></ul>
+      </article>
+    </div>
+
+    <div class="ch-strip" data-reveal="up">
+      <div>
+        <svg class="ic"><use href="#i-layers"/></svg>
+        <span><b>Um único fluxo operacional:</b> qualquer conversa de qualquer canal pode virar lead, oportunidade no funil, proposta em PDF ou ticket mantendo o histórico isolado por empresa.</span>
+      </div>
+      <a class="btn btn-primary btn-sm" href="#contato"><span>Conectar meus canais</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ INTEGRAÇÕES + SITE DO CLIENTE ============ -->
+<section class="section int-sec" id="integracoes">
+  <div class="sec-ambient amb-suite" aria-hidden="true"></div>
+  <div class="container">
+    <div class="sec-head center" data-reveal="up">
+      <span class="eyebrow"><i class="pulse-dot"></i>Integrações &amp; APIs</span>
+      <h2>Conecte marketplaces, apps, APIs <span class="grad">e o site da sua empresa</span></h2>
+      <p>Centralize vendas, estoque, pedidos de delivery, canais de chat e automações via API em um único painel — ativando somente as integrações que fazem sentido para sua operação.</p>
+    </div>
+
+    <div class="int-filters" id="intFilters" role="tablist" aria-label="Filtrar integrações por categoria" data-reveal="up">
+      <button type="button" role="tab" aria-selected="true" class="on" data-int-cat="all">Todas <em>16</em></button>
+      <button type="button" role="tab" aria-selected="false" data-int-cat="site">Site &amp; APIs <em>4</em></button>
+      <button type="button" role="tab" aria-selected="false" data-int-cat="marketplaces">Marketplaces <em>3</em></button>
+      <button type="button" role="tab" aria-selected="false" data-int-cat="delivery">Delivery <em>2</em></button>
+      <button type="button" role="tab" aria-selected="false" data-int-cat="chat">Canais de Chat <em>4</em></button>
+      <button type="button" role="tab" aria-selected="false" data-int-cat="erp">ERP &amp; Fiscal <em>3</em></button>
+    </div>
+
+    <div class="int-grid" id="intGrid" data-reveal="up">
+      <article class="int-card spot featured" data-cat="site" style="--accent:#27e3ff">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-globe"/></svg></span><span class="int-cat">Site próprio</span></div>
+        <h4>Site do Cliente</h4>
+        <p>Sincronize um ou mais sites via HTTP/JSON: publique produtos do ERP, fotos, descrições, preços, vendas e estoque em um só lugar.</p>
+      </article>
+      <article class="int-card spot" data-cat="marketplaces" style="--accent:#facc15">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-bag"/></svg></span><span class="int-cat">Marketplace</span></div>
+        <h4>Mercado Livre</h4>
+        <p>Conecte sua conta para selecionar canais de produto no ERP e sincronizar catálogo, vendas e estoque do Mercado Livre.</p>
+      </article>
+      <article class="int-card spot" data-cat="marketplaces" style="--accent:#f59e0b">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-package"/></svg></span><span class="int-cat">Marketplace</span></div>
+        <h4>Amazon</h4>
+        <p>Unifique catálogo, pedidos e inventário da sua operação Amazon Seller diretamente ao ERP do MegaDesk.</p>
+      </article>
+      <article class="int-card spot" data-cat="marketplaces" style="--accent:#ff5733">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-cart"/></svg></span><span class="int-cat">Marketplace</span></div>
+        <h4>Shopee</h4>
+        <p>Integre sua loja Shopee para consolidar produtos publicados, pedidos e saldos de estoque sem retrabalho.</p>
+      </article>
+      <article class="int-card spot" data-cat="delivery" style="--accent:#ef4444">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-utensils"/></svg></span><span class="int-cat">Delivery</span></div>
+        <h4>iFood</h4>
+        <p>Receba pedidos de delivery e sincronize o cardápio com a operação de cozinha e despacho.</p>
+      </article>
+      <article class="int-card spot" data-cat="delivery" style="--accent:#fbbf24">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-truck"/></svg></span><span class="int-cat">Delivery</span></div>
+        <h4>99Food</h4>
+        <p>Centralize os pedidos recebidos pelo 99Food na sua operação de preparo, tickets e entregas.</p>
+      </article>
+      <article class="int-card spot" data-cat="chat" style="--accent:#19d38a">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-message"/></svg></span><span class="int-cat">Chat</span></div>
+        <h4>WhatsApp</h4>
+        <p>Atendimento multi-atendente, Bot visual, IA comercial, propostas em PDF e campanhas operando pelo seu WhatsApp.</p>
+      </article>
+      <article class="int-card spot" data-cat="chat" style="--accent:#ec4899">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-message"/></svg></span><span class="int-cat">Chat</span></div>
+        <h4>Instagram</h4>
+        <p>Centralize mensagens do Instagram Direct na caixa de Atendimento com Bot, IA e resposta da equipe.</p>
+      </article>
+      <article class="int-card spot" data-cat="chat" style="--accent:#2468ff">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-message"/></svg></span><span class="int-cat">Chat</span></div>
+        <h4>Facebook</h4>
+        <p>Receba e responda mensagens do Facebook Messenger integradas diretamente ao Atendimento por empresa.</p>
+      </article>
+      <article class="int-card spot" data-cat="chat" style="--accent:#9333ea">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-tag"/></svg></span><span class="int-cat">Anúncios</span></div>
+        <h4>OLX</h4>
+        <p>Receba perguntas e chats dos seus anúncios OLX direto na fila de Atendimento para fechar mais rápido.</p>
+      </article>
+      <article class="int-card spot" data-cat="erp" style="--accent:#10b981">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-layers"/></svg></span><span class="int-cat">ERP</span></div>
+        <h4>Bling</h4>
+        <p>Integre produtos, pedidos, notas fiscais e controle de estoque entre o MegaDesk e sua conta Bling.</p>
+      </article>
+      <article class="int-card spot" data-cat="erp" style="--accent:#0ea5e9">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-dollar"/></svg></span><span class="int-cat">Pagamentos</span></div>
+        <h4>Mercado Pago</h4>
+        <p>Gere links de pagamento, Pix e acompanhe cobranças com baixa integrada ao Financeiro do ERP.</p>
+      </article>
+      <article class="int-card spot" data-cat="erp" style="--accent:#38bdf8">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-file"/></svg></span><span class="int-cat">Fiscal</span></div>
+        <h4>Emissor NF-e / NFC-e</h4>
+        <p>Conecte emissores fiscais (Focus NFe, PlugNotas, Nuvem Fiscal) ao faturamento e pedidos do ERP.</p>
+      </article>
+      <article class="int-card spot" data-cat="site" style="--accent:#22c55e">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-chart"/></svg></span><span class="int-cat">Dados</span></div>
+        <h4>Google Sheets</h4>
+        <p>Exporte vendas, leads e estoque automaticamente para planilhas Google da sua equipe.</p>
+      </article>
+      <article class="int-card spot" data-cat="site" style="--accent:#f43f5e">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-mail"/></svg></span><span class="int-cat">E-mail</span></div>
+        <h4>Gmail &amp; Notificações</h4>
+        <p>Conecte fluxos de e-mail, alertas de propostas e leads captados via formulários ao CRM.</p>
+      </article>
+      <article class="int-card spot" data-cat="site" style="--accent:#8a5cff">
+        <div class="int-head"><span class="int-ico"><svg class="ic"><use href="#i-plug"/></svg></span><span class="int-cat">API</span></div>
+        <h4>Webhooks &amp; API HTTP</h4>
+        <p>Conecte Make, n8n, Zapier ou sistemas próprios com Webhooks HTTP/JSON e autenticação segura.</p>
+      </article>
+    </div>
+
+    <!-- DESTAQUE INTERATIVO: SITE DO CLIENTE SINCRONIZADO COM O MEGADESK -->
+    <div class="sitesync-box" id="siteSyncBox" data-reveal="up">
+      <div class="sitesync-copy">
+        <span class="suite-tag cyan">Sincronização com o Site do Cliente</span>
+        <h3>Gerencie seu site direto pelo MegaDesk</h3>
+        <p>Conecte um ou mais sites da sua empresa via API HTTP/JSON e controle tudo a partir do ERP — sem precisar cadastrar o mesmo produto duas vezes nem manter estoque desalinhado.</p>
+
+        <div class="sitesync-tabs" role="tablist" aria-label="Recursos de sincronização com o site">
+          <button type="button" role="tab" aria-selected="true" class="on" data-ss="estoque"><svg class="ic"><use href="#i-cart"/></svg>Vendas &amp; Estoque</button>
+          <button type="button" role="tab" aria-selected="false" data-ss="imagens"><svg class="ic"><use href="#i-image"/></svg>Imagens &amp; Mídia</button>
+          <button type="button" role="tab" aria-selected="false" data-ss="descricoes"><svg class="ic"><use href="#i-file"/></svg>Descrições &amp; Preços</button>
+          <button type="button" role="tab" aria-selected="false" data-ss="fluxos"><svg class="ic"><use href="#i-zap"/></svg>Automações &amp; Multi-site</button>
+        </div>
+
+        <div class="sitesync-desc active" data-ss-pane="estoque">
+          <p><b>Acompanhe vendas e estoque em sintonia:</b> cada produto marcado em <b>ERP &gt; Produtos</b> sincroniza disponibilidade e preços com o site, evitando vender itens sem saldo e consolidando faturamento em um único lugar.</p>
+        </div>
+        <div class="sitesync-desc" data-ss-pane="imagens" hidden>
+          <p><b>Suba imagens uma única vez:</b> gerencie fotos e mídias dos produtos no catálogo do MegaDesk e reflita automaticamente na vitrine do site do cliente e nas propostas comerciais em PDF.</p>
+        </div>
+        <div class="sitesync-desc" data-ss-pane="descricoes" hidden>
+          <p><b>Edite descrições, títulos, SKU e categorias em segundos:</b> atualize ficha técnica, variações e valores no ERP e sincronize tudo de forma idempotente com seu site e marketplaces.</p>
+        </div>
+        <div class="sitesync-desc" data-ss-pane="fluxos" hidden>
+          <p><b>Suporte a múltiplos sites e automações operacionais:</b> conecte mais de um domínio/portfólio por empresa, dispare webhooks para fluxos externos e conecte leads do site direto ao seu CRM e WhatsApp.</p>
+        </div>
+      </div>
+
+      <div class="sitesync-visual">
+        <div class="mock mock-sync">
+          <div class="mock-bar"><i></i><i></i><i></i><span>MegaDesk ERP ↔ Site do Cliente</span><span class="chip live">Sincronizado</span></div>
+          <div class="sync-body">
+            <div class="sync-node">
+              <span class="f-ico cyan"><svg class="ic"><use href="#i-package"/></svg></span>
+              <div><strong>ERP &gt; Produtos</strong><small>SKU · Fotos · Descrição · Preço · Estoque</small></div>
+            </div>
+            <div class="sync-pipe" aria-hidden="true"><span>HTTP / JSON seguro</span><i></i></div>
+            <div class="sync-targets">
+              <div class="sync-t on"><b>Site Principal</b><small>suaempresa.com.br · Catálogo + Vendas</small><em>Ativo</em></div>
+              <div class="sync-t"><b>Portfólio / Loja 2</b><small>Multi-site · Imagens &amp; Descrições</small><em>Ativo</em></div>
+              <div class="sync-t"><b>Marketplaces</b><small>Mercado Livre · Amazon · Shopee</small><em>Integrado</em></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ============ CRM & ERP UNIFICADOS COM ALTERNADOR ============ -->
 <section class="section suite-sec" id="crm">
   <span id="erp" class="anchor-alias" aria-hidden="true"></span>
@@ -740,7 +971,7 @@
       <button type="button" role="tab" aria-selected="true" aria-controls="suite-crm" data-suite="crm">
         <svg class="ic"><use href="#i-funnel"/></svg>
         <span>CRM Comercial</span>
-        <em>9 áreas</em>
+        <em>10 áreas</em>
       </button>
       <button type="button" role="tab" aria-selected="false" aria-controls="suite-erp" data-suite="erp">
         <svg class="ic"><use href="#i-package"/></svg>
@@ -774,54 +1005,65 @@
           <p>Carteira oficial com busca, endereço, dados fiscais, tags e observações. Conversas, tickets, propostas, vendas, timeline e arquivos unificados em um único perfil.</p>
           <ul class="tags"><li>Timeline 360°</li><li>Arquivos &amp; Histórico</li></ul>
         </article>
-        <article class="mod-card spot" data-tilt>
+        <article class="mod-card spot featured" data-tilt>
           <span class="card-num">03</span>
+          <span class="f-ico violet"><svg class="ic"><use href="#i-megaphone"/></svg></span>
+          <h3>Campanhas</h3>
+          <p>Disparos segmentados para <b>captar leads frios</b> e <b>reativar clientes</b> (a partir de Vendas, Funil, Clientes e Tickets) com mídia, cooldown e cadência segura.</p>
+          <ul class="tags"><li>Reativação</li><li>Leads frios</li><li>Cadência segura</li></ul>
+        </article>
+        <article class="mod-card spot" data-tilt>
+          <span class="card-num">04</span>
           <span class="f-ico"><svg class="ic"><use href="#i-userplus"/></svg></span>
           <h3>Leads</h3>
           <p>Base dedicada para contatos comerciais e prospecção sem poluir sua carteira oficial. Classifique e promova um lead a cliente com 1 clique, sem duplicidade.</p>
           <ul class="tags"><li>Anti-duplicidade</li><li>Qualificação rápida</li></ul>
         </article>
         <article class="mod-card spot featured" data-tilt>
-          <span class="card-num">04</span>
+          <span class="card-num">05</span>
           <span class="f-ico violet"><svg class="ic"><use href="#i-search"/></svg></span>
           <h3>Prospecção B2B</h3>
           <p>Busca de empresas por nicho e região com expansão inteligente de termos, validação de WhatsApp ativo, pesquisas salvas e <b>fila segura de disparo cadenciado</b> com IA e portfólio em PDF.</p>
           <ul class="tags"><li>Validação WhatsApp</li><li>Fila segura</li><li>Portfólio PDF</li></ul>
         </article>
         <article class="mod-card spot" data-tilt>
-          <span class="card-num">05</span>
+          <span class="card-num">06</span>
           <span class="f-ico"><svg class="ic"><use href="#i-funnel"/></svg></span>
           <h3>Funil de Vendas</h3>
           <p>Kanban visual (Qualificação, Proposta, Negociação e Ganho/Perdido). Clique em qualquer card para ajustar valor, previsão, responsável e observações.</p>
           <ul class="tags"><li>Kanban interativo</li><li>Previsão de receita</li></ul>
         </article>
         <article class="mod-card spot featured" data-tilt>
-          <span class="card-num">06</span>
+          <span class="card-num">07</span>
           <span class="f-ico cyan"><svg class="ic"><use href="#i-file"/></svg></span>
           <h3>Propostas em PDF</h3>
           <p>Orçamentos profissionais com sua marca para produtos, serviços e locações. Modelos personalizáveis, prévia ao vivo, versões e envio direto no WhatsApp.</p>
           <ul class="tags"><li>Prévia em tempo real</li><li>Envio no WhatsApp</li></ul>
         </article>
         <article class="mod-card spot" data-tilt>
-          <span class="card-num">07</span>
+          <span class="card-num">08</span>
           <span class="f-ico"><svg class="ic"><use href="#i-calendar"/></svg></span>
           <h3>Atividades</h3>
           <p>Agenda comercial para ligações, reuniões, visitas e follow-ups com prazos, prioridades e responsáveis ligados a cada cliente ou oportunidade.</p>
           <ul class="tags"><li>Follow-ups</li><li>Agenda da equipe</li></ul>
         </article>
         <article class="mod-card spot" data-tilt>
-          <span class="card-num">08</span>
+          <span class="card-num">09</span>
           <span class="f-ico violet"><svg class="ic"><use href="#i-zap"/></svg></span>
           <h3>Automações e IA</h3>
           <p>Construtor de regras <b>quando → se → então</b>, histórico de execuções e webhooks de entrada para captar leads de formulários, sites e anúncios.</p>
           <ul class="tags"><li>Webhooks</li><li>Regras inteligentes</li></ul>
         </article>
-        <article class="mod-card spot" data-tilt>
-          <span class="card-num">09</span>
-          <span class="f-ico cyan"><svg class="ic"><use href="#i-chart"/></svg></span>
-          <h3>Relatórios do CRM</h3>
-          <p>Taxa de conversão, ticket médio, ciclo médio de vendas, distribuição por etapa, canais de aquisição e motivos de perda com exportação em CSV.</p>
-          <ul class="tags"><li>Exportação CSV</li><li>Motivos de perda</li></ul>
+        <article class="mod-card spot mod-wide" data-tilt>
+          <span class="card-num">10</span>
+          <div class="mod-wide-inner">
+            <span class="f-ico cyan"><svg class="ic"><use href="#i-chart"/></svg></span>
+            <div>
+              <h3>Relatórios do CRM</h3>
+              <p>Taxa de conversão, ticket médio, ciclo médio de vendas, distribuição por etapa, canais de aquisição e motivos de perda com exportação em CSV.</p>
+            </div>
+            <ul class="tags"><li>Exportação CSV</li><li>Motivos de perda</li><li>Funil &amp; Conversão</li></ul>
+          </div>
         </article>
       </div>
     </div>
@@ -911,6 +1153,51 @@
             <ul class="tags"><li>Visão gerencial</li><li>Exportação</li><li>Por período</li></ul>
           </div>
         </article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ DESTAQUE DE CAMPANHAS (LINK PARA PÁGINA DEDICADA) ============ -->
+<section class="section camp-teaser" id="campanhas">
+  <div class="container">
+    <div class="camp-banner spot" data-reveal="up">
+      <div class="camp-copy">
+        <span class="eyebrow"><i class="pulse-dot"></i>Módulo de Campanhas</span>
+        <h2>Reative clientes da base e <span class="grad">transforme leads frios em vendas</span></h2>
+        <p>Crie campanhas segmentadas diretamente a partir das suas <b>Vendas</b>, <b>Clientes</b>, <b>Funil</b> ou <b>Tickets</b> — com prévia de audiência, envio de imagem/PDF, proteção contra opt-out/cooldown e cadência segura para oferecer novos produtos e serviços.</p>
+        <div class="camp-pills" id="homeCampTabs" role="tablist" aria-label="Cenários de campanha">
+          <button type="button" role="tab" aria-selected="true" class="on" data-hcamp="reativar">Reativar quem já comprou</button>
+          <button type="button" role="tab" aria-selected="false" data-hcamp="frios">Captar &amp; resgatar leads frios</button>
+        </div>
+        <div class="camp-note active" data-hcamp-pane="reativar">
+          <b>Exemplo de reativação:</b> filtre clientes que compraram há mais de 30 ou 60 dias e envie automaticamente uma oferta personalizada do próximo serviço ou lançamento — quem responder já cai no Atendimento com histórico completo.
+        </div>
+        <div class="camp-note" data-hcamp-pane="frios" hidden>
+          <b>Exemplo com leads frios:</b> selecione oportunidades paradas no Funil ou contatos de Prospecção B2B sem retorno, anexe seu catálogo/portfólio em PDF e retome a conversa em horários comerciais com intervalo seguro.
+        </div>
+        <div class="camp-actions">
+          <a class="btn btn-primary btn-lg" data-magnetic href="campanhas/"><span>Explorar página de Campanhas</span><svg class="ic"><use href="#i-arrow"/></svg></a>
+          <a class="btn btn-ghost btn-lg" href="#contato"><span>Solicitar demonstração</span></a>
+        </div>
+      </div>
+
+      <div class="camp-preview">
+        <div class="mock mock-camp">
+          <div class="mock-bar"><i></i><i></i><i></i><span>MegaDesk · CRM &gt; Campanhas</span><span class="chip live">Cadência segura</span></div>
+          <div class="camp-mock-body">
+            <div class="camp-kpis">
+              <div><small>Público válido</small><b>148</b></div>
+              <div><small>Cooldown / Opt-out</small><b class="cy">Protegido</b></div>
+              <div><small>Respostas no Chat</small><b class="ok">Ao vivo</b></div>
+            </div>
+            <div class="camp-msg-card">
+              <small>Prévia da mensagem personalizada</small>
+              <p id="homeCampMsg">“Olá <b>{{nome}}</b>! Já faz 45 dias desde o seu último pedido de <b>{{ultimo_servico}}</b>. Preparamos uma condição especial nos novos serviços desta semana — posso te enviar os detalhes?”</p>
+              <div class="camp-meta"><span>📎 Imagem / PDF anexado</span><span>⏱ Intervalo aleatório seguro</span></div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -1292,10 +1579,10 @@
 <section class="stats">
   <div class="section-bg bg-glow2" aria-hidden="true"></div>
   <div class="container stats-grid">
-    <div class="stat" data-reveal="up"><b><span data-count="25">0</span></b><span>módulos e sub-páginas configuráveis</span></div>
+    <div class="stat" data-reveal="up"><b><span data-count="26">0</span></b><span>módulos e sub-páginas configuráveis</span></div>
     <div class="stat" data-reveal="up" style="--d:.08s"><b><span data-count="4">0</span></b><span>perfis de nicho prontos para usar</span></div>
-    <div class="stat" data-reveal="up" style="--d:.16s"><b><span data-count="9">0</span></b><span>áreas no CRM, da prospecção aos relatórios</span></div>
-    <div class="stat" data-reveal="up" style="--d:.24s"><b>24/7</b><span>atendimento com IA no WhatsApp</span></div>
+    <div class="stat" data-reveal="up" style="--d:.16s"><b><span data-count="10">0</span></b><span>áreas no CRM, de campanhas aos relatórios</span></div>
+    <div class="stat" data-reveal="up" style="--d:.24s"><b>24/7</b><span>atendimento com IA multiplataforma</span></div>
   </div>
 </section>
 
@@ -1464,8 +1751,8 @@
       <small>Gestão · Automação · Vendas · Resultados</small>
     </div>
     <nav class="foot-nav" aria-label="Rodapé">
-      <div><h5>Plataforma</h5><a href="#plataforma">Visão geral</a><a href="#modulos">Por dentro</a><a href="#crm">CRM</a><a href="#erp">ERP</a><a href="#ia">Assistente IA</a></div>
-      <div><h5>Empresa</h5><a href="#proposta">Proposta</a><a href="#nichos">Nichos</a><a href="#planos">Planos</a><a href="#faq">Dúvidas</a></div>
+      <div><h5>Plataforma</h5><a href="#plataforma">Visão geral</a><a href="#canais">Canais de Chat</a><a href="#integracoes">Integrações</a><a href="#crm">CRM</a><a href="#erp">ERP</a><a href="campanhas/">Campanhas</a></div>
+      <div><h5>Empresa</h5><a href="#proposta">Proposta</a><a href="#ia">Assistente IA</a><a href="#nichos">Nichos</a><a href="#planos">Planos</a><a href="#faq">Dúvidas</a></div>
       <div><h5>Acesso</h5><a data-app-link href="https://app.megadesk.online" target="_blank" rel="noopener">Entrar na plataforma</a><a href="#contato">Falar com especialista</a></div>
     </nav>
   </div>
@@ -1478,7 +1765,7 @@
 <a class="fab" id="fab" href="#contato" aria-label="Falar com especialista"><svg class="ic"><use href="#i-message"/></svg><span>Falar com especialista</span></a>
 <button class="to-top" id="toTop" aria-label="Voltar ao topo"><svg class="ic"><use href="#i-up"/></svg></button>
 
-<script src="js/config.js?v=2"></script>
-<script src="js/main.js?v=2"></script>
+<script src="js/config.js?v=3"></script>
+<script src="js/main.js?v=3"></script>
 </body>
 </html>

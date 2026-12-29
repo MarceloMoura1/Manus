@@ -102,8 +102,10 @@
   const contactSec = $("#contato");
 
   const secMap = {
-    proposta: ["proposta"], plataforma: ["plataforma"], modulos: ["modulos", "crm"],
-    ia: ["ia"], nichos: ["nichos", "seguranca"], planos: ["planos", "faq"], contato: ["contato"]
+    proposta: ["proposta"], plataforma: ["plataforma"], integracoes: ["integracoes"],
+    modulos: ["modulos", "canais", "crm"], campanhas: ["campanhas"],
+    nichos: ["ia", "nichos", "seguranca"], planos: ["planos", "faq"], contato: ["contato"],
+    cenarios: ["cenarios"], etapas: ["etapas"], exemplos: ["exemplos"], "seguranca-camp": ["seguranca-camp"]
   };
   const secEls = Object.entries(secMap).flatMap(([key, ids]) => ids.map((id) => ({ key, el: document.getElementById(id) }))).filter((s) => s.el);
   let activeKey = null;
@@ -436,6 +438,96 @@
     });
     const initial = cards.find((c) => c.classList.contains("active")) || cards[0];
     if (initial) activate(initial, false);
+  })();
+
+  /* ---------- 12d. Atendimento Multiplataforma (filtro de canais no mockup) ---------- */
+  (function inboxChannelDemo() {
+    const mock = $("#inboxMock"); if (!mock) return;
+    const btns = $$("[data-ch-filter]", mock);
+    const convs = $$(".conv[data-ch]", mock);
+    const bar = $("#chatChBar"), msgIn = $("#chatMsgIn"), msgOut = $("#chatMsgOut");
+    const sideCh = $("#chatSideCh"), sideName = $("#chatSideName");
+    const samples = {
+      whatsapp: { pill: "wa", ch: "WhatsApp", name: "Mariana Costa", sub: "Atendimento humano · em tempo real", inp: "Oi! Queria um orçamento para amanhã 👋", out: "Claro, Mariana! Já preparo sua proposta." },
+      instagram: { pill: "ig", ch: "Instagram Direct", name: "@camila.lopes", sub: "Graph API · triagem BOT + humano", inp: "Vi nos stories! Qual o valor desse kit?", out: "Oi Camila! Já te envio o orçamento completo por aqui." },
+      facebook: { pill: "fb", ch: "Facebook Messenger", name: "Loja Primavera", sub: "Página conectada · tempo real", inp: "Vocês enviam para Curitiba via transportadora?", out: "Sim! Enviamos com rastreamento automático." },
+      olx: { pill: "olx", ch: "OLX Anúncios", name: "Tiago Gomes", sub: "Chat de anúncio · sincronizado", inp: "Olá, o item anunciado na OLX ainda está disponível?", out: "Está disponível sim! Posso reservar para você?" }
+    };
+    function showChannel(ch) {
+      const key = samples[ch] ? ch : "whatsapp";
+      const s = samples[key];
+      if (bar) bar.innerHTML = `<span class="ch-pill ${s.pill}">${s.ch}</span><b>${s.name}</b><small>${s.sub}</small>`;
+      if (msgIn) msgIn.textContent = s.inp;
+      if (msgOut) msgOut.textContent = s.out;
+      if (sideCh) sideCh.textContent = s.ch;
+      if (sideName) sideName.textContent = s.name;
+      convs.forEach((c) => c.classList.toggle("on", c.dataset.ch === key));
+    }
+    btns.forEach((btn) => btn.addEventListener("click", () => {
+      const f = btn.dataset.chFilter;
+      btns.forEach((b) => b.classList.toggle("on", b === btn));
+      convs.forEach((c) => c.classList.toggle("hidden-ch", f !== "all" && c.dataset.ch !== f));
+      showChannel(f === "all" ? "whatsapp" : f);
+    }));
+    convs.forEach((c) => c.addEventListener("click", () => showChannel(c.dataset.ch)));
+  })();
+
+  /* ---------- 12e. Filtro de Integrações & Tabs Site do Cliente ---------- */
+  (function integrationsUI() {
+    const bar = $("#intFilters"), grid = $("#intGrid");
+    if (bar && grid) {
+      const btns = $$("[data-int-cat]", bar);
+      const cards = $$(".int-card", grid);
+      btns.forEach((btn) => btn.addEventListener("click", () => {
+        const cat = btn.dataset.intCat;
+        btns.forEach((b) => { b.classList.toggle("on", b === btn); b.setAttribute("aria-selected", String(b === btn)); });
+        cards.forEach((c) => { c.hidden = cat !== "all" && c.dataset.cat !== cat; });
+      }));
+    }
+    const ss = $("#siteSyncBox");
+    if (ss) {
+      const btns = $$("[data-ss]", ss);
+      const panes = $$("[data-ss-pane]", ss);
+      btns.forEach((btn) => btn.addEventListener("click", () => {
+        const key = btn.dataset.ss;
+        btns.forEach((b) => { b.classList.toggle("on", b === btn); b.setAttribute("aria-selected", String(b === btn)); });
+        panes.forEach((p) => { const on = p.dataset.ssPane === key; p.classList.toggle("active", on); p.hidden = !on; });
+      }));
+    }
+  })();
+
+  /* ---------- 12f. Campanhas (teaser na Home + simulador em /campanhas/) ---------- */
+  (function campaignsUI() {
+    const hTabs = $("#homeCampTabs");
+    if (hTabs) {
+      const btns = $$("[data-hcamp]", hTabs);
+      const panes = $$("[data-hcamp-pane]");
+      const msg = $("#homeCampMsg");
+      const previews = {
+        reativar: "“Olá <b>{{nome}}</b>! Já faz 45 dias desde o seu último pedido de <b>{{ultimo_servico}}</b>. Preparamos uma condição especial nos novos serviços desta semana — posso te enviar os detalhes?”",
+        frios: "“Oi <b>{{nome}}</b>! Tudo bem? Vi que conversamos sobre seu orçamento recentemente. Atualizamos nosso portfólio com novas opções e condições facilitadas — quer receber o PDF atualizado?”"
+      };
+      btns.forEach((btn) => btn.addEventListener("click", () => {
+        const key = btn.dataset.hcamp;
+        btns.forEach((b) => { b.classList.toggle("on", b === btn); b.setAttribute("aria-selected", String(b === btn)); });
+        panes.forEach((p) => { const on = p.dataset.hcampPane === key; p.classList.toggle("active", on); p.hidden = !on; });
+        if (msg && previews[key]) msg.innerHTML = previews[key];
+      }));
+    }
+    const pTabs = $("#campPageTabs"), pStage = $("#campPageStage");
+    if (pTabs && pStage) {
+      const btns = $$("[data-cp]", pTabs);
+      const panes = $$("[data-cp-pane]", pStage);
+      btns.forEach((btn) => btn.addEventListener("click", () => {
+        const key = btn.dataset.cp;
+        btns.forEach((b) => { b.classList.toggle("on", b === btn); b.setAttribute("aria-selected", String(b === btn)); });
+        panes.forEach((p) => { const on = p.dataset.cpPane === key; p.classList.toggle("active", on); p.hidden = !on; });
+      }));
+    }
+    const msgField = $("#cMsg");
+    $$("[data-camp-cta]").forEach((a) => a.addEventListener("click", () => {
+      if (msgField) msgField.value = `Quero saber mais sobre o módulo de Campanhas (${a.dataset.campCta}).`;
+    }));
   })();
 
   /* ---------- 13. Demonstração do Assistente IA ---------- */
