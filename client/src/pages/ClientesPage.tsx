@@ -266,10 +266,85 @@ function ClientInfoField({ label, children, monospaced = false }: { label: strin
   );
 }
 
-function ClientOverview({ client, whatsappConnected, canStartConversation, onSendMessage }: { client: CrmClient; whatsappConnected: boolean; canStartConversation: boolean; onSendMessage?: (intent: CrmWhatsAppIntent) => void }) {
+function ChannelBadge({
+  channel,
+  handle,
+}: {
+  channel: string;
+  handle?: string | null;
+}) {
+  const norm = channel.toLowerCase();
+  if (norm === "instagram") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-pink-200 bg-gradient-to-r from-pink-50 to-fuchsia-50 px-2.5 py-0.5 text-[11px] font-semibold text-pink-700 dark:border-pink-500/35 dark:from-pink-500/15 dark:to-fuchsia-500/15 dark:text-pink-300">
+        <Instagram className="h-3 w-3 shrink-0" />
+        <span>Instagram{handle ? ` · ${handle}` : ""}</span>
+      </span>
+    );
+  }
+  if (norm === "facebook") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 dark:border-blue-500/35 dark:bg-blue-500/15 dark:text-blue-300">
+        <Facebook className="h-3 w-3 shrink-0" />
+        <span>Facebook{handle ? ` · ${handle}` : ""}</span>
+      </span>
+    );
+  }
+  if (norm === "olx") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700 dark:border-purple-500/35 dark:bg-purple-500/15 dark:text-purple-300">
+        <Globe className="h-3 w-3 shrink-0" />
+        <span>OLX{handle ? ` · ${handle}` : ""}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300">
+      <Smartphone className="h-3 w-3 shrink-0" />
+      <span>WhatsApp{handle ? ` · ${handle}` : ""}</span>
+    </span>
+  );
+}
+
+type LinkedChannelSummary = {
+  contactId: string;
+  channel: "whatsapp" | "instagram" | "facebook" | "olx";
+  provider: string;
+  displayName: string;
+  handle: string | null;
+  externalIdentity: string | null;
+  canonicalPhone: string | null;
+  avatarUrl: string | null;
+  conversationCount: number;
+  lastConversationId: string | null;
+  lastConversationAt: string | Date | null;
+};
+
+function ClientOverview({
+  client,
+  whatsappConnected,
+  canStartConversation,
+  onSendMessage,
+  linkedChannels = [],
+  linkedChannelsLoading = false,
+  onOpenChannelConversations,
+  onUnlinkChannel,
+  unlinkingContactId,
+}: {
+  client: CrmClient;
+  whatsappConnected: boolean;
+  canStartConversation: boolean;
+  onSendMessage?: (intent: CrmWhatsAppIntent) => void;
+  linkedChannels?: LinkedChannelSummary[];
+  linkedChannelsLoading?: boolean;
+  onOpenChannelConversations?: (channel: "whatsapp" | "instagram" | "facebook" | "olx") => void;
+  onUnlinkChannel?: (contactId: string) => void;
+  unlinkingContactId?: string | null;
+}) {
   const additionalContacts = contactsForForm(client.contactsJson);
   const contactActionDisabled = !whatsappConnected || !canStartConversation;
   const origin = ORIGIN_CONFIG[client.origin];
+  const [confirmUnlinkContactId, setConfirmUnlinkContactId] = useState<string | null>(null);
 
   return (
     <div className="space-y-4">
@@ -364,6 +439,112 @@ function ClientOverview({ client, whatsappConnected, canStartConversation, onSen
           </div>
         </section>
       </div>
+
+      <section
+        data-testid="client-linked-channels-section"
+        className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h4 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <MessageCircle className="h-3.5 w-3.5" /> Canais vinculados
+          </h4>
+          {linkedChannels.length > 0 && (
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              {linkedChannels.length} {linkedChannels.length === 1 ? "canal" : "canais"}
+            </span>
+          )}
+        </div>
+        {linkedChannelsLoading ? (
+          <div className="flex items-center gap-2 py-2 text-xs text-slate-400">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            Carregando canais vinculados…
+          </div>
+        ) : linkedChannels.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Nenhum canal de atendimento vinculado diretamente. Vincule conversas de WhatsApp ou Instagram pelo painel de Atendimento.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {linkedChannels.map((ch) => (
+              <div
+                key={ch.contactId}
+                data-testid={`client-linked-channel-${ch.channel}`}
+                className="flex flex-col justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 space-y-1">
+                    <ChannelBadge channel={ch.channel} />
+                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {ch.channel === "instagram"
+                        ? ch.handle || ch.displayName
+                        : ch.handle || ch.canonicalPhone || ch.displayName}
+                    </p>
+                    {ch.displayName &&
+                      ch.displayName !== ch.handle &&
+                      ch.displayName !== ch.canonicalPhone && (
+                        <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {ch.displayName}
+                        </p>
+                      )}
+                  </div>
+                  <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 shadow-2xs dark:bg-slate-900 dark:text-slate-400">
+                    {ch.conversationCount}{" "}
+                    {ch.conversationCount === 1 ? "conversa" : "conversas"}
+                  </span>
+                </div>
+
+                {confirmUnlinkContactId === ch.contactId ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] dark:border-rose-900 dark:bg-rose-950/40">
+                    <span className="font-medium text-rose-700 dark:text-rose-200">
+                      Desvincular este canal?
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={unlinkingContactId === ch.contactId}
+                        onClick={() => {
+                          onUnlinkChannel?.(ch.contactId);
+                          setConfirmUnlinkContactId(null);
+                        }}
+                        className="rounded bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        Sim
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmUnlinkContactId(null)}
+                        className="rounded px-1.5 py-0.5 font-semibold text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        Não
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onOpenChannelConversations?.(ch.channel)}
+                      className="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Ver conversas
+                    </button>
+                    {onUnlinkChannel && (
+                      <button
+                        type="button"
+                        disabled={unlinkingContactId === ch.contactId}
+                        onClick={() => setConfirmUnlinkContactId(ch.contactId)}
+                        className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+                      >
+                        Desvincular
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
         <h4 className="mb-3 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
@@ -1315,6 +1496,28 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
   );
 
   // Queries das abas
+  const [conversationChannelFilter, setConversationChannelFilter] = useState<
+    "all" | "whatsapp" | "instagram" | "facebook" | "olx"
+  >("all");
+  const [unlinkingContactId, setUnlinkingContactId] = useState<string | null>(null);
+  const linkedChannelsQuery = trpc.crm.getLinkedChannels.useQuery(
+    { crmClientId: client.crmClientId },
+    { refetchOnWindowFocus: false }
+  );
+  const unlinkChannelMutation = trpc.crm.unlinkChannel.useMutation({
+    onSuccess: async () => {
+      setUnlinkingContactId(null);
+      toast.success("Canal desvinculado do cliente.");
+      await Promise.all([
+        linkedChannelsQuery.refetch(),
+        conversasQuery.refetch(),
+      ]);
+    },
+    onError: (err) => {
+      setUnlinkingContactId(null);
+      toast.error(err.message || "Não foi possível desvincular o canal.");
+    },
+  });
   const chamadosQuery = trpc.crm.getChamados.useQuery({ crmClientId: client.crmClientId }, { enabled: activeTab === "chamados", refetchOnWindowFocus: false });
   const conversasQuery = trpc.crm.getConversas.useQuery({ crmClientId: client.crmClientId }, { enabled: activeTab === "conversas", refetchOnWindowFocus: false });
   const timelineQuery = trpc.crm.getTimeline.useQuery({ crmClientId: client.crmClientId }, { enabled: activeTab === "timeline", refetchOnWindowFocus: false });
@@ -1473,6 +1676,13 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
                     {ORIGIN_CONFIG[client.origin]?.label ?? client.origin}
                   </span>
                 )}
+                {(linkedChannelsQuery.data?.channels ?? []).map(ch => (
+                  <ChannelBadge
+                    key={`hdr-${ch.contactId}`}
+                    channel={ch.channel}
+                    handle={ch.channel === "instagram" ? ch.handle : null}
+                  />
+                ))}
                 {tags.map(tag => (
                   <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-100 px-2.5 py-0.5 text-[11px] font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-300">
                     <Tag className="h-3 w-3" /> {tag}
@@ -1566,7 +1776,25 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
 
       {/* Conteúdo das abas */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-5">
-        {activeTab === "geral" && <ClientOverview client={client} whatsappConnected={whatsappConnected} canStartConversation={canStartConversation} onSendMessage={onSendMessage} />}
+        {activeTab === "geral" && (
+          <ClientOverview
+            client={client}
+            whatsappConnected={whatsappConnected}
+            canStartConversation={canStartConversation}
+            onSendMessage={onSendMessage}
+            linkedChannels={(linkedChannelsQuery.data?.channels ?? []) as LinkedChannelSummary[]}
+            linkedChannelsLoading={linkedChannelsQuery.isLoading}
+            onOpenChannelConversations={(channel) => {
+              setConversationChannelFilter(channel);
+              setActiveTab("conversas");
+            }}
+            onUnlinkChannel={(contactId) => {
+              setUnlinkingContactId(contactId);
+              unlinkChannelMutation.mutate({ crmClientId: client.crmClientId, contactId });
+            }}
+            unlinkingContactId={unlinkingContactId}
+          />
+        )}
 
         {activeTab === "pedidos" && isRestaurantNiche && (
           <ClientRestaurantOrdersTab client={client} />
@@ -1608,37 +1836,124 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
           </div>
         )}
 
-        {activeTab === "conversas" && (
-          <div className="space-y-3">
-            {conversasQuery.isLoading ? (
-              <div className="flex items-center justify-center h-32">
-                <RefreshCw className="w-5 h-5 text-blue-400 animate-spin" />
-              </div>
-            ) : (conversasQuery.data?.conversas ?? []).length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-48 text-center">
-                <MessageCircle className="w-12 h-12 text-slate-200 mb-3" />
-                <p className="text-slate-500 font-medium text-sm">Nenhuma conversa vinculada</p>
-                <p className="text-slate-400 text-xs mt-1">Conversas com o telefone ou empresa deste cliente aparecerão aqui.</p>
-              </div>
-            ) : (
-              (conversasQuery.data?.conversas ?? []).map(c => (
-                <div key={c.id} className="border border-slate-200 rounded-xl p-3 hover:bg-slate-50 transition-colors">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-slate-900 text-sm truncate">{c.customerName}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {c.phone} · {c.company}
-                      </p>
-                      {c.lastMessage && <p className="text-xs text-slate-400 mt-1 truncate">{c.lastMessage}</p>}
-                    </div>
-                    <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0", c.status === "open" ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600")}>{c.status === "open" ? "Aberta" : "Fechada"}</span>
-                  </div>
-                  <p className="text-xs text-slate-400 mt-1">{c.timeLabel ?? formatDate(c.createdAt)}</p>
+        {activeTab === "conversas" && (() => {
+          const allConversas = conversasQuery.data?.conversas ?? [];
+          const availableChannels = Array.from(new Set(allConversas.map(c => c.channel || "whatsapp")));
+          const visibleConversas =
+            conversationChannelFilter === "all"
+              ? allConversas
+              : allConversas.filter(c => (c.channel || "whatsapp") === conversationChannelFilter);
+          return (
+            <div className="space-y-3" data-testid="client-conversations-tab">
+              {availableChannels.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setConversationChannelFilter("all")}
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                      conversationChannelFilter === "all"
+                        ? "border-blue-600 bg-blue-600 text-white"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                    )}
+                  >
+                    Todos ({allConversas.length})
+                  </button>
+                  {availableChannels.map(ch => {
+                    const count = allConversas.filter(c => (c.channel || "whatsapp") === ch).length;
+                    const label =
+                      ch === "instagram"
+                        ? "Instagram"
+                        : ch === "facebook"
+                          ? "Facebook"
+                          : ch === "olx"
+                            ? "OLX"
+                            : "WhatsApp";
+                    return (
+                      <button
+                        key={ch}
+                        type="button"
+                        onClick={() => setConversationChannelFilter(ch as any)}
+                        className={cn(
+                          "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                          conversationChannelFilter === ch
+                            ? "border-blue-600 bg-blue-600 text-white"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                        )}
+                      >
+                        {label} ({count})
+                      </button>
+                    );
+                  })}
                 </div>
-              ))
-            )}
-          </div>
-        )}
+              )}
+
+              {conversasQuery.isLoading ? (
+                <div className="flex h-32 items-center justify-center">
+                  <RefreshCw className="h-5 w-5 animate-spin text-blue-400" />
+                </div>
+              ) : visibleConversas.length === 0 ? (
+                <div className="flex h-48 flex-col items-center justify-center text-center">
+                  <MessageCircle className="mb-3 h-12 w-12 text-slate-200 dark:text-slate-700" />
+                  <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
+                    Nenhuma conversa vinculada
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                    Conversas de WhatsApp, Instagram e outros canais vinculados a este cliente aparecerão aqui.
+                  </p>
+                </div>
+              ) : (
+                visibleConversas.map(c => (
+                  <div
+                    key={c.id}
+                    data-testid={`client-conversation-item-${c.channel || "whatsapp"}`}
+                    className="rounded-xl border border-slate-200 bg-white p-3.5 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/70"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ChannelBadge channel={c.channel || "whatsapp"} />
+                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {c.customerName || c.contactDisplayName || "Contato"}
+                          </p>
+                          {c.publicCode && (
+                            <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                              {c.publicCode}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          {c.phone || c.externalIdentity || "—"}
+                          {c.company ? ` · ${c.company}` : ""}
+                        </p>
+                        {c.lastMessage && (
+                          <p className="mt-1.5 truncate text-xs text-slate-600 dark:text-slate-300">
+                            {c.lastMessage}
+                          </p>
+                        )}
+                      </div>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                          c.status === "open"
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                            : c.status === "bot"
+                              ? "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300"
+                              : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                        )}
+                      >
+                        {c.status === "open" ? "Aberta" : c.status === "bot" ? "BOT" : "Encerrada"}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                      {c.timeLabel ?? formatDate(c.createdAt)}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          );
+        })()}
 
         {activeTab === "timeline" && (
           <div className="space-y-4">

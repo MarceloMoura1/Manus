@@ -17,6 +17,11 @@ import {
   listCrmTimeline,
 } from "./db-crm";
 import { getPool } from "./db";
+import {
+  listConversationsForCrmClient,
+  listLinkedChannelsForCrmClient,
+  unlinkChannelFromCrmClient,
+} from "./modules/crm/client-channels";
 import { CUSTOMER_TYPES, parseCustomerType, customerTypeToCsv } from "../shared/crm";
 import { isValidCpf, isValidCnpj } from "../shared/br-documents";
 import { normalizeContactPhone } from "../shared/contact-phone";
@@ -368,7 +373,7 @@ export const crmRouter = router({
       };
     }),
 
-  // Buscar conversas vinculadas ao cliente CRM pelo telefone/empresa
+  // Buscar conversas multi-canal (WhatsApp, Instagram, Facebook, OLX) vinculadas ao cliente CRM
   getConversas: megadeskProcedure
     .input(z.object({
       crmClientId: z.string().min(1),
@@ -377,28 +382,38 @@ export const crmRouter = router({
       const tenantId = requireCrmCustomerCommercialAccess(ctx);
       const pool = getPool();
       crmClientOrNotFound(await getCrmClientById(input.crmClientId, tenantId));
-      const [directRows] = await pool.execute(
-        `SELECT c.conversation_id, c.customer_name, c.phone, c.company, c.status, c.last_message, c.time_label, c.created_at
-         FROM megadesk_domain_conversations c
-         JOIN megadesk_conversation_contacts contact
-           ON contact.client_id = c.client_id AND contact.contact_id = c.contact_id
-         WHERE c.client_id = ? AND contact.crm_client_id = ?
-         ORDER BY c.created_at DESC LIMIT 50`,
-        [tenantId, input.crmClientId]
-      ) as any[];
+      const conversas = await listConversationsForCrmClient(tenantId, input.crmClientId, pool);
+      return { conversas };
+    }),
 
-      return {
-        conversas: (directRows as any[]).map(r => ({
-          id: r.conversation_id,
-          customerName: r.customer_name,
-          phone: r.phone,
-          company: r.company,
-          status: r.status,
-          lastMessage: r.last_message,
-          timeLabel: r.time_label,
-          createdAt: r.created_at,
-        })),
-      };
+  // Listar canais de atendimento vinculados ao cliente CRM (Instagram, WhatsApp, Facebook, OLX)
+  getLinkedChannels: megadeskProcedure
+    .input(z.object({
+      crmClientId: z.string().min(1),
+    }).strict())
+    .query(async ({ input, ctx }) => {
+      const tenantId = requireCrmCustomerCommercialAccess(ctx);
+      const pool = getPool();
+      crmClientOrNotFound(await getCrmClientById(input.crmClientId, tenantId));
+      const channels = await listLinkedChannelsForCrmClient(tenantId, input.crmClientId, pool);
+      return { channels };
+    }),
+
+  // Desvincular canal/contato específico do cliente CRM preservando conversas e histórico
+  unlinkChannel: megadeskProcedure
+    .input(z.object({
+      crmClientId: z.string().min(1),
+      contactId: z.string().min(1),
+    }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmCustomerCommercialAccess(ctx);
+      const pool = getPool();
+      crmClientOrNotFound(await getCrmClientById(input.crmClientId, tenantId));
+      const result = await unlinkChannelFromCrmClient(tenantId, input.crmClientId, input.contactId, pool);
+      if (!result.unlinked) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Canal vinculado não encontrado para este cliente." });
+      }
+      return { ok: true };
     }),
 
   // Buscar timeline do cliente CRM

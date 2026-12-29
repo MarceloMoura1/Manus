@@ -4,6 +4,7 @@ import { contactPhoneStorageDigitsVariants, normalizeContactPhone, sameContactPh
 import { z } from "zod";
 import { router, megadeskProcedure, isDuplicateMarkAsReadInWindow, recordMarkAsReadExecution } from "./_core/trpc";
 import { getPool } from "./db";
+import { suggestCrmClientsForContact } from "./modules/crm/client-channels";
 import { readConversationHistory } from "./conversation-legacy-history";
 import { isSafeConversationMediaMime, publicConversationMediaMetadata, safeConversationMediaFileName } from "./conversation-media-storage";
 import { normalizeProviderMessageReference } from "./conversation-provider-reference";
@@ -208,6 +209,25 @@ export const conversationsRouter = router({
         [ctx.tenantId, normalized.value, normalized.value],
       ) as any[];
       return { items: rows };
+    }),
+  suggestedClients: megadeskProcedure
+    .input(z.object({
+      phone: z.string().max(80).optional(),
+      contactName: z.string().max(180).optional(),
+      channel: z.string().max(40).optional(),
+    }).strict())
+    .query(async ({ input, ctx }) => {
+      requireConversationAccess(ctx);
+      const items = await suggestCrmClientsForContact(
+        {
+          clientId: ctx.tenantId,
+          phone: input.phone,
+          contactName: input.contactName,
+          channel: input.channel,
+        },
+        getPool()
+      );
+      return { items };
     }),
   list: megadeskProcedure.input(listInput).query(async ({ input, ctx }) => {
     requireConversationAccess(ctx);
