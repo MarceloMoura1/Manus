@@ -525,5 +525,66 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
     expect(integrations.get("cliente-outro::facebook")).toBeUndefined();
     expect(executedSql.some((s) => /\bwa_|megadesk_crm_prospecting_queue/.test(s))).toBe(false);
   });
+
+  it("valida handshake GET do Instagram com verifyTokenEncrypted separado do Access Token para JC BoxTruss - Marcelo Moura", async () => {
+    const { pool, integrations } = createInMemoryChannelAttendancePool();
+    const jcBoxTrussClientId = "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3";
+
+    integrations.set(`${jcBoxTrussClientId}::instagram`, {
+      client_id: jcBoxTrussClientId,
+      provider: "instagram",
+      enabled: 1,
+      status: "active",
+      identifier: "17841424014547710",
+      credential_encrypted: encryptIntegrationCredential("fake-meta-page-access-token"),
+      config_json: JSON.stringify({
+        accountUsername: "megadesk.br",
+        accountId: "17841424014547710",
+        verifyTokenEncrypted: encryptIntegrationCredential("megadesk_ig_jc_2026"),
+        webhookPath: `/api/webhooks/integrations/instagram/${jcBoxTrussClientId}`,
+      }),
+    });
+
+    // Handshake Meta GET com hub.verify_token correto retorna 200 + hub.challenge exato
+    const okRes = await verifyChannelWebhookChallenge(
+      {
+        clientId: jcBoxTrussClientId,
+        provider: "instagram",
+        mode: "subscribe",
+        verifyToken: "megadesk_ig_jc_2026",
+        challenge: "teste123",
+      },
+      pool
+    );
+    expect(okRes).toEqual({ ok: true, httpStatus: 200, challenge: "teste123" });
+
+    // Token incorreto retorna 401
+    const badRes = await verifyChannelWebhookChallenge(
+      {
+        clientId: jcBoxTrussClientId,
+        provider: "instagram",
+        mode: "subscribe",
+        verifyToken: "token_errado",
+        challenge: "teste123",
+      },
+      pool
+    );
+    expect(badRes.ok).toBe(false);
+    expect(badRes.httpStatus).toBe(401);
+
+    // Outro tenant não consegue validar usando o verify_token da JC BoxTruss
+    const otherTenantRes = await verifyChannelWebhookChallenge(
+      {
+        clientId: "cliente-outro",
+        provider: "instagram",
+        mode: "subscribe",
+        verifyToken: "megadesk_ig_jc_2026",
+        challenge: "teste123",
+      },
+      pool
+    );
+    expect(otherTenantRes.ok).toBe(false);
+    expect(otherTenantRes.httpStatus).toBe(403);
+  });
 });
 

@@ -232,7 +232,7 @@ export async function authenticateChannelWebhookRequest(
 
   await ensureIntegrationTables(pool);
   const [rows] = (await pool.execute(
-    `SELECT enabled, credential_encrypted
+    `SELECT enabled, credential_encrypted, config_json
      FROM megadesk_tenant_integrations
      WHERE client_id = ? AND provider = ?
      LIMIT 1`,
@@ -248,10 +248,40 @@ export async function authenticateChannelWebhookRequest(
     };
   }
 
-  const storedSecret = row.credential_encrypted
+  let parsedConfig: Record<string, unknown> = {};
+  if (row.config_json) {
+    try {
+      const rawCfg =
+        typeof row.config_json === "string" ? JSON.parse(row.config_json) : row.config_json;
+      if (rawCfg && typeof rawCfg === "object") {
+        parsedConfig = rawCfg as Record<string, unknown>;
+      }
+    } catch {
+      parsedConfig = {};
+    }
+  }
+
+  const storedAccessSecret = row.credential_encrypted
     ? decryptIntegrationCredential(row.credential_encrypted)
     : null;
-  if (!storedSecret) {
+  const storedVerifySecret =
+    typeof parsedConfig.verifyTokenEncrypted === "string"
+      ? decryptIntegrationCredential(parsedConfig.verifyTokenEncrypted)
+      : null;
+  const storedAppSecret =
+    typeof parsedConfig.appSecretEncrypted === "string"
+      ? decryptIntegrationCredential(parsedConfig.appSecretEncrypted)
+      : null;
+
+  const candidateSecrets = Array.from(
+    new Set(
+      [storedVerifySecret, storedAccessSecret, storedAppSecret].filter(
+        (v): v is string => typeof v === "string" && v.length > 0
+      )
+    )
+  );
+
+  if (candidateSecrets.length === 0) {
     return {
       ok: false,
       httpStatus: 401,
@@ -259,10 +289,10 @@ export async function authenticateChannelWebhookRequest(
     };
   }
 
-  // 1. Authorization: Bearer <token> ou X-MegaDesk-Token
+  // 1. Authorization: Bearer <token> ou X-MegaDesk-Token / hub.verify_token
   const bearerMatch = /^Bearer\s+(.+)$/i.exec(String(params.authorizationHeader ?? "").trim());
   const providedToken = bearerMatch?.[1]?.trim() || String(params.tokenHeader ?? "").trim();
-  if (providedToken && safeEqualStrings(providedToken, storedSecret)) {
+  if (providedToken && candidateSecrets.some((secret) => safeEqualStrings(providedToken, secret))) {
     return { ok: true, httpStatus: 200 };
   }
 
@@ -270,12 +300,14 @@ export async function authenticateChannelWebhookRequest(
   const rawSig = String(params.signatureHeader ?? "").trim();
   if (rawSig && params.rawBody) {
     const cleanSig = rawSig.replace(/^sha256=/i, "").trim().toLowerCase();
-    const expectedSig = createHmac("sha256", storedSecret)
-      .update(params.rawBody)
-      .digest("hex")
-      .toLowerCase();
-    if (safeEqualStrings(cleanSig, expectedSig)) {
-      return { ok: true, httpStatus: 200 };
+    for (const secret of candidateSecrets) {
+      const expectedSig = createHmac("sha256", secret)
+        .update(params.rawBody)
+        .digest("hex")
+        .toLowerCase();
+      if (safeEqualStrings(cleanSig, expectedSig)) {
+        return { ok: true, httpStatus: 200 };
+      }
     }
   }
 

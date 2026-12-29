@@ -108,6 +108,7 @@ export function parseConfigJson(raw: unknown): {
   websiteConfig: ClientWebsiteSyncConfig | null;
   siteCredentialsEncrypted: Record<string, string>;
   siteCredentialsPreview: Record<string, string>;
+  extraConfig: Record<string, unknown>;
 } {
   if (!raw) {
     return {
@@ -115,6 +116,7 @@ export function parseConfigJson(raw: unknown): {
       websiteConfig: null,
       siteCredentialsEncrypted: {},
       siteCredentialsPreview: {},
+      extraConfig: {},
     };
   }
   try {
@@ -159,11 +161,20 @@ export function parseConfigJson(raw: unknown): {
         });
       }
 
+      const {
+        notes: _notes,
+        websiteConfig: _websiteConfig,
+        siteCredentialsEncrypted: _siteCredsEnc,
+        siteCredentialsPreview: _siteCredsPrev,
+        ...extraConfig
+      } = obj;
+
       return {
         notes: typeof obj.notes === "string" ? obj.notes : "",
         websiteConfig: rawWebsite,
         siteCredentialsEncrypted,
         siteCredentialsPreview,
+        extraConfig,
       };
     }
   } catch {
@@ -174,6 +185,7 @@ export function parseConfigJson(raw: unknown): {
     websiteConfig: null,
     siteCredentialsEncrypted: {},
     siteCredentialsPreview: {},
+    extraConfig: {},
   };
 }
 
@@ -700,12 +712,13 @@ export async function saveTenantIntegration(
   const configJson = JSON.stringify(
     normalizedWebsiteConfig
       ? {
+          ...existingParsedConfig.extraConfig,
           notes,
           websiteConfig: normalizedWebsiteConfig,
           siteCredentialsEncrypted: nextSiteCredsEnc,
           siteCredentialsPreview: nextSiteCredsPrev,
         }
-      : { notes }
+      : { ...existingParsedConfig.extraConfig, notes }
   );
 
   await pool.execute(
