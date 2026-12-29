@@ -1534,10 +1534,11 @@ export const appRouter = router({
       if (!outboundConversation) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Conversa não encontrada." });
       }
-      if (isInstagramConversation(outboundConversation)) {
+      const isInstagramAttachment = isInstagramConversation(outboundConversation);
+      if (isInstagramAttachment && !["image", "video", "audio"].includes(input.kind)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Envio manual de anexos pelo Instagram ainda não está disponível; envie uma mensagem de texto.",
+          message: "O Instagram aceita apenas envio de imagem, vídeo ou áudio.",
         });
       }
       const conversation = conversations.find((item) => item.id === input.conversationId && item.clientId === ctx.tenantId);
@@ -1592,15 +1593,55 @@ export const appRouter = router({
       let persistedMessageId = messageId;
       let persistedExternalMessageId: string | null = null;
       try {
-        const [{ evoSendAttachment }, { instanceNameFor }] = await Promise.all([
-          import("./evolution/client"), import("./evolution/session-store"),
-        ]);
-        const recipient = resolveOutboundRecipient(outboundConversation);
-        const formattedCaption = input.caption?.trim()
-          ? formatOperatorWhatsAppMessage(operatorName, input.caption.trim())
-          : undefined;
+        const outboundProvider = isInstagramAttachment ? "instagram" : "evolution";
+        const recipient = isInstagramAttachment
+          ? resolveInstagramOutboundRecipient(outboundConversation)
+          : resolveOutboundRecipient(outboundConversation);
+        let sendAttachmentProviderFn: () => Promise<{ key: Record<string, unknown> & { id: string }; message: Record<string, unknown> }>;
+        if (isInstagramAttachment) {
+          const { sendInstagramDirectMedia } = await import("./modules/bot/bot-dispatcher.service");
+          sendAttachmentProviderFn = async () => {
+            const igResult = await sendInstagramDirectMedia({
+              clientId: outboundConversation.clientId,
+              recipientId: recipient,
+              bytes: media.bytes,
+              mimeType: mediaReference.mimeType,
+              fileName: mediaReference.fileName || undefined,
+              kind: input.kind,
+              caption: input.caption?.trim() || undefined,
+            });
+            return {
+              key: {
+                id: igResult.externalMessageId || messageId,
+                provider: "instagram",
+                recipientId: recipient,
+              },
+              message: {
+                type: input.kind,
+                caption: input.caption?.trim() || null,
+              },
+            };
+          };
+        } else {
+          const [{ evoSendAttachment }, { instanceNameFor }] = await Promise.all([
+            import("./evolution/client"), import("./evolution/session-store"),
+          ]);
+          const formattedCaption = input.caption?.trim()
+            ? formatOperatorWhatsAppMessage(operatorName, input.caption.trim())
+            : undefined;
+          sendAttachmentProviderFn = () =>
+            sendOutboundConversationMediaFromPrivateStorage({
+              clientId: ctx.tenantId, mediaReference, instanceName: instanceNameFor(ctx.tenantId),
+              number: recipient, kind: input.kind,
+              mediaSource: input.mediaSource,
+              ...(input.kind === "audio" && input.mediaSource === "recording"
+                ? { recordingInput: { mimeType: media.mimeType, byteLength: media.bytes.length } }
+                : {}),
+              caption: formattedCaption, quoted: replyReference,
+            }, { send: evoSendAttachment });
+        }
         const sent = await executeOutboundAttempt(getPool(), { messageId, clientAttemptId: input.clientAttemptId,
-          conversationId: input.conversationId, clientId: ctx.tenantId, provider: "evolution",
+          conversationId: input.conversationId, clientId: ctx.tenantId, provider: outboundProvider,
           integrationId: outboundConversation.integrationId,
           recipient,
           messageType: input.kind, sender: "agent",
@@ -1608,21 +1649,13 @@ export const appRouter = router({
           timestamp: sentAt, legacyMessage: outgoingMessage,
           replyToMessageId: input.replyToMessageId ?? null,
           mediaReference },
-          () => sendOutboundConversationMediaFromPrivateStorage({
-            clientId: ctx.tenantId, mediaReference, instanceName: instanceNameFor(ctx.tenantId),
-            number: recipient, kind: input.kind,
-            mediaSource: input.mediaSource,
-            ...(input.kind === "audio" && input.mediaSource === "recording"
-              ? { recordingInput: { mimeType: media.mimeType, byteLength: media.bytes.length } }
-              : {}),
-            caption: formattedCaption, quoted: replyReference,
-          }, { send: evoSendAttachment }));
+          sendAttachmentProviderFn);
         persistedMessageId = sent.messageId;
         persistedExternalMessageId = sent.externalMessageId ?? null;
         if (conversation) {
           conversation.messages.push(canonicalMessageMirror({ messageId: sent.messageId, externalMessageId: sent.externalMessageId,
             clientAttemptId: input.clientAttemptId, conversationId: input.conversationId, clientId: ctx.tenantId,
-            provider: "evolution", integrationId: outboundConversation.integrationId, direction: "outbound", messageType: input.kind,
+            provider: outboundProvider, integrationId: outboundConversation.integrationId, direction: "outbound", messageType: input.kind,
             sender: "agent", senderUserId: ctx.operationalUserId, senderNameSnapshot: operatorName, text: summary,
             status: sent.status, timestamp: sentAt, legacyMessage: outgoingMessage, replyToMessageId: input.replyToMessageId ?? null,
             mediaReference }) as Conversation["messages"][number]);

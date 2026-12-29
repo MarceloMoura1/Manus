@@ -870,5 +870,128 @@ describe("Integrações de Mensagens no Atendimento (Facebook, Instagram e OLX)"
     expect(savedContact.avatar_url).toBe("https://scontent.cdninstagram.com/avatar.jpg");
     expect(executedSql.some((s) => /\bwa_/.test(s))).toBe(false);
   });
+
+  it("exige HMAC-SHA256 estrito quando appSecretEncrypted está configurado, usa Authorization Bearer no perfil, descarta is_echo em changes[] e extrai mídia inbound", async () => {
+    const { pool, integrations } = createInMemoryChannelAttendancePool();
+    const jcClientId = "cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3";
+    const appSecret = "meta-app-secret-ultra-seguro";
+
+    integrations.set(`${jcClientId}::instagram`, {
+      client_id: jcClientId,
+      provider: "instagram",
+      enabled: 1,
+      status: "active",
+      identifier: "17841424014547710",
+      credential_encrypted: encryptIntegrationCredential("EAA_TOKEN_EXEMPLO"),
+      config_json: JSON.stringify({
+        appSecretEncrypted: encryptIntegrationCredential(appSecret),
+      }),
+    });
+
+    const payloadObj = {
+      object: "instagram",
+      entry: [
+        {
+          id: "17841424014547710",
+          messaging: [
+            {
+              sender: { id: "2952891881746493" },
+              recipient: { id: "17841424014547710" },
+              timestamp: 1735400100000,
+              message: {
+                mid: "mid.ig.img.1",
+                attachments: [
+                  {
+                    type: "image",
+                    payload: { url: "https://lookaside.fbsbx.com/ig_messaging_cdn/foto.jpg" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const rawBody = Buffer.from(JSON.stringify(payloadObj), "utf8");
+    const validSig = `sha256=${createHmac("sha256", appSecret).update(rawBody).digest("hex")}`;
+    const forgedSig = `sha256=${"a".repeat(64)}`;
+
+    // Assinatura válida passa
+    const authOk = await authenticateChannelWebhookRequest(
+      {
+        clientId: jcClientId,
+        provider: "instagram",
+        signatureHeader: validSig,
+        rawBody,
+        parsedBody: payloadObj,
+      },
+      pool
+    );
+    expect(authOk).toEqual({ ok: true, httpStatus: 200 });
+
+    // Assinatura forjada (mesmo com 64 hex e entry.id batendo) é rejeitada com 401
+    const authInvalid = await authenticateChannelWebhookRequest(
+      {
+        clientId: jcClientId,
+        provider: "instagram",
+        signatureHeader: forgedSig,
+        rawBody,
+        parsedBody: payloadObj,
+      },
+      pool
+    );
+    expect(authInvalid.ok).toBe(false);
+    expect(authInvalid.httpStatus).toBe(401);
+
+    // fetchInstagramSenderProfile envia token via header Authorization: Bearer e nunca na query string
+    let capturedUrl = "";
+    let capturedAuthHeader = "";
+    await fetchInstagramSenderProfile({
+      senderId: "2952891881746493",
+      accessToken: "EAA_SECRET_TOKEN_BEARER",
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        capturedUrl = url;
+        capturedAuthHeader = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+        return new Response(
+          JSON.stringify({ name: "Marcelo", username: "marceelom_" }),
+          { status: 200 }
+        );
+      }) as any,
+    });
+    expect(capturedUrl).not.toContain("access_token=");
+    expect(capturedUrl).not.toContain("EAA_SECRET_TOKEN_BEARER");
+    expect(capturedAuthHeader).toBe("Bearer EAA_SECRET_TOKEN_BEARER");
+
+    // Descarta is_echo em entry[].changes[] e extrai mídia inbound sem texto puro
+    const extracted = extractInboundChannelMessages("instagram", payloadObj);
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0]).toMatchObject({
+      provider: "instagram",
+      externalMessageId: "mid.ig.img.1",
+      messageType: "image",
+      text: "[Imagem]",
+      mediaUrl: "https://lookaside.fbsbx.com/ig_messaging_cdn/foto.jpg",
+    });
+
+    const echoChanges = extractInboundChannelMessages("instagram", {
+      object: "instagram",
+      entry: [
+        {
+          id: "17841424014547710",
+          changes: [
+            {
+              field: "messages",
+              value: {
+                sender: { id: "17841424014547710" },
+                timestamp: 1735400110,
+                message: { mid: "mid.ig.echo.changes", text: "Eco do bot", is_echo: true },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(echoChanges).toHaveLength(0);
+  });
 });
 

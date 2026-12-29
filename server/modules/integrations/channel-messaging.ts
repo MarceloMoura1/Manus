@@ -26,6 +26,9 @@ export interface NormalizedInboundChannelMessage {
   text: string;
   timestamp: Date;
   listingTitle?: string | null;
+  messageType?: "text" | "image" | "video" | "audio" | "document" | "sticker";
+  mediaUrl?: string | null;
+  mediaMimeType?: string | null;
 }
 
 export interface InstagramSenderProfile {
@@ -89,12 +92,12 @@ export async function fetchInstagramSenderProfile(params: {
   const timeoutMs = params.timeoutMs ?? 4_000;
   const endpoints = accessToken.startsWith("IG")
     ? [
-        `https://graph.instagram.com/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
+        `https://graph.instagram.com/${encodeURIComponent(senderId)}?fields=name,username,profile_pic`,
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(senderId)}?fields=name,username,profile_pic`,
       ]
     : [
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
-        `https://graph.instagram.com/${encodeURIComponent(senderId)}?fields=name,username,profile_pic&access_token=${encodeURIComponent(accessToken)}`,
+        `https://graph.facebook.com/v21.0/${encodeURIComponent(senderId)}?fields=name,username,profile_pic`,
+        `https://graph.instagram.com/${encodeURIComponent(senderId)}?fields=name,username,profile_pic`,
       ];
 
   for (const url of endpoints) {
@@ -103,7 +106,10 @@ export async function fetchInstagramSenderProfile(params: {
     try {
       const response = await fetchImpl(url, {
         method: "GET",
-        headers: { Accept: "application/json" },
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
         signal: controller.signal,
       });
       if (!response.ok) continue;
@@ -191,6 +197,46 @@ function cleanChannelLabel(provider: AttendanceMessagingIntegrationId): string {
   return "OLX";
 }
 
+function extractMetaAttachment(
+  attachmentsRaw: unknown
+): {
+  messageType: "image" | "video" | "audio" | "document" | "sticker";
+  mediaUrl: string | null;
+  fallbackLabel: string;
+} | null {
+  if (!Array.isArray(attachmentsRaw) || attachmentsRaw.length === 0) return null;
+  for (const raw of attachmentsRaw) {
+    if (!raw || typeof raw !== "object") continue;
+    const att = raw as Record<string, unknown>;
+    const rawType = String(att.type ?? "").trim().toLowerCase();
+    const payload =
+      att.payload && typeof att.payload === "object"
+        ? (att.payload as Record<string, unknown>)
+        : {};
+    const rawUrl = typeof payload.url === "string" ? payload.url.trim() : "";
+    const mediaUrl = isSafeContactAvatarUrl(rawUrl) ? rawUrl : null;
+    if (rawType === "image") {
+      return { messageType: "image", mediaUrl, fallbackLabel: "[Imagem]" };
+    }
+    if (rawType === "video" || rawType === "ig_reel") {
+      return { messageType: "video", mediaUrl, fallbackLabel: "[Vídeo]" };
+    }
+    if (rawType === "audio") {
+      return { messageType: "audio", mediaUrl, fallbackLabel: "[Áudio]" };
+    }
+    if (rawType === "file") {
+      return { messageType: "document", mediaUrl, fallbackLabel: "[Documento]" };
+    }
+    if (rawType === "sticker") {
+      return { messageType: "sticker", mediaUrl, fallbackLabel: "[Figurinha]" };
+    }
+    if (mediaUrl) {
+      return { messageType: "image", mediaUrl, fallbackLabel: "[Mídia]" };
+    }
+  }
+  return null;
+}
+
 /**
  * Normaliza payloads de entrada de Facebook Messenger, Instagram Direct e OLX
  * para o formato canônico de mensagens do Atendimento do MegaDesk.
@@ -217,7 +263,9 @@ export function extractInboundChannelMessages(
             ? (m.message as Record<string, unknown>)
             : null);
           if (!msgObj || msgObj.is_echo) continue;
-          const text = typeof msgObj.text === "string" ? msgObj.text.trim() : "";
+          const rawText = typeof msgObj.text === "string" ? msgObj.text.trim() : "";
+          const attachment = extractMetaAttachment(msgObj.attachments);
+          const text = rawText || attachment?.fallbackLabel || "";
           if (!text) continue;
 
           const senderObj = (m.sender && typeof m.sender === "object"
@@ -243,6 +291,8 @@ export function extractInboundChannelMessages(
             senderPhone: "",
             text,
             timestamp: parseTimestamp(m.timestamp),
+            messageType: attachment ? attachment.messageType : "text",
+            mediaUrl: attachment?.mediaUrl ?? null,
           });
         }
       }
@@ -261,12 +311,15 @@ export function extractInboundChannelMessages(
             val.message && typeof val.message === "object"
               ? (val.message as Record<string, unknown>)
               : null;
-          const text =
+          if (msgObj?.is_echo || val.is_echo) continue;
+          const rawText =
             typeof msgObj?.text === "string"
               ? msgObj.text.trim()
               : typeof val.text === "string"
                 ? val.text.trim()
                 : "";
+          const attachment = extractMetaAttachment(msgObj?.attachments ?? val.attachments);
+          const text = rawText || attachment?.fallbackLabel || "";
           if (!text) continue;
           const senderObj =
             val.sender && typeof val.sender === "object"
@@ -293,6 +346,8 @@ export function extractInboundChannelMessages(
             senderPhone: "",
             text,
             timestamp: parseTimestamp(val.timestamp),
+            messageType: attachment ? attachment.messageType : "text",
+            mediaUrl: attachment?.mediaUrl ?? null,
           });
         }
       }
@@ -472,9 +527,19 @@ export async function authenticateChannelWebhookRequest(
 
   // 2. X-Hub-Signature-256 ou X-MegaDesk-Signature (HMAC-SHA256 do payload)
   const rawSig = String(params.signatureHeader ?? "").trim();
+  const configuredAppSecrets = [storedAppSecret, envMetaAppSecret].filter(
+    (v): v is string => typeof v === "string" && v.length > 0
+  );
+  const hasConfiguredAppSecret = configuredAppSecrets.length > 0;
+
   if (rawSig && params.rawBody) {
     const cleanSig = rawSig.replace(/^sha256=/i, "").trim().toLowerCase();
-    for (const secret of candidateSecrets) {
+    const hmacSecrets =
+      hasConfiguredAppSecret && (params.provider === "instagram" || params.provider === "facebook")
+        ? configuredAppSecrets
+        : candidateSecrets;
+
+    for (const secret of hmacSecrets) {
       const expectedSig = createHmac("sha256", secret)
         .update(params.rawBody)
         .digest("hex")
@@ -484,11 +549,17 @@ export async function authenticateChannelWebhookRequest(
       }
     }
 
+    if (hasConfiguredAppSecret) {
+      return {
+        ok: false,
+        httpStatus: 401,
+        reason: "Assinatura HMAC-SHA256 inválida para o App Secret configurado.",
+      };
+    }
+
     // 3. Fallback seguro para Meta POST (Instagram/Facebook) quando o App Secret ainda não foi configurado,
     // exigindo header X-Hub-Signature-256 sintaticamente válido (64 hex), integração ativa + vínculo exato com a conta do tenant (ou evento oficial de Teste entry.id="0").
-    const hasConfiguredAppSecret = Boolean(storedAppSecret || envMetaAppSecret);
     if (
-      !hasConfiguredAppSecret &&
       /^[a-f0-9]{64}$/.test(cleanSig) &&
       isValidMetaPayloadForTenant({
         provider: params.provider,
@@ -710,6 +781,16 @@ export async function ingestInboundChannelMessage(
 
     // 3. Persistir mensagem canônica com idempotência por external_message_id
     const messageId = `msg-${randomUUID()}`;
+    const canonicalType = message.messageType ?? "text";
+    const safeMediaUrl = isSafeContactAvatarUrl(message.mediaUrl) ? message.mediaUrl!.trim() : null;
+    const mediaReference = safeMediaUrl
+      ? {
+          kind: canonicalType,
+          url: safeMediaUrl,
+          source: `${provider}_inbound`,
+          ...(message.mediaMimeType ? { mimeType: message.mediaMimeType } : {}),
+        }
+      : null;
     const persisted = await persistCanonicalMessage(connection, {
       messageId,
       conversationId,
@@ -718,16 +799,19 @@ export async function ingestInboundChannelMessage(
       provider,
       integrationId,
       direction: "inbound",
-      messageType: "text",
+      messageType: canonicalType,
       sender: "customer",
       senderNameSnapshot: effectiveSenderName,
       text: message.text,
       status: "received",
       timestamp: message.timestamp,
+      mediaReference,
       legacyMessage: {
         senderName: effectiveSenderName,
         channel: provider,
         provider,
+        type: canonicalType,
+        ...(safeMediaUrl ? { mediaUrl: safeMediaUrl } : {}),
         ...(message.listingTitle ? { listingTitle: message.listingTitle } : {}),
       },
       incrementUnread: true,
@@ -803,9 +887,10 @@ export async function ingestInboundChannelMessage(
             from: "customer",
             sender: "customer",
             direction: "inbound",
-            type: "text",
+            type: canonicalType,
             text: message.text,
             message: message.text,
+            ...(safeMediaUrl ? { mediaUrl: safeMediaUrl } : {}),
             timestamp: message.timestamp.toISOString(),
             status: "received",
             senderName: effectiveSenderName,
@@ -820,6 +905,7 @@ export async function ingestInboundChannelMessage(
     const shouldTriggerBot =
       params.triggerBot !== false &&
       provider === "instagram" &&
+      canonicalType === "text" &&
       Boolean(message.text?.trim()) &&
       (createdConversation || String(existingConvs?.[0]?.status ?? "") === "bot") &&
       process.env.NODE_ENV !== "test";

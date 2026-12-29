@@ -148,8 +148,11 @@ export async function sendInstagramDirectMedia(
   params: {
     clientId: string;
     recipientId: string;
-    mediaUrl: string;
-    kind: "image" | "video" | "audio" | "document";
+    mediaUrl?: string;
+    bytes?: Buffer;
+    mimeType?: string;
+    fileName?: string;
+    kind: "image" | "video" | "audio" | "document" | "sticker";
     caption?: string;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
@@ -158,18 +161,41 @@ export async function sendInstagramDirectMedia(
 ): Promise<{ externalMessageId?: string }> {
   const safeClientId = params.clientId.trim();
   const recipientId = params.recipientId.replace(/\D/g, "").trim();
-  const mediaUrl = params.mediaUrl.trim();
+  const mediaUrl = (params.mediaUrl ?? "").trim();
+  const hasBytes = Buffer.isBuffer(params.bytes) && params.bytes.length > 0;
   if (!safeClientId || !recipientId) {
     throw new Error("Parâmetros obrigatórios ausentes para envio de mídia no Instagram.");
   }
 
-  // Instagram Graph API aceita anexos por URL HTTPS pública (image, video, audio); para documento ou URL relativa, envia legenda/link como texto.
+  // Instagram Graph API aceita anexos (image, video, audio) via URL HTTPS pública ou multipart filedata.
   const igAttachmentType =
     params.kind === "image" || params.kind === "video" || params.kind === "audio"
       ? params.kind
       : null;
 
-  if (!igAttachmentType || !/^https:\/\//i.test(mediaUrl)) {
+  if (!igAttachmentType) {
+    if (hasBytes) {
+      throw new Error(
+        "Instagram Graph API falhou ao enviar mídia: o Instagram aceita apenas imagem, vídeo ou áudio (documentos e figurinhas não são suportados)."
+      );
+    }
+    const fallbackText = [params.caption?.trim(), /^https?:\/\//i.test(mediaUrl) ? mediaUrl : ""]
+      .filter(Boolean)
+      .join("\n");
+    if (!fallbackText) return {};
+    return sendInstagramDirectText(
+      {
+        clientId: safeClientId,
+        recipientId,
+        text: fallbackText,
+        fetchImpl: params.fetchImpl,
+        timeoutMs: params.timeoutMs,
+      },
+      pool
+    );
+  }
+
+  if (!hasBytes && !/^https:\/\//i.test(mediaUrl)) {
     const fallbackText = [params.caption?.trim(), /^https?:\/\//i.test(mediaUrl) ? mediaUrl : ""]
       .filter(Boolean)
       .join("\n");
@@ -205,7 +231,7 @@ export async function sendInstagramDirectMedia(
   }
 
   const fetchImpl = params.fetchImpl ?? fetch;
-  const timeoutMs = params.timeoutMs ?? 12_000;
+  const timeoutMs = params.timeoutMs ?? 15_000;
   const graphBase = accessToken.startsWith("IG")
     ? "https://graph.instagram.com/v21.0"
     : "https://graph.facebook.com/v21.0";
@@ -216,23 +242,49 @@ export async function sendInstagramDirectMedia(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let externalMessageId: string | undefined;
   try {
-    const response = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        recipient: { id: recipientId },
-        message: {
+    let response: Response;
+    if (hasBytes && params.bytes) {
+      const form = new FormData();
+      form.append("recipient", JSON.stringify({ id: recipientId }));
+      form.append(
+        "message",
+        JSON.stringify({
           attachment: {
             type: igAttachmentType,
-            payload: { url: mediaUrl, is_reusable: true },
+            payload: { is_reusable: true },
           },
+        })
+      );
+      const safeMime = (params.mimeType || "application/octet-stream").trim();
+      const safeName = (params.fileName || `${igAttachmentType}.bin`).trim();
+      form.append("filedata", new Blob([new Uint8Array(params.bytes)], { type: safeMime }), safeName);
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
         },
-      }),
-      signal: controller.signal,
-    });
+        body: form,
+        signal: controller.signal,
+      });
+    } else {
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          recipient: { id: recipientId },
+          message: {
+            attachment: {
+              type: igAttachmentType,
+              payload: { url: mediaUrl, is_reusable: true },
+            },
+          },
+        }),
+        signal: controller.signal,
+      });
+    }
     const body = (await response.json().catch(() => null)) as Record<string, any> | null;
     if (!response.ok) {
       const apiErr = body?.error?.message || `HTTP ${response.status}`;

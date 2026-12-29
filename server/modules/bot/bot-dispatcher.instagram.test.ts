@@ -256,5 +256,60 @@ describe("Instagram Bot Dispatcher (sendInstagramDirectText / sendInstagramDirec
       )
     ).toContain("Instagram Graph API falhou");
   });
+
+  it("envia anexo binário via multipart FormData (image/video/audio) e bloqueia tipos não suportados no Instagram", async () => {
+    const encrypted = encryptIntegrationCredential("EAATestMultipartToken");
+    const { pool } = createIntegrationMockPool({
+      "tenant-jc": {
+        enabled: 1,
+        identifier: "17841424014547710",
+        credential_encrypted: encrypted,
+      },
+    });
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ message_id: "m_ig_bin_001" }),
+    });
+
+    const res = await sendInstagramDirectMedia(
+      {
+        clientId: "tenant-jc",
+        recipientId: "2952891881746493",
+        bytes: Buffer.from("fake-jpeg-bytes"),
+        mimeType: "image/jpeg",
+        fileName: "orcamento.jpg",
+        kind: "image",
+        fetchImpl: mockFetch as any,
+      },
+      pool
+    );
+
+    expect(res).toEqual({ externalMessageId: "m_ig_bin_001" });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe("https://graph.facebook.com/v21.0/17841424014547710/messages");
+    expect(init.headers.Authorization).toBe("Bearer EAATestMultipartToken");
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.body as FormData).get("recipient")).toBe(
+      JSON.stringify({ id: "2952891881746493" })
+    );
+
+    await expect(
+      sendInstagramDirectMedia(
+        {
+          clientId: "tenant-jc",
+          recipientId: "2952891881746493",
+          bytes: Buffer.from("pdf-bytes"),
+          mimeType: "application/pdf",
+          fileName: "proposta.pdf",
+          kind: "document",
+          fetchImpl: mockFetch as any,
+        },
+        pool
+      )
+    ).rejects.toThrow(/imagem, vídeo ou áudio/i);
+  });
 });
 
