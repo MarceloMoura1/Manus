@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { getPool } from "../../db";
-import { botDispatcherService } from "./bot-dispatcher.service";
+import { botDispatcherService, type BotDispatcherProvider } from "./bot-dispatcher.service";
 import { evoSendPresence } from "../../evolution/client";
 import { instanceNameFor } from "../../evolution/session-store";
 import { getBotSettings } from "./bot-settings.service";
@@ -110,10 +110,68 @@ export async function checkBotEligibility(tenantId: string, conversationId: stri
   return { eligible: true };
 }
 
-/** Indicador "digitando..." via Evolution — apenas quando o bot começa a processar/enviar. */
-export async function sendBotComposing(input: { tenantId: string; phone: string }): Promise<void> {
+async function resolveConversationDispatchTarget(
+  tenantId: string,
+  conversationId: string,
+  fallbackRecipient: string
+): Promise<{
+  provider: BotDispatcherProvider;
+  integrationId: string;
+  recipient: string;
+}> {
   try {
-    await evoSendPresence(instanceNameFor(input.tenantId), input.phone.replace(/\D/g, ""), "composing", 2500);
+    const pool = getPool();
+    const [rows] = (await pool.execute(
+      `SELECT c.channel, c.provider, c.integration_id, ct.external_identity
+       FROM megadesk_domain_conversations c
+       LEFT JOIN megadesk_conversation_contacts ct
+         ON ct.contact_id = c.contact_id AND ct.client_id = c.client_id
+       WHERE c.conversation_id = ? AND c.client_id = ?
+       LIMIT 1`,
+      [conversationId, tenantId]
+    )) as any[];
+    const row = rows?.[0];
+    const ch = String(row?.channel ?? "").trim().toLowerCase();
+    const prov = String(row?.provider ?? "").trim().toLowerCase();
+    if (ch === "instagram" || prov === "instagram") {
+      const igsid = String(row?.external_identity ?? fallbackRecipient).replace(/\D/g, "").trim();
+      return {
+        provider: "instagram",
+        integrationId:
+          typeof row?.integration_id === "string" && row.integration_id.trim()
+            ? row.integration_id.trim()
+            : `integration:instagram:${tenantId}`,
+        recipient: igsid || fallbackRecipient,
+      };
+    }
+  } catch {
+    // fallback seguro para Evolution API
+  }
+  return {
+    provider: "evolution",
+    integrationId: `megadesk-${tenantId}`,
+    recipient: fallbackRecipient,
+  };
+}
+
+/** Indicador "digitando..." via Evolution — apenas para conversas WhatsApp/Evolution. */
+export async function sendBotComposing(input: {
+  tenantId: string;
+  phone: string;
+  conversationId?: string;
+}): Promise<void> {
+  try {
+    if (input.conversationId) {
+      const target = await resolveConversationDispatchTarget(
+        input.tenantId,
+        input.conversationId,
+        input.phone
+      );
+      if (target.provider !== "evolution") return;
+    }
+    const cleanPhone = input.phone.replace(/\D/g, "");
+    if (!cleanPhone) return;
+    await evoSendPresence(instanceNameFor(input.tenantId), cleanPhone, "composing", 2500);
   } catch (err: any) {
     console.warn(`[BotComposing] Não foi possível enviar presença composing tenant=${input.tenantId}:`, err?.message || err);
   }
@@ -137,7 +195,7 @@ export interface DeliverBotMessageInput {
   media?: DeliverBotMediaInput;
 }
 
-/** Envia uma mensagem do robô (texto ou mídia) pelo WhatsApp, grava no histórico e notifica a tela de atendimento. */
+/** Envia uma mensagem do robô (texto ou mídia) pelo canal da conversa (WhatsApp/Evolution ou Instagram), grava no histórico e notifica a tela de atendimento. */
 export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<void> {
   const { tenantId, conversationId, phone, media } = input;
   const text = (input.text || "").trim();
@@ -145,22 +203,23 @@ export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<
   if (!text && !media) return;
 
   const pool = getPool();
+  const target = await resolveConversationDispatchTarget(tenantId, conversationId, phone);
   const botMessageId = `msg-bot-${randomUUID()}`;
   const now = new Date();
   const timeLabel = formatBrasiliaTimeLabel(now);
 
   if (media) {
-    console.log(`[BotDispatcher] Despachando mídia ${media.type} para tenant=${tenantId} conv=${conversationId} url=${media.url}`);
+    console.log(`[BotDispatcher] Despachando mídia ${media.type} via ${target.provider} para tenant=${tenantId} conv=${conversationId} url=${media.url}`);
     const dispatched = await botDispatcherService.sendMediaMessage({
       tenantId,
-      to: phone,
+      to: target.recipient,
       mediaUrl: media.url,
       bytesBase64: media.bytesBase64,
       kind: media.type,
       caption: media.caption || text,
       fileName: media.fileName,
       mimeType: media.mimeType,
-      provider: "evolution",
+      provider: target.provider,
     });
 
     const displayMsg = media.caption || text || media.fileName || `[${media.type.toUpperCase()}]`;
@@ -181,12 +240,13 @@ export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<
       `INSERT INTO megadesk_domain_conversations_messages
        (message_id, conversation_id, client_id, provider, integration_id, external_message_id,
         direction, message_type, sender, sender_name_snapshot, message, media_reference, status, timestamp, updated_at)
-       VALUES (?, ?, ?, 'evolution', ?, ?, 'outbound', ?, 'bot', 'Bot Virtual', ?, ?, 'sent', NOW(), NOW())`,
+       VALUES (?, ?, ?, ?, ?, ?, 'outbound', ?, 'bot', 'Bot Virtual', ?, ?, 'sent', NOW(), NOW())`,
       [
         botMessageId,
         conversationId,
         tenantId,
-        `megadesk-${tenantId}`,
+        target.provider,
+        target.integrationId,
         dispatched?.externalMessageId || null,
         media.type,
         displayMsg,
@@ -223,16 +283,21 @@ export async function deliverBotMessage(input: DeliverBotMessageInput): Promise<
   }
 
   // Envio de Texto
-  console.log(`[BotDispatcher] Enviando resposta do bot tenant=${tenantId} conv=${conversationId} chars=${text.length}`);
-  const dispatched = await botDispatcherService.sendTextMessage({ tenantId, to: phone, text, provider: "evolution" });
-  console.log(`[BotDispatcher] Resposta entregue à Evolution API tenant=${tenantId} conv=${conversationId}`);
+  console.log(`[BotDispatcher] Enviando resposta do bot via ${target.provider} tenant=${tenantId} conv=${conversationId} chars=${text.length}`);
+  const dispatched = await botDispatcherService.sendTextMessage({
+    tenantId,
+    to: target.recipient,
+    text,
+    provider: target.provider,
+  });
+  console.log(`[BotDispatcher] Resposta entregue via ${target.provider} tenant=${tenantId} conv=${conversationId}`);
 
   await pool.execute(
     `INSERT INTO megadesk_domain_conversations_messages
      (message_id, conversation_id, client_id, provider, integration_id, external_message_id,
       direction, message_type, sender, sender_name_snapshot, message, status, timestamp, updated_at)
-     VALUES (?, ?, ?, 'evolution', ?, ?, 'outbound', 'text', 'bot', 'Bot Virtual', ?, 'sent', NOW(), NOW())`,
-    [botMessageId, conversationId, tenantId, `megadesk-${tenantId}`, dispatched?.externalMessageId || null, text]
+     VALUES (?, ?, ?, ?, ?, ?, 'outbound', 'text', 'bot', 'Bot Virtual', ?, 'sent', NOW(), NOW())`,
+    [botMessageId, conversationId, tenantId, target.provider, target.integrationId, dispatched?.externalMessageId || null, text]
   );
   await pool.execute(
     `UPDATE megadesk_domain_conversations

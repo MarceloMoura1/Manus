@@ -10,19 +10,23 @@ import { instanceNameFor } from "../../evolution/session-store";
 import { sendTextMessage } from "../whatsapp/meta/graph-api";
 import { listWaAccounts } from "../whatsapp/repositories/whatsapp.repo";
 import { getTypebotStorageDir, detectMimeType } from "./typebot-storage-proxy";
+import { getPool } from "../../db";
+import { decryptIntegrationCredential, type QueryExecutor } from "../integrations/service";
+
+export type BotDispatcherProvider = "evolution" | "meta_cloud" | "instagram";
 
 export interface WhatsAppSender {
   sendMessage(
     tenantId: string,
     toPhone: string,
     text: string,
-    provider: "evolution" | "meta_cloud"
+    provider: BotDispatcherProvider
   ): Promise<{ externalMessageId?: string } | void>;
   sendTextMessage(options: {
     tenantId: string;
     to: string;
     text: string;
-    provider?: "evolution" | "meta_cloud";
+    provider?: BotDispatcherProvider;
   }): Promise<{ externalMessageId?: string } | void>;
   sendMediaMessage?(options: {
     tenantId: string;
@@ -33,8 +37,203 @@ export interface WhatsAppSender {
     caption?: string;
     fileName?: string;
     mimeType?: string;
-    provider?: "evolution" | "meta_cloud";
+    provider?: BotDispatcherProvider;
   }): Promise<{ externalMessageId?: string } | void>;
+}
+
+/**
+ * Envia mensagem de texto pelo Instagram Messaging API (Graph API) usando o token cifrado
+ * da integração `instagram` isolada por `client_id` (sem tocar em `wa_*`).
+ */
+export async function sendInstagramDirectText(
+  params: {
+    clientId: string;
+    recipientId: string;
+    text: string;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<{ externalMessageId?: string }> {
+  const safeClientId = params.clientId.trim();
+  const recipientId = params.recipientId.replace(/\D/g, "").trim();
+  const text = params.text.trim();
+  if (!safeClientId || !recipientId || !text) {
+    throw new Error("Parâmetros obrigatórios ausentes para envio no Instagram.");
+  }
+
+  const [rows] = (await pool.execute(
+    `SELECT enabled, identifier, credential_encrypted
+     FROM megadesk_tenant_integrations
+     WHERE client_id = ? AND provider = 'instagram'
+     LIMIT 1`,
+    [safeClientId]
+  )) as any[];
+  const row = rows?.[0];
+  if (!row || !Boolean(row.enabled) || !row.credential_encrypted) {
+    throw new Error(
+      `Integração Instagram não está ativa ou sem token configurado para o tenant ${safeClientId}.`
+    );
+  }
+
+  const accessToken = decryptIntegrationCredential(row.credential_encrypted);
+  if (!accessToken) {
+    throw new Error(`Falha ao decifrar token do Instagram para o tenant ${safeClientId}.`);
+  }
+
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const timeoutMs = params.timeoutMs ?? 10_000;
+  const graphBase = accessToken.startsWith("IG")
+    ? "https://graph.instagram.com/v21.0"
+    : "https://graph.facebook.com/v21.0";
+  const url = `${graphBase}/me/messages`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        recipient: { id: recipientId },
+        message: { text },
+      }),
+      signal: controller.signal,
+    });
+    const body = (await response.json().catch(() => null)) as Record<string, any> | null;
+    if (!response.ok) {
+      const apiErr = body?.error?.message || `HTTP ${response.status}`;
+      throw new Error(`Instagram Graph API falhou ao enviar mensagem: ${apiErr}`);
+    }
+    return {
+      externalMessageId:
+        typeof body?.message_id === "string" && body.message_id.trim()
+          ? body.message_id.trim()
+          : undefined,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function sendInstagramDirectMedia(
+  params: {
+    clientId: string;
+    recipientId: string;
+    mediaUrl: string;
+    kind: "image" | "video" | "audio" | "document";
+    caption?: string;
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<{ externalMessageId?: string }> {
+  const safeClientId = params.clientId.trim();
+  const recipientId = params.recipientId.replace(/\D/g, "").trim();
+  const mediaUrl = params.mediaUrl.trim();
+  if (!safeClientId || !recipientId) {
+    throw new Error("Parâmetros obrigatórios ausentes para envio de mídia no Instagram.");
+  }
+
+  // Instagram Graph API aceita anexos por URL HTTPS pública (image, video, audio); para documento ou URL relativa, envia legenda/link como texto.
+  const igAttachmentType =
+    params.kind === "image" || params.kind === "video" || params.kind === "audio"
+      ? params.kind
+      : null;
+
+  if (!igAttachmentType || !/^https:\/\//i.test(mediaUrl)) {
+    const fallbackText = [params.caption?.trim(), /^https?:\/\//i.test(mediaUrl) ? mediaUrl : ""]
+      .filter(Boolean)
+      .join("\n");
+    if (!fallbackText) return {};
+    return sendInstagramDirectText(
+      {
+        clientId: safeClientId,
+        recipientId,
+        text: fallbackText,
+        fetchImpl: params.fetchImpl,
+        timeoutMs: params.timeoutMs,
+      },
+      pool
+    );
+  }
+
+  const [rows] = (await pool.execute(
+    `SELECT enabled, credential_encrypted
+     FROM megadesk_tenant_integrations
+     WHERE client_id = ? AND provider = 'instagram'
+     LIMIT 1`,
+    [safeClientId]
+  )) as any[];
+  const row = rows?.[0];
+  if (!row || !Boolean(row.enabled) || !row.credential_encrypted) {
+    throw new Error(
+      `Integração Instagram não está ativa ou sem token configurado para o tenant ${safeClientId}.`
+    );
+  }
+  const accessToken = decryptIntegrationCredential(row.credential_encrypted);
+  if (!accessToken) {
+    throw new Error(`Falha ao decifrar token do Instagram para o tenant ${safeClientId}.`);
+  }
+
+  const fetchImpl = params.fetchImpl ?? fetch;
+  const timeoutMs = params.timeoutMs ?? 12_000;
+  const graphBase = accessToken.startsWith("IG")
+    ? "https://graph.instagram.com/v21.0"
+    : "https://graph.facebook.com/v21.0";
+  const url = `${graphBase}/me/messages`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let externalMessageId: string | undefined;
+  try {
+    const response = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        recipient: { id: recipientId },
+        message: {
+          attachment: {
+            type: igAttachmentType,
+            payload: { url: mediaUrl, is_reusable: true },
+          },
+        },
+      }),
+      signal: controller.signal,
+    });
+    const body = (await response.json().catch(() => null)) as Record<string, any> | null;
+    if (!response.ok) {
+      const apiErr = body?.error?.message || `HTTP ${response.status}`;
+      throw new Error(`Instagram Graph API falhou ao enviar mídia: ${apiErr}`);
+    }
+    externalMessageId =
+      typeof body?.message_id === "string" && body.message_id.trim()
+        ? body.message_id.trim()
+        : undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (params.caption?.trim()) {
+    await sendInstagramDirectText(
+      {
+        clientId: safeClientId,
+        recipientId,
+        text: params.caption.trim(),
+        fetchImpl: params.fetchImpl,
+        timeoutMs: params.timeoutMs,
+      },
+      pool
+    ).catch(() => undefined);
+  }
+
+  return { externalMessageId };
 }
 
 export class BotDispatcherService implements WhatsAppSender {
@@ -45,7 +244,7 @@ export class BotDispatcherService implements WhatsAppSender {
     tenantId: string;
     to: string;
     text: string;
-    provider?: "evolution" | "meta_cloud";
+    provider?: BotDispatcherProvider;
   }): Promise<{ externalMessageId?: string } | void> {
     return this.sendMessage(options.tenantId, options.to, options.text, options.provider || "evolution");
   }
@@ -57,7 +256,7 @@ export class BotDispatcherService implements WhatsAppSender {
     tenantId: string,
     toPhone: string,
     text: string,
-    provider: "evolution" | "meta_cloud"
+    provider: BotDispatcherProvider
   ): Promise<{ externalMessageId?: string } | void> {
     if (!tenantId || !tenantId.trim()) {
       throw new Error("tenantId é obrigatório para envio de mensagem do bot.");
@@ -71,7 +270,7 @@ export class BotDispatcherService implements WhatsAppSender {
 
     const cleanPhone = toPhone.replace(/\D/g, "");
     if (!cleanPhone) {
-      throw new Error("Número de telefone de destino inválido.");
+      throw new Error("Identificador de destino inválido.");
     }
 
     if (provider === "evolution") {
@@ -84,11 +283,19 @@ export class BotDispatcherService implements WhatsAppSender {
       return;
     }
 
+    if (provider === "instagram") {
+      return sendInstagramDirectText({
+        clientId: tenantId,
+        recipientId: cleanPhone,
+        text,
+      });
+    }
+
     throw new Error(`Provedor não suportado: ${provider}`);
   }
 
   /**
-   * Envia mídia (imagem, vídeo, áudio ou documento PDF) para o destinatário via Evolution API.
+   * Envia mídia (imagem, vídeo, áudio ou documento PDF) para o destinatário via Evolution API ou Instagram.
    */
   async sendMediaMessage(options: {
     tenantId: string;
@@ -99,7 +306,7 @@ export class BotDispatcherService implements WhatsAppSender {
     caption?: string;
     fileName?: string;
     mimeType?: string;
-    provider?: "evolution" | "meta_cloud";
+    provider?: BotDispatcherProvider;
   }): Promise<{ externalMessageId?: string } | void> {
     const { tenantId, to, mediaUrl = "", bytesBase64, kind, caption, fileName, mimeType, provider = "evolution" } = options;
 
@@ -108,7 +315,17 @@ export class BotDispatcherService implements WhatsAppSender {
     if (!mediaUrl.trim() && !bytesBase64?.trim()) throw new Error("mediaUrl ou bytesBase64 é obrigatório.");
 
     const cleanPhone = to.replace(/\D/g, "");
-    if (!cleanPhone) throw new Error("Número de telefone de destino inválido.");
+    if (!cleanPhone) throw new Error("Identificador de destino inválido.");
+
+    if (provider === "instagram") {
+      return sendInstagramDirectMedia({
+        clientId: tenantId,
+        recipientId: cleanPhone,
+        mediaUrl,
+        kind,
+        caption,
+      });
+    }
 
     if (provider === "evolution") {
       const instanceName = instanceNameFor(tenantId);

@@ -73,6 +73,12 @@ vi.mock("../../db", () => ({
       if (q.includes("FROM erp_products")) {
         return [[], []];
       }
+      if (q.includes("FROM megadesk_domain_conversations c")) {
+        return [
+          [{ channel: "whatsapp", provider: "evolution", integration_id: null, external_identity: null }],
+          [],
+        ];
+      }
       return mockPoolExecute(sql, params);
     },
   }),

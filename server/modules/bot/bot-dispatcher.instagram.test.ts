@@ -1,0 +1,230 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  sendInstagramDirectMedia,
+  sendInstagramDirectText,
+} from "./bot-dispatcher.service";
+import { encryptIntegrationCredential, type QueryExecutor } from "../integrations/service";
+
+function createIntegrationMockPool(
+  integrationsByClient: Record<
+    string,
+    { enabled: number; identifier?: string | null; credential_encrypted?: string | null } | null
+  >
+): { pool: QueryExecutor; queries: Array<{ sql: string; params?: any[] }> } {
+  const queries: Array<{ sql: string; params?: any[] }> = [];
+  const pool: QueryExecutor = {
+    async execute(sql: string, params?: any[]) {
+      queries.push({ sql, params });
+      if (sql.includes("FROM megadesk_tenant_integrations")) {
+        const clientId = String(params?.[0] ?? "");
+        const row = integrationsByClient[clientId] ?? null;
+        return [row ? [row] : [], []];
+      }
+      return [[], []];
+    },
+  };
+  return { pool, queries };
+}
+
+describe("Instagram Bot Dispatcher (sendInstagramDirectText / sendInstagramDirectMedia)", () => {
+  it("envia DM de texto via graph.facebook.com/v21.0 para token EAA e retorna message_id sem consultar wa_*", async () => {
+    const encrypted = encryptIntegrationCredential("EAATestPageAccessToken123");
+    const { pool, queries } = createIntegrationMockPool({
+      "tenant-jc": {
+        enabled: 1,
+        identifier: "17841424014547710",
+        credential_encrypted: encrypted,
+      },
+    });
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        recipient_id: "2952891881746493",
+        message_id: "m_ig_out_001",
+      }),
+    });
+
+    const res = await sendInstagramDirectText(
+      {
+        clientId: "tenant-jc",
+        recipientId: "2952891881746493",
+        text: "Olá! Bem-vindo à JC BoxTruss.",
+        fetchImpl: mockFetch as any,
+      },
+      pool
+    );
+
+    expect(res).toEqual({ externalMessageId: "m_ig_out_001" });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = mockFetch.mock.calls[0];
+    expect(url).toBe("https://graph.facebook.com/v21.0/me/messages");
+    expect(init.method).toBe("POST");
+    expect(init.headers.Authorization).toBe("Bearer EAATestPageAccessToken123");
+    expect(JSON.parse(init.body)).toEqual({
+      recipient: { id: "2952891881746493" },
+      message: { text: "Olá! Bem-vindo à JC BoxTruss." },
+    });
+
+    // Garante isolamento: zero acesso a tabelas wa_*
+    expect(queries.some((q) => /\bwa_/i.test(q.sql))).toBe(false);
+    expect(queries[0].params).toEqual(["tenant-jc"]);
+  });
+
+  it("usa graph.instagram.com/v21.0 automaticamente quando o token começa com IG", async () => {
+    const encrypted = encryptIntegrationCredential("IGQTestInstagramToken456");
+    const { pool } = createIntegrationMockPool({
+      "tenant-ig": {
+        enabled: 1,
+        credential_encrypted: encrypted,
+      },
+    });
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ message_id: "m_ig_native_002" }),
+    });
+
+    const res = await sendInstagramDirectText(
+      {
+        clientId: "tenant-ig",
+        recipientId: "1234567890",
+        text: "Resposta direta via Instagram Login",
+        fetchImpl: mockFetch as any,
+      },
+      pool
+    );
+
+    expect(res).toEqual({ externalMessageId: "m_ig_native_002" });
+    expect(mockFetch.mock.calls[0][0]).toBe("https://graph.instagram.com/v21.0/me/messages");
+  });
+
+  it("respeita isolamento estrito por client_id e bloqueia envio quando o tenant não tem Instagram ativo", async () => {
+    const encrypted = encryptIntegrationCredential("EAATestOnlyTenantA");
+    const { pool } = createIntegrationMockPool({
+      "tenant-a": {
+        enabled: 1,
+        credential_encrypted: encrypted,
+      },
+      "tenant-b": {
+        enabled: 0,
+        credential_encrypted: encrypted,
+      },
+    });
+
+    const mockFetch = vi.fn();
+
+    await expect(
+      sendInstagramDirectText(
+        {
+          clientId: "tenant-b",
+          recipientId: "2952891881746493",
+          text: "Não deve enviar",
+          fetchImpl: mockFetch as any,
+        },
+        pool
+      )
+    ).rejects.toThrow(/não está ativa ou sem token configurado/i);
+
+    await expect(
+      sendInstagramDirectText(
+        {
+          clientId: "tenant-inexistente",
+          recipientId: "2952891881746493",
+          text: "Não deve enviar",
+          fetchImpl: mockFetch as any,
+        },
+        pool
+      )
+    ).rejects.toThrow(/não está ativa ou sem token configurado/i);
+
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("propaga erro descritivo quando a Graph API retorna falha", async () => {
+    const encrypted = encryptIntegrationCredential("EAATestExpired");
+    const { pool } = createIntegrationMockPool({
+      "tenant-jc": {
+        enabled: 1,
+        credential_encrypted: encrypted,
+      },
+    });
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({
+        error: { message: "(#10) This message is sent outside of allowed window." },
+      }),
+    });
+
+    await expect(
+      sendInstagramDirectText(
+        {
+          clientId: "tenant-jc",
+          recipientId: "2952891881746493",
+          text: "Teste fora da janela",
+          fetchImpl: mockFetch as any,
+        },
+        pool
+      )
+    ).rejects.toThrow(/outside of allowed window/i);
+  });
+
+  it("envia anexo de imagem HTTPS e legenda opcional via sendInstagramDirectMedia", async () => {
+    const encrypted = encryptIntegrationCredential("EAATestMediaToken");
+    const { pool } = createIntegrationMockPool({
+      "tenant-jc": {
+        enabled: 1,
+        credential_encrypted: encrypted,
+      },
+    });
+
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ message_id: "m_ig_img_001" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ message_id: "m_ig_caption_001" }),
+      });
+
+    const res = await sendInstagramDirectMedia(
+      {
+        clientId: "tenant-jc",
+        recipientId: "2952891881746493",
+        mediaUrl: "https://cdn.megadesk.online/catalogo.jpg",
+        kind: "image",
+        caption: "Confira nosso catálogo!",
+        fetchImpl: mockFetch as any,
+      },
+      pool
+    );
+
+    expect(res).toEqual({ externalMessageId: "m_ig_img_001" });
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({
+      recipient: { id: "2952891881746493" },
+      message: {
+        attachment: {
+          type: "image",
+          payload: {
+            url: "https://cdn.megadesk.online/catalogo.jpg",
+            is_reusable: true,
+          },
+        },
+      },
+    });
+    expect(JSON.parse(mockFetch.mock.calls[1][1].body)).toEqual({
+      recipient: { id: "2952891881746493" },
+      message: { text: "Confira nosso catálogo!" },
+    });
+  });
+});
+

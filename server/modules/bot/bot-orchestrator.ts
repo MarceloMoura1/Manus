@@ -167,7 +167,7 @@ async function dispatchBotConversationMessageInternal(input: BotDispatchInput): 
   const allowAi = botSettings.botFallbackToAi && mode !== "typebot_only";
 
   // Indicador "digitando..." somente quando o bot realmente começa a processar/enviar.
-  await sendBotComposing({ tenantId, phone });
+  await sendBotComposing({ tenantId, conversationId, phone });
 
   // 2. Roteiros com palavra-chave: resposta exata cadastrada (fora de um passo ativo do Typebot e fora da triagem B2B)
   if (!input.isB2bProspecting && !hasActiveTypebotSession(tenantId, conversationId)) {

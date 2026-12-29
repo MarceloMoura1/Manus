@@ -552,6 +552,7 @@ export async function ingestInboundChannelMessage(
       senderId: string;
       accessToken: string;
     }) => Promise<InstagramSenderProfile | null>;
+    triggerBot?: boolean;
   },
   pool: Pick<Pool, "getConnection" | "execute"> = getPool()
 ): Promise<{
@@ -813,6 +814,34 @@ export async function ingestInboundChannelMessage(
       }
     } catch {
       // Melhor esforço pós-commit: persistência já confirmada
+    }
+
+    // 5. Aciona o Bot/Typebot com debounce quando for mensagem de texto no Instagram em conversa na fila BOT
+    const shouldTriggerBot =
+      params.triggerBot !== false &&
+      provider === "instagram" &&
+      Boolean(message.text?.trim()) &&
+      (createdConversation || String(existingConvs?.[0]?.status ?? "") === "bot") &&
+      process.env.NODE_ENV !== "test";
+
+    if (shouldTriggerBot) {
+      setImmediate(async () => {
+        try {
+          const { enqueueDebouncedBotMessage } = await import("../bot/bot-debounce");
+          await enqueueDebouncedBotMessage({
+            tenantId: clientId,
+            conversationId,
+            phone: message.senderId,
+            text: message.text,
+            customerName: effectiveSenderName,
+          });
+        } catch (botErr: any) {
+          console.error(
+            `[ChannelWebhook] Falha ao acionar bot para provider=${provider} clientId=${clientId} conv=${conversationId}:`,
+            botErr?.message || botErr
+          );
+        }
+      });
     }
 
     return {
