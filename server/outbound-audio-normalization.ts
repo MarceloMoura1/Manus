@@ -57,10 +57,16 @@ export function outboundAudioRuntimeExecutable(
 ): string {
   if (platform === "linux") {
     const systemPath = `/usr/bin/${tool}`;
+    if (process.platform !== "linux") return systemPath;
     try {
       if (statSync(systemPath).isFile()) return systemPath;
     } catch {
-      // Fallback seguro para binário empacotado (ffmpeg-static / ffprobe-static) quando /usr/bin/ffmpeg não existir no container
+      // tenta binário empacotado (ffmpeg-static / ffprobe-static) quando /usr/bin/<tool> não existir
+    }
+    try {
+      return packagedAudioExecutable(tool);
+    } catch {
+      return systemPath;
     }
   }
   return packagedAudioExecutable(tool);
