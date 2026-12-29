@@ -6,7 +6,8 @@ import type { CustomerType, CrmWhatsAppIntent } from "../../../shared/crm";
 import { customerTypeToCsv } from "../../../shared/crm";
 import { isValidCpf, isValidCnpj, suggestCustomerType } from "../../../shared/br-documents";
 import { normalizeContactPhone, sameContactPhone } from "../../../shared/contact-phone";
-import { Building2, Phone, Mail, MapPin, Search, Plus, User, Tag, FileText, MessageCircle, Ticket, DollarSign, Package, Paperclip, Clock, Edit3, X, ChevronLeft, ChevronRight, MoreHorizontal, Archive, RotateCcw, Trash2, Briefcase, Hash, Globe, Instagram, Facebook, Smartphone, CheckCircle, XCircle, AlertCircle, MinusCircle, TrendingDown, UploadCloud, Download, RefreshCw, AlertTriangle, CheckCircle2, MessageSquare, PlusCircle, ShoppingCart, ShoppingBag } from "lucide-react";
+import { Building2, Phone, Mail, MapPin, Search, Plus, User, Tag, FileText, MessageCircle, Ticket, DollarSign, Package, Paperclip, Clock, Edit3, X, ChevronLeft, ChevronRight, MoreHorizontal, Archive, RotateCcw, Trash2, Briefcase, Hash, Globe, Instagram, Facebook, Smartphone, CheckCircle, XCircle, AlertCircle, MinusCircle, TrendingDown, UploadCloud, Download, RefreshCw, AlertTriangle, CheckCircle2, MessageSquare, PlusCircle, ShoppingCart, ShoppingBag, ExternalLink } from "lucide-react";
+import { ConversationMedia } from "@/components/ConversationMedia";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -157,6 +158,291 @@ function StatusBadge({ status }: { status: string }) {
       {cfg.icon}
       {cfg.label}
     </span>
+  );
+}
+
+// ─── Helpers e Modal de Visualização de Conversa do Cliente ───────────────────
+export type ClientConversationSummary = {
+  id: string;
+  publicCode?: string | null;
+  channel?: string | null;
+  provider?: string | null;
+  customerName?: string | null;
+  phone?: string | null;
+  company?: string | null;
+  status?: string | null;
+  lastMessage?: string | null;
+  timeLabel?: string | null;
+  createdAt?: string | Date | null;
+  contactId?: string | null;
+  contactDisplayName?: string | null;
+  externalIdentity?: string | null;
+  avatarUrl?: string | null;
+};
+
+export function resolveClientConversationInbox(
+  status?: string | null
+): "open" | "bot" | "closed" {
+  const normalized = String(status || "").trim().toLowerCase();
+  if (normalized === "closed") return "closed";
+  if (normalized === "bot" || normalized === "waiting_human") return "bot";
+  return "open";
+}
+
+export function buildClientConversationNavigationDetail(conv: {
+  id: string;
+  status?: string | null;
+  channel?: string | null;
+}) {
+  return {
+    route: "conversations" as const,
+    conversationId: conv.id,
+    conversationInbox: resolveClientConversationInbox(conv.status),
+    channel: conv.channel || "whatsapp",
+  };
+}
+
+function ClientConversationViewerModal({
+  conversation,
+  onClose,
+}: {
+  conversation: ClientConversationSummary | null;
+  onClose: () => void;
+}) {
+  const messagesQuery = trpc.conversations.messages.useQuery(
+    {
+      conversationId: conversation?.id ?? "",
+      limit: 200,
+    },
+    {
+      enabled: Boolean(conversation?.id),
+      refetchOnWindowFocus: false,
+    }
+  );
+
+  const messages = messagesQuery.data?.messages ?? [];
+
+  const handleOpenInAtendimento = () => {
+    if (!conversation?.id) return;
+    window.dispatchEvent(
+      new CustomEvent("megadesk-navigate", {
+        detail: buildClientConversationNavigationDetail(conversation),
+      })
+    );
+    onClose();
+  };
+
+  return (
+    <Dialog open={conversation !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent
+        data-testid="client-conversation-viewer-modal"
+        className="flex max-h-[85vh] flex-col gap-0 overflow-hidden border-slate-200 bg-white p-0 text-slate-900 shadow-2xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:max-w-3xl"
+      >
+        {conversation && (
+          <>
+            <DialogHeader className="border-b border-slate-200/80 bg-slate-50/80 px-5 py-4 text-left dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ChannelBadge channel={conversation.channel || "whatsapp"} />
+                    <DialogTitle className="truncate text-base font-bold text-slate-900 dark:text-slate-100">
+                      {conversation.customerName || conversation.contactDisplayName || "Contato"}
+                    </DialogTitle>
+                    {conversation.publicCode && (
+                      <span className="font-mono text-xs text-slate-400 dark:text-slate-500">
+                        {conversation.publicCode}
+                      </span>
+                    )}
+                    <span
+                      className={cn(
+                        "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                        conversation.status === "open"
+                          ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                          : conversation.status === "bot" || conversation.status === "waiting_human"
+                            ? "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300"
+                            : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
+                      )}
+                    >
+                      {conversation.status === "open"
+                        ? "Aberta"
+                        : conversation.status === "bot" || conversation.status === "waiting_human"
+                          ? "BOT"
+                          : "Encerrada"}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
+                    {conversation.phone || conversation.externalIdentity || "—"}
+                    {conversation.company ? ` · ${conversation.company}` : ""}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="open-conversation-in-atendimento-btn"
+                    onClick={handleOpenInAtendimento}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Abrir no Atendimento
+                  </button>
+                </div>
+              </div>
+            </DialogHeader>
+
+            <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/50 p-4 dark:bg-slate-950/60">
+              {messagesQuery.isLoading ? (
+                <div className="flex h-48 flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
+                  <RefreshCw className="h-5 w-5 animate-spin text-blue-500" />
+                  <p className="text-xs font-medium">Carregando histórico completo da conversa...</p>
+                </div>
+              ) : messagesQuery.isError ? (
+                <div className="flex h-48 flex-col items-center justify-center gap-3 text-center">
+                  <AlertCircle className="h-8 w-8 text-red-400" />
+                  <div>
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                      Não foi possível carregar as mensagens
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                      {messagesQuery.error?.message || "Tente novamente ou abra diretamente no Atendimento."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void messagesQuery.refetch()}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="flex h-48 flex-col items-center justify-center text-center">
+                  <MessageCircle className="mb-2 h-10 w-10 text-slate-300 dark:text-slate-700" />
+                  <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                    Nenhuma mensagem registrada nesta conversa
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                    Você ainda pode abrir a conversa no Atendimento para continuar o histórico.
+                  </p>
+                </div>
+              ) : (
+                messages.map((msg: any) => {
+                  const isInternalNote = Boolean(msg.isInternalNote) || msg.type === "internal_note";
+                  const isOutbound =
+                    !isInternalNote &&
+                    (msg.direction === "outbound" ||
+                      msg.sender === "agent" ||
+                      msg.sender === "bot" ||
+                      msg.sender === "system");
+                  const senderLabel = isInternalNote
+                    ? msg.agentName || "Nota interna"
+                    : msg.sender === "bot"
+                      ? msg.agentName || "Bot"
+                      : isOutbound
+                        ? msg.agentName || "Equipe"
+                        : conversation.customerName || conversation.contactDisplayName || "Cliente";
+                  const messageText = String(msg.text ?? msg.message ?? "").trim();
+                  const hasMedia =
+                    Boolean(msg.mediaReference) ||
+                    (msg.type && msg.type !== "text" && msg.type !== "internal_note");
+                  const statusLabel =
+                    isOutbound && msg.status === "read"
+                      ? "Visto"
+                      : isOutbound && msg.status === "delivered"
+                        ? "Entregue"
+                        : isOutbound && msg.status === "sent"
+                          ? "Enviada"
+                          : isOutbound && msg.status === "failed"
+                            ? "Falha"
+                            : null;
+
+                  return (
+                    <div
+                      key={msg.id}
+                      className={cn(
+                        "flex flex-col",
+                        isInternalNote
+                          ? "items-center"
+                          : isOutbound
+                            ? "items-end"
+                            : "items-start"
+                      )}
+                    >
+                      <div
+                        className={cn(
+                          "max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm shadow-xs",
+                          isInternalNote
+                            ? "border border-amber-200 bg-amber-50/90 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100"
+                            : isOutbound
+                              ? "rounded-tr-sm bg-blue-600 text-white dark:bg-blue-600"
+                              : "rounded-tl-sm border border-slate-200 bg-white text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            "mb-1 flex items-center justify-between gap-3 text-[11px] font-semibold",
+                            isInternalNote
+                              ? "text-amber-700 dark:text-amber-300"
+                              : isOutbound
+                                ? "text-blue-100"
+                                : "text-slate-500 dark:text-slate-400"
+                          )}
+                        >
+                          <span>{senderLabel}</span>
+                          {msg.timestamp && (
+                            <span className="font-normal opacity-80">
+                              {formatDateTime(msg.timestamp)}
+                            </span>
+                          )}
+                        </div>
+
+                        {hasMedia && (
+                          <div className="mb-1.5">
+                            <ConversationMedia
+                              conversationId={conversation.id}
+                              message={msg}
+                              caption={messageText || undefined}
+                              fallback={messageText || "Mídia anexada"}
+                            />
+                          </div>
+                        )}
+
+                        {messageText && (
+                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed sm:text-sm">
+                            {messageText}
+                          </p>
+                        )}
+
+                        {statusLabel && (
+                          <p className="mt-1 text-right text-[10px] text-blue-100/85">
+                            {statusLabel}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-slate-200/80 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {messages.length > 0
+                  ? `${messages.length} ${messages.length === 1 ? "mensagem exibida" : "mensagens exibidas"}`
+                  : "Visualização rápida do histórico"}
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Fechar
+              </button>
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1499,7 +1785,13 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
   const [conversationChannelFilter, setConversationChannelFilter] = useState<
     "all" | "whatsapp" | "instagram" | "facebook" | "olx"
   >("all");
+  const [selectedConversation, setSelectedConversation] =
+    useState<ClientConversationSummary | null>(null);
   const [unlinkingContactId, setUnlinkingContactId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedConversation(null);
+  }, [client.crmClientId]);
   const linkedChannelsQuery = trpc.crm.getLinkedChannels.useQuery(
     { crmClientId: client.crmClientId },
     { refetchOnWindowFocus: false }
@@ -1904,10 +2196,12 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
                 </div>
               ) : (
                 visibleConversas.map(c => (
-                  <div
+                  <button
                     key={c.id}
+                    type="button"
                     data-testid={`client-conversation-item-${c.channel || "whatsapp"}`}
-                    className="rounded-xl border border-slate-200 bg-white p-3.5 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/70"
+                    onClick={() => setSelectedConversation(c)}
+                    className="group block w-full cursor-pointer rounded-xl border border-slate-200 bg-white p-3.5 text-left transition-all hover:border-blue-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-700 dark:hover:bg-slate-800/70"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
@@ -1937,18 +2231,28 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
                           "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
                           c.status === "open"
                             ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
-                            : c.status === "bot"
+                            : c.status === "bot" || c.status === "waiting_human"
                               ? "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300"
                               : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
                         )}
                       >
-                        {c.status === "open" ? "Aberta" : c.status === "bot" ? "BOT" : "Encerrada"}
+                        {c.status === "open"
+                          ? "Aberta"
+                          : c.status === "bot" || c.status === "waiting_human"
+                            ? "BOT"
+                            : "Encerrada"}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-                      {c.timeLabel ?? formatDate(c.createdAt)}
-                    </p>
-                  </div>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                        {c.timeLabel ?? formatDate(c.createdAt)}
+                      </p>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 transition-transform group-hover:translate-x-0.5 dark:text-blue-400">
+                        Ver conversa
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  </button>
                 ))
               )}
             </div>
@@ -2048,6 +2352,10 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
           <ClientFilesTab client={client} />
         )}
       </div>
+      <ClientConversationViewerModal
+        conversation={selectedConversation}
+        onClose={() => setSelectedConversation(null)}
+      />
       <AlertDialog
         open={riskAction !== null}
         onOpenChange={open => {
