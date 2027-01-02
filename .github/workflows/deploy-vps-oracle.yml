@@ -1,0 +1,206 @@
+name: Deploy VPS Oracle
+
+on:
+  push:
+    branches:
+      - release/updater-v2-bootstrap
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-vps-oracle-release-updater-v2-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  deploy-vps:
+    name: Deploy na VPS Oracle e validar saúde
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Validar configuração dos secrets de acesso SSH
+        shell: bash
+        env:
+          HAS_VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [ "${HAS_VPS_SSH_KEY}" != "true" ]; then
+            echo "::error::Secret obrigatório VPS_SSH_KEY não configurado em Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "Secret VPS_SSH_KEY presente (valor mascarado)."
+
+      - name: Preparar credencial SSH efêmera
+        shell: bash
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST || '150.230.230.64' }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          set +x
+          set -euo pipefail
+          SSH_DIR="${RUNNER_TEMP}/vps-ssh"
+          mkdir -p "${SSH_DIR}"
+          chmod 700 "${SSH_DIR}"
+
+          KEY_FILE="${SSH_DIR}/id_vps"
+          KNOWN_HOSTS_FILE="${SSH_DIR}/known_hosts"
+
+          # Normaliza quebras de linha CRLF caso a chave tenha sido copiada no Windows
+          printf '%s\n' "${VPS_SSH_KEY}" | tr -d '\r' > "${KEY_FILE}"
+          chmod 600 "${KEY_FILE}"
+
+          if ! ssh-keygen -y -f "${KEY_FILE}" >/dev/null 2>&1; then
+            echo "::error::O valor do secret VPS_SSH_KEY não é uma chave privada SSH válida."
+            exit 1
+          fi
+
+          if [ -n "${VPS_SSH_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "${VPS_SSH_KNOWN_HOSTS}" > "${KNOWN_HOSTS_FILE}"
+          else
+            ssh-keyscan -p "${VPS_PORT}" -T 15 -H "${VPS_HOST}" > "${KNOWN_HOSTS_FILE}" 2>/dev/null
+          fi
+          chmod 600 "${KNOWN_HOSTS_FILE}"
+
+          if [ ! -s "${KNOWN_HOSTS_FILE}" ]; then
+            echo "::error::Não foi possível obter a chave de host SSH de ${VPS_HOST}:${VPS_PORT}."
+            exit 1
+          fi
+
+          echo "Credencial SSH efêmera preparada para ${VPS_HOST}:${VPS_PORT}."
+
+      - name: Executar deploy na VPS Oracle e validar container e /healthz
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST || '150.230.230.64' }}
+          VPS_USER: ${{ secrets.VPS_USER || 'ubuntu' }}
+          VPS_PORT: ${{ secrets.VPS_PORT || '22' }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SSH_DIR="${RUNNER_TEMP}/vps-ssh"
+          KEY_FILE="${SSH_DIR}/id_vps"
+          KNOWN_HOSTS_FILE="${SSH_DIR}/known_hosts"
+
+          ssh \
+            -i "${KEY_FILE}" \
+            -p "${VPS_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="${KNOWN_HOSTS_FILE}" \
+            -o ConnectTimeout=20 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=4 \
+            "${VPS_USER}@${VPS_HOST}" \
+            "EXPECTED_SHA='${EXPECTED_SHA}' bash -s" <<'REMOTE_EOF'
+          set -euo pipefail
+
+          echo "=== [1/4] Executando sudo /opt/megadesk/deploy.sh ==="
+          sudo /opt/megadesk/deploy.sh
+
+          echo ""
+          echo "=== [2/4] Conferindo commit ativo em /opt/megadesk/app ==="
+          if [ -d /opt/megadesk/app/.git ]; then
+            ACTIVE_SHA="$(git -C /opt/megadesk/app rev-parse HEAD)"
+            SYNC_STATUS="$(git -C /opt/megadesk/app rev-list --left-right --count HEAD...@{u} 2>/dev/null || echo 'sem-upstream')"
+            echo "ACTIVE_SHA=${ACTIVE_SHA}"
+            echo "EXPECTED_SHA=${EXPECTED_SHA}"
+            echo "SYNC=${SYNC_STATUS}"
+          else
+            echo "AVISO: /opt/megadesk/app/.git não encontrado (deploy baseado em release/artefato)."
+          fi
+
+          echo ""
+          echo "=== [3/4] Validando container megadesk-app ==="
+          CONTAINER_INFO="$(docker inspect megadesk-app --format 'STATUS={{.State.Status}} STARTED_AT={{.State.StartedAt}} RESTARTS={{.RestartCount}}')"
+          echo "${CONTAINER_INFO}"
+          if ! printf '%s\n' "${CONTAINER_INFO}" | grep -q 'STATUS=running'; then
+            echo "ERRO: Container megadesk-app não está em estado running."
+            exit 1
+          fi
+
+          echo ""
+          echo "=== [4/4] Validando http://127.0.0.1:3000/healthz ==="
+          HEALTH_OK=0
+          for attempt in $(seq 1 12); do
+            HEALTH_HEADERS="$(curl -sI --max-time 10 http://127.0.0.1:3000/healthz | head -n 5 || true)"
+            if printf '%s\n' "${HEALTH_HEADERS}" | head -n 1 | grep -Eq 'HTTP/[0-9.]+ 200'; then
+              printf '%s\n' "${HEALTH_HEADERS}"
+              HEALTH_OK=1
+              break
+            fi
+            echo "Tentativa ${attempt}/12 aguardando /healthz responder HTTP 200..."
+            sleep 3
+          done
+          if [ "${HEALTH_OK}" -ne 1 ]; then
+            echo "ERRO: http://127.0.0.1:3000/healthz não respondeu HTTP 200."
+            exit 1
+          fi
+          REMOTE_EOF
+
+      - name: Validar domínios em produção e handshake do webhook do Instagram
+        shell: bash
+        env:
+          INSTAGRAM_WEBHOOK_VERIFY_TOKEN: ${{ secrets.INSTAGRAM_WEBHOOK_VERIFY_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          check_domain() {
+            local url="$1"
+            local status=""
+            for attempt in $(seq 1 6); do
+              status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "${url}" || echo '000')"
+              if [ "${status}" = "200" ]; then
+                echo "OK ${url} -> HTTP ${status}"
+                return 0
+              fi
+              echo "Tentativa ${attempt}/6: ${url} retornou HTTP ${status}, aguardando..."
+              sleep 3
+            done
+            echo "::error::Domínio ${url} não retornou HTTP 200 (último status: ${status})."
+            return 1
+          }
+
+          check_domain "https://app.megadesk.online"
+          check_domain "https://megadesk.online/"
+          check_domain "https://jcboxtruss.online"
+
+          WEBHOOK_BASE_URL="https://app.megadesk.online/api/webhooks/integrations/instagram/cliente-246d3cb2-2454-40fc-8037-68e7f3ead1f3"
+          BODY_FILE="${RUNNER_TEMP}/ig_handshake_body.txt"
+
+          if [ -n "${INSTAGRAM_WEBHOOK_VERIFY_TOKEN}" ]; then
+            ESCAPED_TOKEN="${INSTAGRAM_WEBHOOK_VERIFY_TOKEN//\\/\\\\}"
+            ESCAPED_TOKEN="${ESCAPED_TOKEN//\"/\\\"}"
+            IG_STATUS="$(
+              {
+                printf 'url = "%s"\n' "${WEBHOOK_BASE_URL}"
+                printf 'data-urlencode = "hub.mode=subscribe"\n'
+                printf 'data-urlencode = "hub.challenge=teste123"\n'
+                printf 'data-urlencode = "hub.verify_token=%s"\n' "${ESCAPED_TOKEN}"
+              } | curl -sS --get --max-time 15 -o "${BODY_FILE}" -w '%{http_code}' -K -
+            )"
+            IG_BODY="$(cat "${BODY_FILE}")"
+            rm -f "${BODY_FILE}"
+            echo "Instagram webhook handshake -> HTTP ${IG_STATUS} (body=${IG_BODY})"
+            if [ "${IG_STATUS}" != "200" ] || [ "${IG_BODY}" != "teste123" ]; then
+              echo "::error::Handshake do webhook do Instagram falhou (esperado HTTP 200 e corpo teste123)."
+              exit 1
+            fi
+          else
+            IG_STATUS="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' "${WEBHOOK_BASE_URL}?hub.mode=subscribe&hub.challenge=teste123")"
+            echo "Instagram webhook endpoint alcançável -> HTTP ${IG_STATUS} (configure o secret opcional INSTAGRAM_WEBHOOK_VERIFY_TOKEN para validar o handshake completo HTTP 200 / teste123)."
+            if [ "${IG_STATUS}" != "400" ] && [ "${IG_STATUS}" != "200" ]; then
+              echo "::error::Endpoint do webhook do Instagram respondeu status inesperado: HTTP ${IG_STATUS}."
+              exit 1
+            fi
+          fi
+
+      - name: Limpar credenciais SSH efêmeras
+        if: always()
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/vps-ssh" "${RUNNER_TEMP}/ig_handshake_body.txt"
