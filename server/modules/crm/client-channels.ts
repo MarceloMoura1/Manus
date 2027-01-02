@@ -18,8 +18,20 @@ export interface LinkedClientChannel {
   avatarUrl: string | null;
   conversationCount: number;
   lastConversationId: string | null;
+  lastConversationStatus: string | null;
   lastConversationAt: string | Date | null;
 }
+
+export interface SuggestedChannelContact extends LinkedClientChannel {
+  matchReason: "phone" | "name" | "handle" | "search";
+}
+
+export type LinkChannelResult =
+  | { linked: true; alreadyLinked: boolean }
+  | {
+      linked: false;
+      reason: "invalid_input" | "crm_client_unavailable" | "contact_not_found" | "already_linked_other_client";
+    };
 
 export interface ClientLinkedConversation {
   id: string;
@@ -47,8 +59,10 @@ export interface SuggestedCrmClient {
   customerType: string | null;
   phone: string | null;
   whatsapp: string | null;
-  matchReason: "phone" | "name";
+  matchReason: "phone" | "name" | "handle";
 }
+
+const GENERIC_CONTACT_LABELS = /^(instagram|facebook|messenger|olx|whatsapp|contato|cliente|usuario|usuário)\s*\d*$/i;
 
 export function normalizeClientChannelKind(
   channel: unknown,
@@ -80,6 +94,17 @@ export function extractInstagramHandle(
   return null;
 }
 
+function expandHandleToNameTerm(cleanHandle: string): string | null {
+  if (!/[._]/.test(cleanHandle)) return null;
+  const parts = cleanHandle
+    .split(/[._]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 2 && /[a-zA-ZÀ-ÿ]/.test(part) && !/^\d+$/.test(part));
+  if (parts.length < 2) return null;
+  const combined = parts.join(" ").trim();
+  return combined.length >= 4 && !GENERIC_CONTACT_LABELS.test(combined) ? combined : null;
+}
+
 export function extractNameSearchTermsForSuggestion(
   contactName?: string | null,
   rawHandle?: string | null
@@ -91,22 +116,84 @@ export function extractNameSearchTermsForSuggestion(
     const withoutParenHandle = rawName.replace(/\s*\(@[^)]+\)\s*/g, " ").trim();
     if (
       withoutParenHandle.length >= 3 &&
-      !/^(instagram|facebook|olx|contato|cliente)\s*\d*$/i.test(withoutParenHandle)
+      !withoutParenHandle.startsWith("@") &&
+      !GENERIC_CONTACT_LABELS.test(withoutParenHandle)
     ) {
       terms.add(withoutParenHandle);
     }
     const handleInName = /\(@([a-zA-Z0-9._]{3,})\)/.exec(rawName)?.[1];
-    if (handleInName) terms.add(handleInName);
+    if (handleInName) {
+      terms.add(handleInName);
+      const expanded = expandHandleToNameTerm(handleInName);
+      if (expanded) terms.add(expanded);
+    } else if (rawName.startsWith("@") && !/\s/.test(rawName)) {
+      const bare = rawName.replace(/^@+/, "");
+      if (bare.length >= 3 && !/^\d+$/.test(bare) && !GENERIC_CONTACT_LABELS.test(bare)) {
+        terms.add(bare);
+        const expanded = expandHandleToNameTerm(bare);
+        if (expanded) terms.add(expanded);
+      }
+    }
   }
   const cleanHandle = String(rawHandle ?? "").trim().replace(/^@+/, "");
   if (
     cleanHandle.length >= 3 &&
     !/^\d+$/.test(cleanHandle) &&
-    !/^(instagram|facebook|olx)$/i.test(cleanHandle)
+    !GENERIC_CONTACT_LABELS.test(cleanHandle)
   ) {
     terms.add(cleanHandle);
+    const expanded = expandHandleToNameTerm(cleanHandle);
+    if (expanded) terms.add(expanded);
   }
-  return Array.from(terms).slice(0, 3);
+  return Array.from(terms).slice(0, 4);
+}
+
+function mapLinkedChannelRow(row: any): LinkedClientChannel {
+  const channel = normalizeClientChannelKind(row.channel, row.provider);
+  const displayName = String(row.display_name ?? "").trim();
+  const externalIdentity =
+    typeof row.external_identity === "string" && row.external_identity.trim()
+      ? row.external_identity.trim()
+      : null;
+  const canonicalPhone =
+    typeof row.canonical_phone === "string" && row.canonical_phone.trim()
+      ? row.canonical_phone.trim()
+      : null;
+  const latestConvPhone =
+    typeof row.latest_conv_phone === "string" && row.latest_conv_phone.trim()
+      ? row.latest_conv_phone.trim()
+      : null;
+
+  const handle =
+    channel === "instagram"
+      ? extractInstagramHandle(displayName, latestConvPhone) || externalIdentity
+      : channel === "whatsapp"
+        ? canonicalPhone || latestConvPhone || externalIdentity
+        : latestConvPhone || externalIdentity;
+
+  return {
+    contactId: String(row.contact_id),
+    channel,
+    provider: String(row.provider ?? channel),
+    displayName: displayName || handle || "Contato",
+    handle,
+    externalIdentity,
+    canonicalPhone,
+    avatarUrl:
+      typeof row.avatar_url === "string" && row.avatar_url.trim()
+        ? row.avatar_url.trim()
+        : null,
+    conversationCount: Number(row.conversation_count ?? 0),
+    lastConversationId:
+      typeof row.last_conversation_id === "string" && row.last_conversation_id.trim()
+        ? row.last_conversation_id.trim()
+        : null,
+    lastConversationStatus:
+      typeof row.last_conversation_status === "string" && row.last_conversation_status.trim()
+        ? row.last_conversation_status.trim()
+        : null,
+    lastConversationAt: row.last_conversation_at ?? null,
+  };
 }
 
 /**
@@ -133,6 +220,7 @@ export async function listLinkedChannelsForCrmClient(
             COUNT(c.conversation_id) AS conversation_count,
             MAX(c.updated_at) AS last_conversation_at,
             SUBSTRING_INDEX(GROUP_CONCAT(c.conversation_id ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_id,
+            SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.status, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_status,
             SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.phone, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS latest_conv_phone
      FROM megadesk_conversation_contacts ct
      LEFT JOIN megadesk_domain_conversations c
@@ -143,49 +231,7 @@ export async function listLinkedChannelsForCrmClient(
     [safeClientId, safeCrmClientId]
   )) as any[];
 
-  return (Array.isArray(rows) ? rows : []).map((row: any) => {
-    const channel = normalizeClientChannelKind(row.channel, row.provider);
-    const displayName = String(row.display_name ?? "").trim();
-    const externalIdentity =
-      typeof row.external_identity === "string" && row.external_identity.trim()
-        ? row.external_identity.trim()
-        : null;
-    const canonicalPhone =
-      typeof row.canonical_phone === "string" && row.canonical_phone.trim()
-        ? row.canonical_phone.trim()
-        : null;
-    const latestConvPhone =
-      typeof row.latest_conv_phone === "string" && row.latest_conv_phone.trim()
-        ? row.latest_conv_phone.trim()
-        : null;
-
-    const handle =
-      channel === "instagram"
-        ? extractInstagramHandle(displayName, latestConvPhone) || externalIdentity
-        : channel === "whatsapp"
-          ? canonicalPhone || latestConvPhone || externalIdentity
-          : latestConvPhone || externalIdentity;
-
-    return {
-      contactId: String(row.contact_id),
-      channel,
-      provider: String(row.provider ?? channel),
-      displayName: displayName || handle || "Contato",
-      handle,
-      externalIdentity,
-      canonicalPhone,
-      avatarUrl:
-        typeof row.avatar_url === "string" && row.avatar_url.trim()
-          ? row.avatar_url.trim()
-          : null,
-      conversationCount: Number(row.conversation_count ?? 0),
-      lastConversationId:
-        typeof row.last_conversation_id === "string" && row.last_conversation_id.trim()
-          ? row.last_conversation_id.trim()
-          : null,
-      lastConversationAt: row.last_conversation_at ?? null,
-    };
-  });
+  return (Array.isArray(rows) ? rows : []).map(mapLinkedChannelRow);
 }
 
 /**
@@ -260,13 +306,320 @@ export async function unlinkChannelFromCrmClient(
   contactId: string,
   pool: QueryExecutor = getPool()
 ): Promise<{ unlinked: boolean }> {
+  const safeClientId = clientId.trim();
+  const safeCrmClientId = crmClientId.trim();
+  const safeContactId = contactId.trim();
+  if (!safeClientId || !safeCrmClientId || !safeContactId) {
+    return { unlinked: false };
+  }
+
   const [res] = (await pool.execute(
     `UPDATE megadesk_conversation_contacts
      SET crm_client_id = NULL, updated_at = NOW()
      WHERE client_id = ? AND crm_client_id = ? AND contact_id = ?`,
-    [clientId.trim(), crmClientId.trim(), contactId.trim()]
+    [safeClientId, safeCrmClientId, safeContactId]
   )) as any[];
-  return { unlinked: Number(res?.affectedRows ?? 0) > 0 };
+  const unlinked = Number(res?.affectedRows ?? 0) > 0;
+  if (unlinked) {
+    await pool.execute(
+      `UPDATE megadesk_domain_conversations
+       SET crm_client_id = NULL, updated_at = NOW()
+       WHERE client_id = ? AND contact_id = ? AND crm_client_id = ?`,
+      [safeClientId, safeContactId, safeCrmClientId]
+    );
+  }
+  return { unlinked };
+}
+
+/**
+ * Vincula explicitamente um contato/canal (`megadesk_conversation_contacts`) a um Cliente CRM ativo,
+ * sem sobrescrever telefone principal, empresa ou responsável do cadastro CRM e sem roubar contatos
+ * já vinculados a outro cliente. Estritamente isolado por `client_id`.
+ */
+export async function linkChannelToCrmClient(
+  clientId: string,
+  crmClientId: string,
+  contactId: string,
+  pool: QueryExecutor = getPool()
+): Promise<LinkChannelResult> {
+  const safeClientId = clientId.trim();
+  const safeCrmClientId = crmClientId.trim();
+  const safeContactId = contactId.trim();
+  if (!safeClientId || !safeCrmClientId || !safeContactId) {
+    return { linked: false, reason: "invalid_input" };
+  }
+
+  const [crmRows] = (await pool.execute(
+    `SELECT crm_client_id
+     FROM megadesk_crm_clients
+     WHERE client_id = ? AND crm_client_id = ? AND lifecycle_state = 'active'
+     LIMIT 1`,
+    [safeClientId, safeCrmClientId]
+  )) as any[];
+  if (!Array.isArray(crmRows) || crmRows.length === 0) {
+    return { linked: false, reason: "crm_client_unavailable" };
+  }
+
+  const [contactRows] = (await pool.execute(
+    `SELECT contact_id, crm_client_id
+     FROM megadesk_conversation_contacts
+     WHERE client_id = ? AND contact_id = ?
+     LIMIT 1`,
+    [safeClientId, safeContactId]
+  )) as any[];
+  if (!Array.isArray(contactRows) || contactRows.length === 0) {
+    return { linked: false, reason: "contact_not_found" };
+  }
+
+  const currentCrmClientId =
+    typeof contactRows[0].crm_client_id === "string" && contactRows[0].crm_client_id.trim()
+      ? contactRows[0].crm_client_id.trim()
+      : null;
+
+  if (currentCrmClientId === safeCrmClientId) {
+    return { linked: true, alreadyLinked: true };
+  }
+  if (currentCrmClientId && currentCrmClientId !== safeCrmClientId) {
+    return { linked: false, reason: "already_linked_other_client" };
+  }
+
+  const [updateRes] = (await pool.execute(
+    `UPDATE megadesk_conversation_contacts
+     SET crm_client_id = ?, updated_at = NOW()
+     WHERE client_id = ? AND contact_id = ? AND crm_client_id IS NULL`,
+    [safeCrmClientId, safeClientId, safeContactId]
+  )) as any[];
+
+  if (Number(updateRes?.affectedRows ?? 0) === 0) {
+    return { linked: false, reason: "already_linked_other_client" };
+  }
+
+  return { linked: true, alreadyLinked: false };
+}
+
+function buildClientTermsForChannelSuggestions(params: {
+  companyName?: string | null;
+  responsibleName?: string | null;
+}): string[] {
+  const terms = new Set<string>();
+  const rawCandidates = [params.responsibleName, params.companyName];
+  for (const raw of rawCandidates) {
+    const cleaned = String(raw ?? "")
+      .trim()
+      .replace(/\s+/g, " ");
+    if (cleaned.length >= 3 && !GENERIC_CONTACT_LABELS.test(cleaned)) {
+      terms.add(cleaned);
+      // Também gera variante compactada (ex.: "Marcelo Moura" -> "marcelomoura" / "marcelo.moura" via tokens)
+      const words = cleaned
+        .split(" ")
+        .map((w) => w.replace(/[^a-zA-ZÀ-ÿ0-9]/g, ""))
+        .filter((w) => w.length >= 4);
+      if (words.length >= 2) {
+        terms.add(`${words[0]} ${words[1]}`);
+      }
+    }
+  }
+  return Array.from(terms).slice(0, 4);
+}
+
+/**
+ * Sugere contatos/canais ainda não vinculados (`crm_client_id IS NULL`) que podem pertencer
+ * a um Cliente CRM (por telefone/WhatsApp ou nome/`@username`), SEM vincular automaticamente.
+ * Estritamente isolado por `client_id` e sem tocar em `wa_*`.
+ */
+export async function suggestChannelsForCrmClient(
+  params: {
+    clientId: string;
+    crmClientId: string;
+    companyName?: string | null;
+    responsibleName?: string | null;
+    phone?: string | null;
+    whatsapp?: string | null;
+    additionalPhones?: Array<string | null | undefined>;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<SuggestedChannelContact[]> {
+  const safeClientId = params.clientId.trim();
+  const safeCrmClientId = params.crmClientId.trim();
+  if (!safeClientId || !safeCrmClientId) return [];
+
+  const validPhones = Array.from(
+    new Set(
+      [params.phone, params.whatsapp, ...(params.additionalPhones ?? [])]
+        .map((value) => normalizeContactPhone(value))
+        .filter((norm) => norm.status === "valid" && Boolean(norm.value))
+        .map((norm) => norm.value as string)
+    )
+  ).slice(0, 6);
+
+  const byContactId = new Map<string, SuggestedChannelContact>();
+
+  if (validPhones.length > 0) {
+    const placeholders = validPhones.map(() => "?").join(", ");
+    const [phoneRows] = (await pool.execute(
+      `SELECT ct.contact_id,
+              ct.channel,
+              ct.provider,
+              ct.display_name,
+              ct.external_identity,
+              ct.canonical_phone,
+              ct.avatar_url,
+              COUNT(c.conversation_id) AS conversation_count,
+              MAX(c.updated_at) AS last_conversation_at,
+              SUBSTRING_INDEX(GROUP_CONCAT(c.conversation_id ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_id,
+              SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.status, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_status,
+              SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.phone, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS latest_conv_phone
+       FROM megadesk_conversation_contacts ct
+       LEFT JOIN megadesk_domain_conversations c
+         ON c.client_id = ct.client_id AND c.contact_id = ct.contact_id
+       WHERE ct.client_id = ?
+         AND ct.crm_client_id IS NULL
+         AND (ct.canonical_phone IN (${placeholders}) OR ct.external_identity IN (${placeholders}))
+       GROUP BY ct.contact_id, ct.channel, ct.provider, ct.display_name, ct.external_identity, ct.canonical_phone, ct.avatar_url
+       ORDER BY last_conversation_at DESC
+       LIMIT 6`,
+      [safeClientId, ...validPhones, ...validPhones]
+    )) as any[];
+
+    for (const row of Array.isArray(phoneRows) ? phoneRows : []) {
+      const mapped = mapLinkedChannelRow(row);
+      byContactId.set(mapped.contactId, { ...mapped, matchReason: "phone" });
+    }
+  }
+
+  const nameTerms = buildClientTermsForChannelSuggestions({
+    companyName: params.companyName,
+    responsibleName: params.responsibleName,
+  });
+
+  if (nameTerms.length > 0 && byContactId.size < 8) {
+    const likeConditions: string[] = [];
+    const likeParams: string[] = [safeClientId];
+    for (const term of nameTerms) {
+      const pattern = `%${term}%`;
+      likeConditions.push(
+        `(ct.display_name LIKE ? OR ct.external_identity LIKE ? OR EXISTS (SELECT 1 FROM megadesk_domain_conversations mc WHERE mc.client_id = ct.client_id AND mc.contact_id = ct.contact_id AND mc.phone LIKE ?))`
+      );
+      likeParams.push(pattern, pattern, pattern);
+    }
+
+    const [nameRows] = (await pool.execute(
+      `SELECT ct.contact_id,
+              ct.channel,
+              ct.provider,
+              ct.display_name,
+              ct.external_identity,
+              ct.canonical_phone,
+              ct.avatar_url,
+              COUNT(c.conversation_id) AS conversation_count,
+              MAX(c.updated_at) AS last_conversation_at,
+              SUBSTRING_INDEX(GROUP_CONCAT(c.conversation_id ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_id,
+              SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.status, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_status,
+              SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.phone, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS latest_conv_phone
+       FROM megadesk_conversation_contacts ct
+       LEFT JOIN megadesk_domain_conversations c
+         ON c.client_id = ct.client_id AND c.contact_id = ct.contact_id
+       WHERE ct.client_id = ?
+         AND ct.crm_client_id IS NULL
+         AND (${likeConditions.join(" OR ")})
+       GROUP BY ct.contact_id, ct.channel, ct.provider, ct.display_name, ct.external_identity, ct.canonical_phone, ct.avatar_url
+       ORDER BY FIELD(ct.channel, 'instagram', 'facebook', 'olx', 'whatsapp'), last_conversation_at DESC
+       LIMIT 8`,
+      likeParams
+    )) as any[];
+
+    for (const row of Array.isArray(nameRows) ? nameRows : []) {
+      const mapped = mapLinkedChannelRow(row);
+      if (byContactId.has(mapped.contactId)) continue;
+      const lowerHandle = String(mapped.handle ?? "").toLowerCase();
+      const matchedByHandle =
+        mapped.channel === "instagram" &&
+        lowerHandle.startsWith("@") &&
+        nameTerms.some((term) => lowerHandle.includes(term.toLowerCase().replace(/\s+/g, "")));
+      byContactId.set(mapped.contactId, {
+        ...mapped,
+        matchReason: matchedByHandle ? "handle" : "name",
+      });
+    }
+  }
+
+  return Array.from(byContactId.values()).slice(0, 8);
+}
+
+/**
+ * Busca contatos/canais ainda não vinculados (`crm_client_id IS NULL`) para vínculo manual
+ * a partir do perfil do Cliente CRM. Estritamente isolado por `client_id` e sem tocar em `wa_*`.
+ */
+export async function searchLinkableChannelsForCrmClient(
+  params: {
+    clientId: string;
+    search: string;
+    channel?: ClientChannelKind | "all";
+    limit?: number;
+  },
+  pool: QueryExecutor = getPool()
+): Promise<SuggestedChannelContact[]> {
+  const safeClientId = params.clientId.trim();
+  const rawSearch = params.search.trim();
+  if (!safeClientId || rawSearch.length < 2) return [];
+
+  const cleanSearch = rawSearch.replace(/^@+/, "").trim();
+  if (cleanSearch.length < 2) return [];
+
+  const limit = Math.min(Math.max(Number(params.limit ?? 12), 1), 25);
+  const pattern = `%${cleanSearch}%`;
+  const digits = rawSearch.replace(/\D/g, "");
+  const digitPattern = digits.length >= 3 ? `%${digits}%` : "";
+
+  const conditions: string[] = ["ct.client_id = ?", "ct.crm_client_id IS NULL"];
+  const values: any[] = [safeClientId];
+
+  if (params.channel && params.channel !== "all") {
+    conditions.push("ct.channel = ?");
+    values.push(params.channel);
+  }
+
+  const searchClauses = [
+    "ct.display_name LIKE ?",
+    "ct.external_identity LIKE ?",
+    "EXISTS (SELECT 1 FROM megadesk_domain_conversations mc WHERE mc.client_id = ct.client_id AND mc.contact_id = ct.contact_id AND (mc.phone LIKE ? OR mc.customer_name LIKE ?))",
+  ];
+  values.push(pattern, pattern, pattern, pattern);
+
+  if (digitPattern) {
+    searchClauses.push("ct.canonical_phone LIKE ?", "ct.external_identity LIKE ?");
+    values.push(digitPattern, digitPattern);
+  }
+
+  conditions.push(`(${searchClauses.join(" OR ")})`);
+
+  const [rows] = (await pool.execute(
+    `SELECT ct.contact_id,
+            ct.channel,
+            ct.provider,
+            ct.display_name,
+            ct.external_identity,
+            ct.canonical_phone,
+            ct.avatar_url,
+            COUNT(c.conversation_id) AS conversation_count,
+            MAX(c.updated_at) AS last_conversation_at,
+            SUBSTRING_INDEX(GROUP_CONCAT(c.conversation_id ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_id,
+            SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.status, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS last_conversation_status,
+            SUBSTRING_INDEX(GROUP_CONCAT(NULLIF(c.phone, '') ORDER BY c.updated_at DESC SEPARATOR ','), ',', 1) AS latest_conv_phone
+     FROM megadesk_conversation_contacts ct
+     LEFT JOIN megadesk_domain_conversations c
+       ON c.client_id = ct.client_id AND c.contact_id = ct.contact_id
+     WHERE ${conditions.join(" AND ")}
+     GROUP BY ct.contact_id, ct.channel, ct.provider, ct.display_name, ct.external_identity, ct.canonical_phone, ct.avatar_url
+     ORDER BY FIELD(ct.channel, 'instagram', 'facebook', 'olx', 'whatsapp'), last_conversation_at DESC
+     LIMIT ${limit}`,
+    values
+  )) as any[];
+
+  return (Array.isArray(rows) ? rows : []).map((row: any) => ({
+    ...mapLinkedChannelRow(row),
+    matchReason: "search" as const,
+  }));
 }
 
 /**
@@ -334,15 +687,32 @@ export async function suggestCrmClientsForContact(
     likeParams
   )) as any[];
 
-  return (Array.isArray(nameRows) ? nameRows : []).map((row: any) => ({
-    id: String(row.id),
-    name: String(row.name ?? ""),
-    responsibleName: row.responsibleName ?? null,
-    document: row.document ?? null,
-    customerType: row.customerType ?? null,
-    phone: row.phone ?? null,
-    whatsapp: row.whatsapp ?? null,
-    matchReason: "name" as const,
-  }));
+  const rawHandle = extractInstagramHandle(params.contactName, params.phone);
+  const humanNameOnly = String(params.contactName ?? "")
+    .replace(/\s*\(@[^)]+\)\s*/g, " ")
+    .trim()
+    .toLowerCase();
+  const hasHumanName =
+    humanNameOnly.length >= 3 &&
+    !humanNameOnly.startsWith("@") &&
+    !GENERIC_CONTACT_LABELS.test(humanNameOnly);
+
+  return (Array.isArray(nameRows) ? nameRows : []).map((row: any) => {
+    const candidateName = String(row.name ?? "").toLowerCase();
+    const candidateResp = String(row.responsibleName ?? "").toLowerCase();
+    const matchedHumanName =
+      hasHumanName && (candidateName.includes(humanNameOnly) || candidateResp.includes(humanNameOnly));
+    const matchReason: "name" | "handle" = rawHandle && !matchedHumanName ? "handle" : "name";
+    return {
+      id: String(row.id),
+      name: String(row.name ?? ""),
+      responsibleName: row.responsibleName ?? null,
+      document: row.document ?? null,
+      customerType: row.customerType ?? null,
+      phone: row.phone ?? null,
+      whatsapp: row.whatsapp ?? null,
+      matchReason,
+    };
+  });
 }
 

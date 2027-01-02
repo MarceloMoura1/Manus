@@ -70,8 +70,8 @@ function ReadonlyQuote({ replyTo }: { replyTo: ConversationReplyPreview }) {
   </div>;
 }
 
-export function ConversationDetailsPanel({ conversation, open, canManageClients, showContactAvatars = true, onClose, onContactUpdated, onCrmLinked, onNavigate, onToast, onAssumeConversation }:
-  { conversation: Conversation; open: boolean; canManageClients: boolean; showContactAvatars?: boolean; onClose: () => void; onContactUpdated: (contact: { displayName: string; companyText: string | null }) => void; onCrmLinked: (crm: { crmClientId: string | null; companyName?: string | null; crmClientStatus?: string | null }) => void; onNavigate: (route: string, detail?: Record<string, unknown>) => void; onToast: (message: string, type?: "success" | "error") => void; onAssumeConversation?: (conversationId: string) => void }) {
+export function ConversationDetailsPanel({ conversation, open, canManageClients, showContactAvatars = true, onClose, onContactUpdated, onCrmLinked, onNavigate, onToast, onAssumeConversation, onOpenConversation }:
+  { conversation: Conversation; open: boolean; canManageClients: boolean; showContactAvatars?: boolean; onClose: () => void; onContactUpdated: (contact: { displayName: string; companyText: string | null }) => void; onCrmLinked: (crm: { crmClientId: string | null; companyName?: string | null; crmClientStatus?: string | null }) => void; onNavigate: (route: string, detail?: Record<string, unknown>) => void; onToast: (message: string, type?: "success" | "error") => void; onAssumeConversation?: (conversationId: string) => void; onOpenConversation?: (conversationId: string, status?: string | null) => void }) {
   const { theme } = useTheme();
   const [sections, setSections] = React.useState(() => new Set(initialSections));
   const closeButtonRef = React.useRef<HTMLButtonElement>(null);
@@ -270,7 +270,7 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
     try {
       await linkCrm.mutateAsync({ contactId: conversation.contactId, crmClientId });
       onCrmLinked({ crmClientId, companyName, crmClientStatus });
-      await Promise.all([utils.conversations.list.invalidate(), utils.conversations.linkedTickets.invalidate(), utils.crm.list.invalidate(), utils.crm.lifecycleCounts.invalidate(), utils.crm.getLinkedChannels.invalidate(), utils.crm.getConversas.invalidate()]);
+      await Promise.all([utils.conversations.list.invalidate(), utils.conversations.linkedTickets.invalidate(), utils.conversations.suggestedClients.invalidate(), utils.crm.list.invalidate(), utils.crm.lifecycleCounts.invalidate(), utils.crm.getLinkedChannels.invalidate(), utils.crm.getSuggestedChannels.invalidate(), utils.crm.getConversas.invalidate()]);
       setPendingCrm(null); setLinking(false); setCrmSearch(""); setCrmOffset(0); setConfirmUnlink(false);
       onToast(crmClientId ? "Cliente vinculado ao contato." : "Vínculo removido.");
       return true;
@@ -379,11 +379,59 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
             <div className="mt-3 border-t border-blue-500/40 pt-2.5" data-testid="details-client-linked-channels">
               <span className="block text-[10px] font-semibold uppercase tracking-wide text-blue-100">Canais vinculados</span>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {linkedClientChannels.data!.channels.map(ch => (
-                  <span key={ch.contactId} className="inline-flex items-center rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white">
-                    {ch.channel === "instagram" ? `Instagram ${ch.handle ?? ""}`.trim() : ch.channel === "facebook" ? "Facebook" : ch.channel === "olx" ? "OLX" : "WhatsApp"}
-                  </span>
-                ))}
+                {linkedClientChannels.data!.channels.map(ch => {
+                  const isCurrentContact = Boolean(conversation.contactId && ch.contactId === conversation.contactId);
+                  const channelLabel =
+                    ch.channel === "instagram"
+                      ? `Instagram${ch.handle ? ` · ${ch.handle}` : ""}`
+                      : ch.channel === "facebook"
+                        ? `Facebook${ch.handle ? ` · ${ch.handle}` : ""}`
+                        : ch.channel === "olx"
+                          ? `OLX${ch.handle ? ` · ${ch.handle}` : ""}`
+                          : `WhatsApp${ch.canonicalPhone || ch.handle ? ` · ${formatContactPhone(ch.canonicalPhone || ch.handle || "")}` : ""}`;
+                  const canSwitchToChannel = Boolean(!isCurrentContact && ch.lastConversationId);
+                  if (canSwitchToChannel) {
+                    return (
+                      <button
+                        key={ch.contactId}
+                        type="button"
+                        data-testid="details-linked-channel-switch"
+                        title={`Abrir última conversa em ${channelLabel}`}
+                        onClick={() => {
+                          if (!ch.lastConversationId) return;
+                          if (onOpenConversation) {
+                            onOpenConversation(ch.lastConversationId, ch.lastConversationStatus);
+                          } else {
+                            navigate("conversations", {
+                              conversationId: ch.lastConversationId,
+                              conversationInbox:
+                                ch.lastConversationStatus === "closed"
+                                  ? "closed"
+                                  : ch.lastConversationStatus === "bot" || ch.lastConversationStatus === "waiting_human"
+                                    ? "bot"
+                                    : "open",
+                            });
+                          }
+                        }}
+                        className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full border border-white/25 bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                      >
+                        <span className="truncate">{channelLabel}</span>
+                      </button>
+                    );
+                  }
+                  return (
+                    <span
+                      key={ch.contactId}
+                      className={cn(
+                        "inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white",
+                        isCurrentContact ? "bg-white/25 ring-1 ring-white/40" : "bg-white/15"
+                      )}
+                    >
+                      <span className="truncate">{channelLabel}</span>
+                      {isCurrentContact && <span className="shrink-0 text-[9px] uppercase text-blue-100">Atual</span>}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -392,7 +440,7 @@ export function ConversationDetailsPanel({ conversation, open, canManageClients,
           <button ref={crmLinkButtonRef} type="button" aria-expanded={linking} aria-controls="crm-link-search" onClick={toggleCrmSearch} className="flex min-h-10 w-full items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-data-[theme=dark]:border-blue-500/40 group-data-[theme=dark]:bg-blue-500/15 group-data-[theme=dark]:text-blue-300 group-data-[theme=dark]:hover:bg-blue-500/25"><span className="inline-flex items-center gap-2"><Link2 className="h-4 w-4" aria-hidden="true" />Vincular contato</span><ChevronDown className={cn("h-4 w-4 transition-transform", linking && "rotate-180")} aria-hidden="true" /></button>
           <button type="button" onClick={() => setConfirmUnlink(true)} className="min-h-9 w-full rounded-lg px-3 text-xs font-semibold text-red-600 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 group-data-[theme=dark]:text-red-300 group-data-[theme=dark]:hover:bg-red-500/15">Remover vínculo</button>
         </div> : <div className="space-y-3">
-          {isLeadOnly ? <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2.5 text-xs text-indigo-900 group-data-[theme=dark]:border-indigo-500/35 group-data-[theme=dark]:bg-indigo-500/15 group-data-[theme=dark]:text-indigo-200"><strong className="block">Contato registrado em Leads</strong><span className="block truncate opacity-90">{conversation.companyName || contactName} ainda não foi formalizado em CRM &gt; Clientes.</span></div> : suggestedClients.isLoading ? <p role="status" className="text-xs">Procurando correspondência…</p> : suggestedClients.data?.items.length === 1 ? <div className="rounded-lg bg-emerald-50 p-2.5 group-data-[theme=dark]:bg-emerald-500/15"><strong className="block text-emerald-900 group-data-[theme=dark]:text-emerald-200">{suggestedClients.data.items[0].matchReason === "name" ? "Possível cliente encontrado pelo nome" : "Cliente encontrado pelo telefone"}</strong><span className="block truncate text-xs text-emerald-800 group-data-[theme=dark]:text-emerald-300">{suggestedClients.data.items[0].name} · {suggestedClients.data.items[0].customerType === "person" ? "Pessoa" : suggestedClients.data.items[0].customerType === "company" ? "Empresa" : "Não definido"}</span><button type="button" className="mt-2 min-h-9 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" onClick={() => setPendingCrm(suggestedClients.data!.items[0])}>Vincular contato</button></div> : (suggestedClients.data?.items.length ?? 0) > 1 ? <div className="rounded-lg bg-amber-50 p-2.5 group-data-[theme=dark]:bg-amber-500/15"><strong className="block text-amber-900 group-data-[theme=dark]:text-amber-200">Encontramos possíveis cadastros compatíveis</strong><button type="button" className="mt-2 min-h-9 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-data-[theme=dark]:text-blue-300 group-data-[theme=dark]:hover:bg-blue-500/15" onClick={() => { setCrmSearch(isSocialChannel ? cleanNameForCreate : (conversation.phone ?? "")); setCrmOffset(0); setLinking(true); }}>Selecionar cadastro</button></div> : <p className="text-xs text-slate-500 group-data-[theme=dark]:text-slate-400">Cliente não cadastrado</p>}
+          {isLeadOnly ? <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2.5 text-xs text-indigo-900 group-data-[theme=dark]:border-indigo-500/35 group-data-[theme=dark]:bg-indigo-500/15 group-data-[theme=dark]:text-indigo-200"><strong className="block">Contato registrado em Leads</strong><span className="block truncate opacity-90">{conversation.companyName || contactName} ainda não foi formalizado em CRM &gt; Clientes.</span></div> : suggestedClients.isLoading ? <p role="status" className="text-xs">Procurando correspondência…</p> : suggestedClients.data?.items.length === 1 ? <div className="rounded-lg bg-emerald-50 p-2.5 group-data-[theme=dark]:bg-emerald-500/15"><strong className="block text-emerald-900 group-data-[theme=dark]:text-emerald-200">{suggestedClients.data.items[0].matchReason === "handle" ? "Possível cliente encontrado pelo @username" : suggestedClients.data.items[0].matchReason === "name" ? "Possível cliente encontrado pelo nome" : "Cliente encontrado pelo telefone"}</strong><span className="block truncate text-xs font-medium text-emerald-800 group-data-[theme=dark]:text-emerald-300">{suggestedClients.data.items[0].name} · {suggestedClients.data.items[0].customerType === "person" ? "Pessoa" : suggestedClients.data.items[0].customerType === "company" ? "Empresa" : "Não definido"}</span>{suggestedClients.data.items[0].responsibleName && suggestedClients.data.items[0].responsibleName !== suggestedClients.data.items[0].name && <span className="block truncate text-[11px] text-emerald-700/90 group-data-[theme=dark]:text-emerald-300/80">Responsável: {suggestedClients.data.items[0].responsibleName}</span>}<button type="button" className="mt-2 min-h-9 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" onClick={() => setPendingCrm(suggestedClients.data!.items[0])}>Vincular contato</button></div> : (suggestedClients.data?.items.length ?? 0) > 1 ? <div data-testid="details-multiple-suggested-clients" className="space-y-2 rounded-lg bg-amber-50 p-2.5 group-data-[theme=dark]:bg-amber-500/15"><strong className="block text-xs text-amber-900 group-data-[theme=dark]:text-amber-200">Encontramos possíveis cadastros compatíveis</strong><ul className="space-y-1.5">{suggestedClients.data!.items.slice(0, 4).map(item => <li key={item.id} className="flex items-center justify-between gap-2 rounded-lg border border-amber-200/80 bg-white px-2 py-1.5 group-data-[theme=dark]:border-amber-500/30 group-data-[theme=dark]:bg-slate-900"><div className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold text-slate-900 group-data-[theme=dark]:text-slate-100">{item.name}</span><span className="block truncate text-[11px] text-slate-500 group-data-[theme=dark]:text-slate-400">{item.responsibleName && item.responsibleName !== item.name ? `${item.responsibleName} · ` : ""}{item.matchReason === "handle" ? "@username" : item.matchReason === "name" ? "Nome" : "Telefone"}</span></div><button type="button" onClick={() => setPendingCrm(item)} className="shrink-0 rounded-md bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-blue-700">Vincular</button></li>)}</ul><button type="button" className="min-h-8 rounded-lg px-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-data-[theme=dark]:text-blue-300 group-data-[theme=dark]:hover:bg-blue-500/15" onClick={() => { setCrmSearch(isSocialChannel ? cleanNameForCreate : (conversation.phone ?? "")); setCrmOffset(0); setLinking(true); }}>Buscar outro cadastro</button></div> : <p className="text-xs text-slate-500 group-data-[theme=dark]:text-slate-400">Cliente não cadastrado</p>}
           {canManageClients && <button type="button" data-testid="details-register-client-btn" onClick={openClientForm} className="flex min-h-10 w-full items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 group-data-[theme=dark]:border-emerald-500/40 group-data-[theme=dark]:bg-emerald-500/15 group-data-[theme=dark]:text-emerald-200 group-data-[theme=dark]:hover:bg-emerald-500/25"><UserPlus className="h-4 w-4 text-emerald-600 group-data-[theme=dark]:text-emerald-300" aria-hidden="true" />Cadastrar cliente</button>}
           <button ref={crmLinkButtonRef} type="button" aria-expanded={linking} aria-controls="crm-link-search" onClick={toggleCrmSearch} className="flex min-h-10 w-full items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-data-[theme=dark]:border-blue-500/40 group-data-[theme=dark]:bg-blue-500/15 group-data-[theme=dark]:text-blue-300 group-data-[theme=dark]:hover:bg-blue-500/25"><span className="inline-flex items-center gap-2"><Link2 className="h-4 w-4" aria-hidden="true" />Vincular contato</span><ChevronDown className={cn("h-4 w-4 transition-transform", linking && "rotate-180")} aria-hidden="true" /></button>
         </div>}

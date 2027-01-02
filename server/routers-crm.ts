@@ -18,8 +18,11 @@ import {
 } from "./db-crm";
 import { getPool } from "./db";
 import {
+  linkChannelToCrmClient,
   listConversationsForCrmClient,
   listLinkedChannelsForCrmClient,
+  searchLinkableChannelsForCrmClient,
+  suggestChannelsForCrmClient,
   unlinkChannelFromCrmClient,
 } from "./modules/crm/client-channels";
 import { CUSTOMER_TYPES, parseCustomerType, customerTypeToCsv } from "../shared/crm";
@@ -414,6 +417,109 @@ export const crmRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Canal vinculado não encontrado para este cliente." });
       }
       return { ok: true };
+    }),
+
+  // Sugerir canais/contatos ainda não vinculados (WhatsApp, Instagram, etc.) compatíveis com o cliente CRM (sem vincular automaticamente)
+  getSuggestedChannels: megadeskProcedure
+    .input(z.object({
+      crmClientId: z.string().min(1),
+    }).strict())
+    .query(async ({ input, ctx }) => {
+      const tenantId = requireCrmCustomerCommercialAccess(ctx);
+      const pool = getPool();
+      const client = crmClientOrNotFound(await getCrmClientById(input.crmClientId, tenantId));
+      if (client.lifecycleState !== "active") {
+        return { suggestions: [] };
+      }
+      const additionalPhones: string[] = [];
+      if (client.contactsJson) {
+        try {
+          const parsed = JSON.parse(client.contactsJson);
+          if (Array.isArray(parsed)) {
+            for (const entry of parsed) {
+              if (entry && typeof entry === "object") {
+                const phoneVal = (entry as { phone?: unknown }).phone;
+                const whatsappVal = (entry as { whatsapp?: unknown }).whatsapp;
+                if (typeof phoneVal === "string" && phoneVal.trim()) additionalPhones.push(phoneVal.trim());
+                if (typeof whatsappVal === "string" && whatsappVal.trim()) additionalPhones.push(whatsappVal.trim());
+              }
+            }
+          }
+        } catch {
+          // Ignora JSON malformado legado sem interromper sugestões
+        }
+      }
+      const suggestions = await suggestChannelsForCrmClient(
+        {
+          clientId: tenantId,
+          crmClientId: input.crmClientId,
+          companyName: client.companyName,
+          responsibleName: client.responsibleName,
+          phone: client.phone,
+          whatsapp: client.whatsapp,
+          additionalPhones,
+        },
+        pool
+      );
+      return { suggestions };
+    }),
+
+  // Buscar contatos/canais ainda não vinculados para vincular manualmente ao cliente CRM
+  searchLinkableChannels: megadeskProcedure
+    .input(z.object({
+      crmClientId: z.string().min(1),
+      search: z.string().trim().max(120),
+      channel: z.enum(["all", "whatsapp", "instagram", "facebook", "olx"]).optional(),
+    }).strict())
+    .query(async ({ input, ctx }) => {
+      const tenantId = requireCrmCustomerCommercialAccess(ctx);
+      const pool = getPool();
+      const client = crmClientOrNotFound(await getCrmClientById(input.crmClientId, tenantId));
+      if (client.lifecycleState !== "active" || input.search.trim().length < 2) {
+        return { items: [] };
+      }
+      const items = await searchLinkableChannelsForCrmClient(
+        {
+          clientId: tenantId,
+          search: input.search,
+          channel: input.channel ?? "all",
+          limit: 12,
+        },
+        pool
+      );
+      return { items };
+    }),
+
+  // Vincular explicitamente um contato/canal (WhatsApp, Instagram, etc.) ao cliente CRM sem sobrescrever telefone/empresa/responsável
+  linkChannel: megadeskProcedure
+    .input(z.object({
+      crmClientId: z.string().min(1),
+      contactId: z.string().min(1),
+    }).strict())
+    .mutation(async ({ input, ctx }) => {
+      const tenantId = requireCrmCustomerCommercialAccess(ctx);
+      const pool = getPool();
+      crmClientOrNotFound(await getCrmClientById(input.crmClientId, tenantId));
+      const result = await linkChannelToCrmClient(tenantId, input.crmClientId, input.contactId, pool);
+      if (!result.linked) {
+        if (result.reason === "already_linked_other_client") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Este canal já está vinculado a outro cliente. Desvincule antes de transferir.",
+          });
+        }
+        if (result.reason === "contact_not_found") {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Contato/canal não encontrado para este tenant.",
+          });
+        }
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Cliente indisponível para vínculo de canal.",
+        });
+      }
+      return { ok: true, alreadyLinked: result.alreadyLinked };
     }),
 
   // Buscar timeline do cliente CRM

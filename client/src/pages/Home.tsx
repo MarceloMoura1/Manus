@@ -4262,6 +4262,13 @@ export function ConversationsPage({ attendanceLaunch, attendancePhone, onAttenda
           selectAttendantScope('all');
           setSelectedConversation(convId);
         }}
+        onOpenConversation={(convId, status) => {
+          const norm = String(status || '').trim().toLowerCase();
+          selectInboxView(norm === 'closed' ? 'closed' : norm === 'bot' || norm === 'waiting_human' ? 'bot' : 'open');
+          selectAttendantScope('all');
+          setSearchTerm('');
+          setSelectedConversation(convId);
+        }}
         onNavigate={(route, detail) => window.dispatchEvent(new CustomEvent('megadesk-navigate', { detail: { route, ...detail } }))}
       />}
 

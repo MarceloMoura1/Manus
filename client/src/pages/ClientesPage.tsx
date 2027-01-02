@@ -6,7 +6,8 @@ import type { CustomerType, CrmWhatsAppIntent } from "../../../shared/crm";
 import { customerTypeToCsv } from "../../../shared/crm";
 import { isValidCpf, isValidCnpj, suggestCustomerType } from "../../../shared/br-documents";
 import { normalizeContactPhone, sameContactPhone } from "../../../shared/contact-phone";
-import { Building2, Phone, Mail, MapPin, Search, Plus, User, Tag, FileText, MessageCircle, Ticket, DollarSign, Package, Paperclip, Clock, Edit3, X, ChevronLeft, ChevronRight, MoreHorizontal, Archive, RotateCcw, Trash2, Briefcase, Hash, Globe, Instagram, Facebook, Smartphone, CheckCircle, XCircle, AlertCircle, MinusCircle, TrendingDown, UploadCloud, Download, RefreshCw, AlertTriangle, CheckCircle2, MessageSquare, PlusCircle, ShoppingCart, ShoppingBag, ExternalLink } from "lucide-react";
+import { Building2, Phone, Mail, MapPin, Search, Plus, User, Tag, FileText, MessageCircle, Ticket, DollarSign, Package, Paperclip, Clock, Edit3, X, ChevronLeft, ChevronRight, MoreHorizontal, Archive, RotateCcw, Trash2, Briefcase, Hash, Globe, Instagram, Facebook, Smartphone, CheckCircle, XCircle, AlertCircle, MinusCircle, TrendingDown, UploadCloud, Download, RefreshCw, AlertTriangle, CheckCircle2, MessageSquare, PlusCircle, ShoppingCart, ShoppingBag, ExternalLink, Link2, Sparkles } from "lucide-react";
+import { useDebounce } from "@/hooks/useDebounce";
 import { ConversationMedia } from "@/components/ConversationMedia";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -202,6 +203,39 @@ export function buildClientConversationNavigationDetail(conv: {
   };
 }
 
+export function formatChannelIdentity(params: {
+  channel?: string | null;
+  handle?: string | null;
+  canonicalPhone?: string | null;
+  phone?: string | null;
+  externalIdentity?: string | null;
+}): string | null {
+  const normChannel = String(params.channel || "whatsapp").trim().toLowerCase();
+  const handle = String(params.handle || "").trim();
+  const phone = String(params.phone || "").trim();
+  const canonicalPhone = String(params.canonicalPhone || "").trim();
+  const externalIdentity = String(params.externalIdentity || "").trim();
+
+  if (normChannel === "instagram") {
+    if (handle.startsWith("@")) return handle;
+    if (phone.startsWith("@")) return phone;
+    if (handle && !/^\d+$/.test(handle)) return handle;
+    if (phone && !/^\d+$/.test(phone)) return phone;
+    const rawId = handle || externalIdentity || phone;
+    if (!rawId) return null;
+    return /^\d+$/.test(rawId) ? `ID ${rawId}` : rawId;
+  }
+
+  if (normChannel === "facebook" || normChannel === "olx") {
+    return handle || phone || externalIdentity || null;
+  }
+
+  const rawPhone = canonicalPhone || handle || phone || externalIdentity;
+  if (!rawPhone) return null;
+  const formatted = formatClientPhone(rawPhone);
+  return formatted || rawPhone;
+}
+
 function ClientConversationViewerModal({
   conversation,
   onClose,
@@ -271,7 +305,11 @@ function ClientConversationViewerModal({
                     </span>
                   </div>
                   <p className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
-                    {conversation.phone || conversation.externalIdentity || "—"}
+                    {formatChannelIdentity({
+                      channel: conversation.channel,
+                      phone: conversation.phone,
+                      externalIdentity: conversation.externalIdentity,
+                    }) || "—"}
                     {conversation.company ? ` · ${conversation.company}` : ""}
                   </p>
                 </div>
@@ -603,7 +641,12 @@ type LinkedChannelSummary = {
   avatarUrl: string | null;
   conversationCount: number;
   lastConversationId: string | null;
+  lastConversationStatus?: string | null;
   lastConversationAt: string | Date | null;
+};
+
+type SuggestedChannelSummary = LinkedChannelSummary & {
+  matchReason: "phone" | "name" | "handle" | "search";
 };
 
 function ClientOverview({
@@ -613,7 +656,11 @@ function ClientOverview({
   onSendMessage,
   linkedChannels = [],
   linkedChannelsLoading = false,
+  suggestedChannels = [],
   onOpenChannelConversations,
+  onOpenChannelAtendimento,
+  onLinkChannel,
+  linkingContactId,
   onUnlinkChannel,
   unlinkingContactId,
 }: {
@@ -623,7 +670,11 @@ function ClientOverview({
   onSendMessage?: (intent: CrmWhatsAppIntent) => void;
   linkedChannels?: LinkedChannelSummary[];
   linkedChannelsLoading?: boolean;
+  suggestedChannels?: SuggestedChannelSummary[];
   onOpenChannelConversations?: (channel: "whatsapp" | "instagram" | "facebook" | "olx") => void;
+  onOpenChannelAtendimento?: (channel: LinkedChannelSummary) => void;
+  onLinkChannel?: (contactId: string) => void;
+  linkingContactId?: string | null;
   onUnlinkChannel?: (contactId: string) => void;
   unlinkingContactId?: string | null;
 }) {
@@ -631,6 +682,39 @@ function ClientOverview({
   const contactActionDisabled = !whatsappConnected || !canStartConversation;
   const origin = ORIGIN_CONFIG[client.origin];
   const [confirmUnlinkContactId, setConfirmUnlinkContactId] = useState<string | null>(null);
+  const [confirmLinkContactId, setConfirmLinkContactId] = useState<string | null>(null);
+  const [linkPanelOpen, setLinkPanelOpen] = useState(false);
+  const [linkSearch, setLinkSearch] = useState("");
+  const [linkChannelFilter, setLinkChannelFilter] = useState<"all" | "instagram" | "whatsapp">("all");
+  const debouncedLinkSearch = useDebounce(linkSearch.trim(), 250);
+  const canLinkChannels = client.lifecycleState === "active" && Boolean(onLinkChannel);
+
+  useEffect(() => {
+    setConfirmUnlinkContactId(null);
+    setConfirmLinkContactId(null);
+    setLinkPanelOpen(false);
+    setLinkSearch("");
+    setLinkChannelFilter("all");
+  }, [client.crmClientId]);
+
+  const linkableSearchQuery = trpc.crm.searchLinkableChannels.useQuery(
+    {
+      crmClientId: client.crmClientId,
+      search: debouncedLinkSearch,
+      channel: linkChannelFilter,
+    },
+    {
+      enabled: canLinkChannels && linkPanelOpen && debouncedLinkSearch.length >= 2,
+      refetchOnWindowFocus: false,
+    }
+  );
+
+  const channelMatchReasonLabel = (reason: SuggestedChannelSummary["matchReason"]) => {
+    if (reason === "phone") return "Mesmo telefone";
+    if (reason === "handle") return "@username compatível";
+    if (reason === "name") return "Nome compatível";
+    return "Encontrado na busca";
+  };
 
   return (
     <div className="space-y-4">
@@ -730,14 +814,30 @@ function ClientOverview({
         data-testid="client-linked-channels-section"
         className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h4 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            <MessageCircle className="h-3.5 w-3.5" /> Canais vinculados
-          </h4>
-          {linkedChannels.length > 0 && (
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              {linkedChannels.length} {linkedChannels.length === 1 ? "canal" : "canais"}
-            </span>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h4 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              <MessageCircle className="h-3.5 w-3.5" /> Canais vinculados
+            </h4>
+            {linkedChannels.length > 0 && (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                {linkedChannels.length} {linkedChannels.length === 1 ? "canal" : "canais"}
+              </span>
+            )}
+          </div>
+          {canLinkChannels && (
+            <button
+              type="button"
+              data-testid="client-toggle-link-channel-btn"
+              onClick={() => {
+                setLinkPanelOpen((prev) => !prev);
+                setConfirmLinkContactId(null);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition-colors hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              {linkPanelOpen ? "Fechar busca" : "Vincular canal"}
+            </button>
           )}
         </div>
         {linkedChannelsLoading ? (
@@ -747,87 +847,320 @@ function ClientOverview({
           </div>
         ) : linkedChannels.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Nenhum canal de atendimento vinculado diretamente. Vincule conversas de WhatsApp ou Instagram pelo painel de Atendimento.
+            Nenhum canal de atendimento vinculado diretamente. Use &ldquo;Vincular canal&rdquo; acima ou vincule conversas de WhatsApp e Instagram pelo painel de Atendimento.
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {linkedChannels.map((ch) => (
-              <div
-                key={ch.contactId}
-                data-testid={`client-linked-channel-${ch.channel}`}
-                className="flex flex-col justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
-                    <ChannelBadge channel={ch.channel} />
-                    <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {ch.channel === "instagram"
-                        ? ch.handle || ch.displayName
-                        : ch.handle || ch.canonicalPhone || ch.displayName}
-                    </p>
-                    {ch.displayName &&
-                      ch.displayName !== ch.handle &&
-                      ch.displayName !== ch.canonicalPhone && (
+            {linkedChannels.map((ch) => {
+              const formattedIdentity = formatChannelIdentity({
+                channel: ch.channel,
+                handle: ch.handle,
+                canonicalPhone: ch.canonicalPhone,
+                externalIdentity: ch.externalIdentity,
+              });
+              const secondaryContactName =
+                ch.displayName &&
+                ch.displayName !== ch.handle &&
+                ch.displayName !== ch.canonicalPhone &&
+                ch.displayName !== formattedIdentity
+                  ? ch.displayName
+                  : null;
+              return (
+                <div
+                  key={ch.contactId}
+                  data-testid={`client-linked-channel-${ch.channel}`}
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <ChannelBadge channel={ch.channel} />
+                      <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {formattedIdentity || ch.displayName}
+                      </p>
+                      {secondaryContactName && (
                         <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                          {ch.displayName}
+                          Contato: {secondaryContactName}
                         </p>
                       )}
-                  </div>
-                  <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 shadow-2xs dark:bg-slate-900 dark:text-slate-400">
-                    {ch.conversationCount}{" "}
-                    {ch.conversationCount === 1 ? "conversa" : "conversas"}
-                  </span>
-                </div>
-
-                {confirmUnlinkContactId === ch.contactId ? (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] dark:border-rose-900 dark:bg-rose-950/40">
-                    <span className="font-medium text-rose-700 dark:text-rose-200">
-                      Desvincular este canal?
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={unlinkingContactId === ch.contactId}
-                        onClick={() => {
-                          onUnlinkChannel?.(ch.contactId);
-                          setConfirmUnlinkContactId(null);
-                        }}
-                        className="rounded bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-                      >
-                        Sim
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmUnlinkContactId(null)}
-                        className="rounded px-1.5 py-0.5 font-semibold text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
-                      >
-                        Não
-                      </button>
                     </div>
+                    <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 shadow-2xs dark:bg-slate-900 dark:text-slate-400">
+                      {ch.conversationCount}{" "}
+                      {ch.conversationCount === 1 ? "conversa" : "conversas"}
+                    </span>
                   </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onOpenChannelConversations?.(ch.channel)}
-                      className="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+
+                  {confirmUnlinkContactId === ch.contactId ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] dark:border-rose-900 dark:bg-rose-950/40">
+                      <span className="font-medium text-rose-700 dark:text-rose-200">
+                        Desvincular este canal?
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={unlinkingContactId === ch.contactId}
+                          onClick={() => {
+                            onUnlinkChannel?.(ch.contactId);
+                            setConfirmUnlinkContactId(null);
+                          }}
+                          className="rounded bg-rose-600 px-2 py-0.5 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                        >
+                          Sim
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmUnlinkContactId(null)}
+                          className="rounded px-1.5 py-0.5 font-semibold text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          Não
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => onOpenChannelConversations?.(ch.channel)}
+                          className="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          Ver conversas
+                        </button>
+                        {ch.lastConversationId && onOpenChannelAtendimento && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenChannelAtendimento(ch)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-blue-600 dark:text-slate-300 dark:hover:text-blue-400"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            Atendimento
+                          </button>
+                        )}
+                      </div>
+                      {onUnlinkChannel && (
+                        <button
+                          type="button"
+                          disabled={unlinkingContactId === ch.contactId}
+                          onClick={() => setConfirmUnlinkContactId(ch.contactId)}
+                          className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+                        >
+                          Desvincular
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {canLinkChannels && linkPanelOpen && (
+          <div
+            data-testid="client-link-channel-panel"
+            className="mt-3 space-y-2.5 rounded-xl border border-blue-200/80 bg-blue-50/40 p-3 dark:border-blue-900/60 dark:bg-blue-950/20"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                Buscar contato de WhatsApp ou Instagram ainda não vinculado
+              </p>
+              <div className="flex items-center gap-1">
+                {(["all", "instagram", "whatsapp"] as const).map((channelOption) => (
+                  <button
+                    key={channelOption}
+                    type="button"
+                    onClick={() => setLinkChannelFilter(channelOption)}
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors",
+                      linkChannelFilter === channelOption
+                        ? "border-blue-600 bg-blue-600 text-white"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    )}
+                  >
+                    {channelOption === "all"
+                      ? "Todos"
+                      : channelOption === "instagram"
+                        ? "Instagram"
+                        : "WhatsApp"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                data-testid="client-link-channel-search-input"
+                value={linkSearch}
+                onChange={(e) => {
+                  setLinkSearch(e.target.value);
+                  setConfirmLinkContactId(null);
+                }}
+                placeholder="Digite nome do contato, @username ou telefone..."
+                className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              O vínculo associa somente o canal de atendimento e preserva intactos telefone principal, empresa e responsável deste cadastro.
+            </p>
+            {debouncedLinkSearch.length < 2 ? (
+              <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                Digite pelo menos 2 caracteres para buscar canais disponíveis.
+              </p>
+            ) : linkableSearchQuery.isLoading || linkableSearchQuery.isFetching ? (
+              <div className="flex items-center gap-2 py-1 text-xs text-slate-500 dark:text-slate-400">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                Buscando canais disponíveis…
+              </div>
+            ) : (linkableSearchQuery.data?.items ?? []).length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Nenhum canal não vinculado encontrado para &ldquo;{debouncedLinkSearch}&rdquo;.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {(linkableSearchQuery.data?.items ?? []).map((candidate) => {
+                  const candidateIdentity = formatChannelIdentity({
+                    channel: candidate.channel,
+                    handle: candidate.handle,
+                    canonicalPhone: candidate.canonicalPhone,
+                    externalIdentity: candidate.externalIdentity,
+                  });
+                  return (
+                    <div
+                      key={candidate.contactId}
+                      data-testid={`client-linkable-channel-${candidate.channel}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 dark:border-slate-700 dark:bg-slate-900"
                     >
-                      Ver conversas
-                    </button>
-                    {onUnlinkChannel && (
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <ChannelBadge channel={candidate.channel} />
+                          <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {candidateIdentity || candidate.displayName}
+                          </span>
+                        </div>
+                        {candidate.displayName && candidate.displayName !== candidateIdentity && (
+                          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            Contato: {candidate.displayName} · {candidate.conversationCount}{" "}
+                            {candidate.conversationCount === 1 ? "conversa" : "conversas"}
+                          </p>
+                        )}
+                      </div>
+                      {confirmLinkContactId === candidate.contactId ? (
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <button
+                            type="button"
+                            disabled={linkingContactId === candidate.contactId}
+                            onClick={() => {
+                              onLinkChannel?.(candidate.contactId);
+                              setConfirmLinkContactId(null);
+                              setLinkSearch("");
+                            }}
+                            className="rounded-md bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            Confirmar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmLinkContactId(null)}
+                            className="rounded-md px-2 py-1 font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={linkingContactId === candidate.contactId}
+                          onClick={() => setConfirmLinkContactId(candidate.contactId)}
+                          className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                        >
+                          Vincular
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {canLinkChannels && suggestedChannels.length > 0 && (
+          <div
+            data-testid="client-suggested-channels-section"
+            className="mt-3 space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3 dark:border-amber-900/60 dark:bg-amber-950/20"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h5 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                <Sparkles className="h-3.5 w-3.5" /> Sugestões de canais compatíveis
+              </h5>
+              <span className="text-[10px] font-medium text-amber-700 dark:text-amber-300/80">
+                Requer confirmação manual
+              </span>
+            </div>
+            <div className="space-y-2">
+              {suggestedChannels.map((s) => {
+                const suggestedIdentity = formatChannelIdentity({
+                  channel: s.channel,
+                  handle: s.handle,
+                  canonicalPhone: s.canonicalPhone,
+                  externalIdentity: s.externalIdentity,
+                });
+                return (
+                  <div
+                    key={s.contactId}
+                    data-testid={`client-suggested-channel-${s.channel}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/70 bg-white px-2.5 py-2 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <ChannelBadge channel={s.channel} />
+                        <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {suggestedIdentity || s.displayName}
+                        </span>
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+                          {channelMatchReasonLabel(s.matchReason)}
+                        </span>
+                      </div>
+                      <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {s.displayName} · {s.conversationCount}{" "}
+                        {s.conversationCount === 1 ? "conversa" : "conversas"}
+                      </p>
+                    </div>
+                    {confirmLinkContactId === s.contactId ? (
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        <button
+                          type="button"
+                          disabled={linkingContactId === s.contactId}
+                          onClick={() => {
+                            onLinkChannel?.(s.contactId);
+                            setConfirmLinkContactId(null);
+                          }}
+                          className="rounded-md bg-emerald-600 px-2.5 py-1 font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmLinkContactId(null)}
+                          className="rounded-md px-2 py-1 font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
                       <button
                         type="button"
-                        disabled={unlinkingContactId === ch.contactId}
-                        onClick={() => setConfirmUnlinkContactId(ch.contactId)}
-                        className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400"
+                        disabled={linkingContactId === s.contactId}
+                        onClick={() => setConfirmLinkContactId(s.contactId)}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
                       >
-                        Desvincular
+                        Vincular
                       </button>
                     )}
                   </div>
-                )}
-              </div>
-            ))}
+                );
+              })}
+            </div>
           </div>
         )}
       </section>
@@ -1782,27 +2115,54 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
   );
 
   // Queries das abas
+  const utils = trpc.useUtils();
   const [conversationChannelFilter, setConversationChannelFilter] = useState<
     "all" | "whatsapp" | "instagram" | "facebook" | "olx"
   >("all");
   const [selectedConversation, setSelectedConversation] =
     useState<ClientConversationSummary | null>(null);
   const [unlinkingContactId, setUnlinkingContactId] = useState<string | null>(null);
+  const [linkingContactId, setLinkingContactId] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedConversation(null);
+    setConversationChannelFilter("all");
   }, [client.crmClientId]);
   const linkedChannelsQuery = trpc.crm.getLinkedChannels.useQuery(
     { crmClientId: client.crmClientId },
     { refetchOnWindowFocus: false }
   );
+  const suggestedChannelsQuery = trpc.crm.getSuggestedChannels.useQuery(
+    { crmClientId: client.crmClientId },
+    { enabled: client.lifecycleState === "active", refetchOnWindowFocus: false }
+  );
+  const linkChannelMutation = trpc.crm.linkChannel.useMutation({
+    onSuccess: async (res) => {
+      setLinkingContactId(null);
+      toast.success(
+        res.alreadyLinked ? "Canal já estava vinculado a este cliente." : "Canal vinculado ao cliente."
+      );
+      await Promise.all([
+        linkedChannelsQuery.refetch(),
+        suggestedChannelsQuery.refetch(),
+        conversasQuery.refetch(),
+        utils.conversations.list.invalidate(),
+      ]);
+    },
+    onError: (err) => {
+      setLinkingContactId(null);
+      toast.error(err.message || "Não foi possível vincular o canal.");
+    },
+  });
   const unlinkChannelMutation = trpc.crm.unlinkChannel.useMutation({
     onSuccess: async () => {
       setUnlinkingContactId(null);
       toast.success("Canal desvinculado do cliente.");
       await Promise.all([
         linkedChannelsQuery.refetch(),
+        suggestedChannelsQuery.refetch(),
         conversasQuery.refetch(),
+        utils.conversations.list.invalidate(),
       ]);
     },
     onError: (err) => {
@@ -1968,13 +2328,31 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
                     {ORIGIN_CONFIG[client.origin]?.label ?? client.origin}
                   </span>
                 )}
-                {(linkedChannelsQuery.data?.channels ?? []).map(ch => (
-                  <ChannelBadge
-                    key={`hdr-${ch.contactId}`}
-                    channel={ch.channel}
-                    handle={ch.channel === "instagram" ? ch.handle : null}
-                  />
-                ))}
+                {(linkedChannelsQuery.data?.channels ?? []).map(ch => {
+                  const formattedHandle = formatChannelIdentity({
+                    channel: ch.channel,
+                    handle: ch.handle,
+                    canonicalPhone: ch.canonicalPhone,
+                    externalIdentity: ch.externalIdentity,
+                  });
+                  return (
+                    <button
+                      key={`hdr-${ch.contactId}`}
+                      type="button"
+                      onClick={() => {
+                        setConversationChannelFilter(ch.channel);
+                        setActiveTab("conversas");
+                      }}
+                      title={`Ver conversas de ${ch.channel === "instagram" ? "Instagram" : ch.channel === "facebook" ? "Facebook" : ch.channel === "olx" ? "OLX" : "WhatsApp"}`}
+                      className="cursor-pointer rounded-full transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                    >
+                      <ChannelBadge
+                        channel={ch.channel}
+                        handle={formattedHandle}
+                      />
+                    </button>
+                  );
+                })}
                 {tags.map(tag => (
                   <span key={tag} className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-100 px-2.5 py-0.5 text-[11px] font-medium text-purple-700 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-300">
                     <Tag className="h-3 w-3" /> {tag}
@@ -2076,10 +2454,28 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
             onSendMessage={onSendMessage}
             linkedChannels={(linkedChannelsQuery.data?.channels ?? []) as LinkedChannelSummary[]}
             linkedChannelsLoading={linkedChannelsQuery.isLoading}
+            suggestedChannels={(suggestedChannelsQuery.data?.suggestions ?? []) as SuggestedChannelSummary[]}
             onOpenChannelConversations={(channel) => {
               setConversationChannelFilter(channel);
               setActiveTab("conversas");
             }}
+            onOpenChannelAtendimento={(ch) => {
+              if (!ch.lastConversationId) return;
+              window.dispatchEvent(
+                new CustomEvent("megadesk-navigate", {
+                  detail: buildClientConversationNavigationDetail({
+                    id: ch.lastConversationId,
+                    status: ch.lastConversationStatus,
+                    channel: ch.channel,
+                  }),
+                })
+              );
+            }}
+            onLinkChannel={(contactId) => {
+              setLinkingContactId(contactId);
+              linkChannelMutation.mutate({ crmClientId: client.crmClientId, contactId });
+            }}
+            linkingContactId={linkingContactId}
             onUnlinkChannel={(contactId) => {
               setUnlinkingContactId(contactId);
               unlinkChannelMutation.mutate({ crmClientId: client.crmClientId, contactId });
@@ -2217,7 +2613,11 @@ function ClientDetailPanel({ client, onEdit, onClose, onSendMessage, onSaleNavig
                           )}
                         </div>
                         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                          {c.phone || c.externalIdentity || "—"}
+                          {formatChannelIdentity({
+                            channel: c.channel,
+                            phone: c.phone,
+                            externalIdentity: c.externalIdentity,
+                          }) || "—"}
                           {c.company ? ` · ${c.company}` : ""}
                         </p>
                         {c.lastMessage && (
